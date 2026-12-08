@@ -64,16 +64,16 @@ func TestNextSaysWhatWillNotFit(t *testing.T) {
 // TestNextSaysTheBudgetAndWhatFitsIt: the budget is a quarter of what the
 // agent before held when it stopped, or the definition's share of it.
 func TestNextSaysTheBudgetAndWhatFitsIt(t *testing.T) {
-	p := fixture.New(t, 1200)
+	p := fixture.New(t, 3000)
 	p.Setenv()
 	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(40000))
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(220000))
 	for _, c := range []struct {
 		extra, share string
 		tokens       int
 	}{
-		{"", "a quarter", 10000},
-		{"pipefall: true\npipefall-share: 0.6", "0.6 (pipefall-share in ", 24000},
+		{"", "a quarter", 55000},
+		{"pipefall: true\npipefall-share: 0.15", "0.15 (pipefall-share in ", 33000},
 	} {
 		p.Define("builder", c.extra, "")
 		code, out, errs := run(t, "builder", "--project", p.Project)
@@ -85,12 +85,31 @@ func TestNextSaysTheBudgetAndWhatFitsIt(t *testing.T) {
 		k := parts.Fit(pieces, parts.Count, c.tokens*parts.CharsPerToken, parts.Label, rendering[0])
 		for _, want := range []string{
 			fmt.Sprintf("budget: about %s tokens, %s", text.Commas(int64(c.tokens)), c.share),
-			"of the 40,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
-			fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 1202", k, len(pieces), len(pieces)-k+1),
+			"of the 220,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
+			fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 3002", k, len(pieces), len(pieces)-k+1),
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("no %q in:\n%s", want, out)
 			}
+		}
+	}
+}
+
+// TestNextSaysWhenTheBudgetIsOf200K: an agent that held less than 200,000
+// tokens leaves a quarter of 200,000, and next says so.
+func TestNextSaysWhenTheBudgetIsOf200K(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Setenv()
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(43043))
+	_, out, _ := run(t, "builder", "--project", p.Project)
+	n := len(parts.Cut(p.Rendering()))
+	for _, want := range []string{
+		"budget: about 50,000 tokens, a quarter of 200,000 tokens, since agent-old.jsonl held 43,043 when it stopped, as its last reply's usage says\n",
+		fmt.Sprintf("parts: %d of %d go in, lines: 1202", n, n),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
 		}
 	}
 }

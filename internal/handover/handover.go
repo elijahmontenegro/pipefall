@@ -11,11 +11,12 @@
 // order before the agent's first word.
 //
 // What goes in is sized to what the previous agent held when it stopped, as
-// its last reply's usage records it: the first piece, which says how to read
-// the rest and where the whole record is, then as many of the newest as fit in
-// a share of it, a quarter unless the definition's pipefall-share says
-// otherwise, and one piece an entry at most. Where its log records no usage,
-// as many go in as there are entries for.
+// its last reply's usage records it, or to 200,000 tokens (parts.Floor) if it
+// held less: the first piece, which says how to read the rest and where the
+// whole record is, then as many of the newest as fit in a share of it, a
+// quarter unless the definition's pipefall-share says otherwise, and one piece
+// an entry at most. Where its log records no usage, as many go in as there are
+// entries for.
 //
 // Anything else (another agent, a resumed one, a charge's first agent) returns
 // at once with nothing. When the charge's handover cannot be made, the first

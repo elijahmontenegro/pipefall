@@ -454,10 +454,11 @@ func TestWhatDoesNotFitIsSaidAndTheFirstAndNewestGoIn(t *testing.T) {
 	}
 }
 
-// sized checks a start's parts against a budget of the agent before's held
-// tokens at share: the first piece with its note, then the newest, as many as
-// fit, ending at the resume line, in order. It gives how many went in.
-func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, held int64, share float64) int {
+// sized checks a start's parts against a budget of share of what the agent
+// before held, or of 200,000 tokens if it held less: the first piece with its
+// note, then the newest, as many as fit, ending at the resume line, in order.
+// It gives how many went in, and of how many pieces.
+func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, held int64, share float64) (int, int) {
 	t.Helper()
 	texts := inserted(t, done)
 	pieces := parts.Cut(p.Rendering())
@@ -466,9 +467,9 @@ func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, h
 	if len(rendering) != 1 {
 		t.Fatalf("renderings: %v", rendering)
 	}
-	budget := int(float64(held)*share) * parts.CharsPerToken
+	budget := int(float64(max(held, parts.Floor))*share) * parts.CharsPerToken
 	k := len(texts)
-	if want := parts.Fit(pieces, parts.Count, budget, parts.Label, rendering[0]); k != want || k <= 2 || k >= n {
+	if want := parts.Fit(pieces, parts.Count, budget, parts.Label, rendering[0]); k != want || k < 2 {
 		t.Fatalf("%d of %d parts went in, the budget gives %d; errors.log:\n%s", k, n, want, errorsLogged(p))
 	}
 	if got := keys(texts); !slices.Equal(got, upTo(k)) {
@@ -495,17 +496,19 @@ func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, h
 	if !inOrder(t, p, id, upTo(k)) {
 		t.Error("the parts must finish in order")
 	}
-	return k
+	return k, n
 }
 
 // TestTheHandoverIsSizedToWhatTheAgentBeforeHeld: the parts that go in fit in
 // a quarter of what the agent before held when it stopped, as its last reply's
 // usage says: the first piece, then the newest.
 func TestTheHandoverIsSizedToWhatTheAgentBeforeHeld(t *testing.T) {
-	p := fixture.New(t, 1200)
+	p := fixture.New(t, 3000)
 	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(40000))
-	sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 40000, charge.Share)
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(220000))
+	if k, n := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 220000, charge.Share); k <= 2 || k >= n {
+		t.Errorf("%d of %d parts went in: some should be left out", k, n)
+	}
 	written, err := os.ReadFile(filepath.Join(p.Data, filepath.Base(p.Folder), "did-not-fit.txt"))
 	if err != nil || !strings.HasPrefix(string(written), "agent-old.jsonl: ") {
 		t.Errorf("did-not-fit.txt: %q, %v", written, err)
@@ -515,22 +518,41 @@ func TestTheHandoverIsSizedToWhatTheAgentBeforeHeld(t *testing.T) {
 	}
 }
 
+// TestASmallHandoverGoesInWholeWhenTheAgentBeforeHeldLittle: an agent that
+// finished its task at 43,043 tokens held little, though the one after it has
+// a window of at least 200,000: the budget is a quarter of that, and a small
+// handover goes in whole, where a quarter of 43,043 would leave most out.
+func TestASmallHandoverGoesInWholeWhenTheAgentBeforeHeldLittle(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(43043))
+	k, n := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 43043, charge.Share)
+	if k != n {
+		t.Errorf("%d of %d parts went in", k, n)
+	}
+	if without := parts.Fit(parts.Cut(p.Rendering()), parts.Count, 43043/4*parts.CharsPerToken, parts.Label, "a.md"); without >= n {
+		t.Errorf("a quarter of 43,043 tokens should leave some of %d pieces out: %d fit", n, without)
+	}
+}
+
 // TestTheShareIsTheDefinitionsOrAQuarter: pipefall-share takes more or less of
-// what the agent before held; a share that is not one is the default, said
-// once in errors.log.
+// what the agent before held, or of 200,000 tokens if it held less; a share
+// that is not one is the default, said once in errors.log.
 func TestTheShareIsTheDefinitionsOrAQuarter(t *testing.T) {
 	p := fixture.New(t, 1200)
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(40000))
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(43043))
 	p.Define("builder", "pipefall: true\npipefall-share: 1.5", "")
-	byDefault := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 40000, charge.Share)
+	byDefault, n := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 43043, charge.Share)
 	logged := errorsLogged(p)
 	if strings.Count(logged, "pipefall-share \"1.5\" is not above 0 and at most 1, so the handover takes the default, 0.25") != 1 ||
 		!strings.HasPrefix(logged, "new part 1, ") {
 		t.Errorf("errors.log:\n%s", logged)
 	}
-	p.Define("builder", "pipefall: true\npipefall-share: 0.5", "")
-	if more := sized(t, p, "newer", start(t, p, "newer", "builder", parts.Count, "hook", nil), 40000, 0.5); more <= byDefault {
-		t.Errorf("half fits %d parts, a quarter %d", more, byDefault)
+	// A tenth of 200,000 tokens leaves some out, where a tenth of 43,043
+	// would leave all but the first and the newest.
+	p.Define("builder", "pipefall: true\npipefall-share: 0.1", "")
+	if fewer, _ := sized(t, p, "newer", start(t, p, "newer", "builder", parts.Count, "hook", nil), 43043, 0.1); fewer >= byDefault || fewer <= 2 || byDefault != n {
+		t.Errorf("of %d pieces, a tenth fits %d parts, a quarter %d", n, fewer, byDefault)
 	}
 }
 

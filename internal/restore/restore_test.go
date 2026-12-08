@@ -471,19 +471,24 @@ func TestWhatIsNotForTheRestoreIsLeftAlone(t *testing.T) {
 
 // TestTheBudgetIsAQuarterOfWhatTheSessionHeld: the first piece and the newest
 // go in, as many as fit in a quarter of the tokens the session held, at four
-// characters a token.
+// characters a token, or of 200,000 tokens if it held less: a session
+// compacted by hand at 80,000 has room for more than a quarter of that.
 func TestTheBudgetIsAQuarterOfWhatTheSessionHeld(t *testing.T) {
 	p := fixture.New(t, 4000)
-	const tokens = 80000
-	log := sessionLog(t, p, "cli", tokens)
+	const held = 80000
+	log := sessionLog(t, p, "cli", held)
 	prepare(t, p, log)
 	ev := eventOf(t, p)
 	rendered := renderedOf(t, p, ev)
 	pieces := parts.Cut(string(must(os.ReadFile(rendered.Document))))
 	total := len(pieces)
-	k := Fit(pieces, 64, tokens*CharsPerToken/Share, rendered.Document)
+	tokens := parts.Floor * CharsPerToken / Share
+	k := Fit(pieces, 64, tokens, rendered.Document)
 	if k <= 2 || k >= total {
 		t.Fatalf("the budget should leave out some of %d pieces, it takes %d", total, k)
+	}
+	if without := Fit(pieces, 64, held*CharsPerToken/Share, rendered.Document); without >= k {
+		t.Fatalf("a quarter of %d tokens should fit fewer than %d pieces: %d", held, k, without)
 	}
 	done := start(t, p, sessionStart(log, "compact"), 64)
 	texts := inserted(t, done)
@@ -511,6 +516,16 @@ func TestTheBudgetIsAQuarterOfWhatTheSessionHeld(t *testing.T) {
 	}
 	if !endsAtTheResumeLine(texts[k]) || !inOrder(t, p, k) {
 		t.Error("the last part must end at the resume line, and the parts finish in order")
+	}
+}
+
+// TestRoomIsAQuarterOfWhatTheSessionHeldOr200K: in UTF-16 units, at four a
+// token, a quarter of what the session held, or of 200,000 if it held less.
+func TestRoomIsAQuarterOfWhatTheSessionHeldOr200K(t *testing.T) {
+	for held, room := range map[int64]int{1000: 200000, 80000: 200000, 199999: 200000, 200000: 200000, 300000: 300000, 900000: 900000} {
+		if got := Room(held); got != room {
+			t.Errorf("Room(%d) = %d, want %d", held, got, room)
+		}
 	}
 }
 

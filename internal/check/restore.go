@@ -15,7 +15,9 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/restore"
+	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 // checkRestore is `pipefall check --restore [SESSION_ID]`: after a session
@@ -67,8 +69,12 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 		report(stdout, found.parts, documents(filepath.Join(restores, session)), "the restore rendering",
 			func(string, []string) int { return count })
 		if ok && consumed.Parts > 0 {
-			fmt.Fprintf(stdout, "budget: %d tokens the session held, from %s; %d of %d pieces\n",
-				consumed.Tokens, consumed.Source, consumed.Parts, consumed.Pieces)
+			floor := ""
+			if consumed.Tokens < parts.Floor {
+				floor = fmt.Sprintf(", so a share of %s", text.Commas(parts.Floor))
+			}
+			fmt.Fprintf(stdout, "budget: %d tokens the session held, from %s%s; %d of %d pieces\n",
+				consumed.Tokens, consumed.Source, floor, consumed.Parts, consumed.Pieces)
 		}
 	}
 	failed := fmt.Sprint(len(found.failures))

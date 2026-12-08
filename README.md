@@ -155,8 +155,9 @@ history with a summary. Pipefall renders the session just before, and puts the
 record back just after: the session's compaction summaries, then its recent
 stretch word for word, in labelled parts, in order.
 
-- When that is more than about a quarter of what the session held, the first part
-  and as many of the newest as fit go in, and the first part says where the rest is.
+- When that is more than about a quarter of what the session held, or of 200,000
+  tokens if it held less, the first part and as many of the newest as fit go in,
+  and the first part says where the rest is.
 - The whole record is kept for 30 days, in `~/.claude/pipefall/state/`.
 - If the record isn't ready within 2 minutes, the session gets one line saying
   where it will be, and goes on.
@@ -173,7 +174,10 @@ stretch word for word, in labelled parts, in order.
 | `PIPEFALL_RESTORE: off` | a settings file's `env` | on | Turns the restore off |
 
 What an agent held is what its last reply was given, by the usage Claude Code
-records. A part is about 2,250 tokens: a handover has room for 40, a restore for 64.
+records. Where an agent or a session held less than 200,000 tokens, the smallest
+window of current Claude models, the share is of 200,000: one that finished early
+held little, though the next has room. A part is about 2,250 tokens: a handover
+has room for 40, a restore for 64.
 Where no usage is recorded, a handover takes as many parts as it has room for. An
 invalid share (not above 0 and at most 1) counts as the default, with a line in
 pipefall's `errors.log`.
@@ -292,10 +296,11 @@ downloads from this repository's releases. A handover or a restore never touches
 the network.
 
 **What does it cost in context?** About a quarter of what the agent before held,
-and at most 40 parts, about 90,000 tokens. An agent that stopped at 600,000 tokens
-in a 1M window passes on up to 90,000; one that stopped at 160,000 in a 200K
-window passes on about 40,000. A restore takes about a quarter of what the session
-held. `pipefall-share` changes the handover's share.
+or of 200,000 tokens if it held less, and at most 40 parts, about 90,000 tokens.
+An agent that stopped at 600,000 tokens in a 1M window passes on up to 90,000;
+one that stopped at 160,000 in a 200K window, or finished its task at 40,000,
+passes on up to 50,000. A restore takes about a quarter of what the session held,
+or of 200,000. `pipefall-share` changes the handover's share.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts, `pipefall
 check` after, and the rendering itself in `~/.claude/pipefall/state/`, one folder

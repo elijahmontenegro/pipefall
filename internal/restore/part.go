@@ -189,7 +189,7 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 	}
 	pieces := parts.Cut(text)
 	tokens, source := r.budget(ev, rendered)
-	k := Fit(pieces, count, int(tokens*CharsPerToken/Share), rendered.Document)
+	k := Fit(pieces, count, Room(tokens), rendered.Document)
 	number := parts.Piece(r.part, len(pieces), k)
 	if number == 0 {
 		return
@@ -215,6 +215,11 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 	parts.Said(r.place.folder, key, r.part)
 	r.say(context)
 }
+
+// Room is how many UTF-16 units a restore may take when the session held
+// tokens before it compacted: 1/Share of them, or of parts.Floor if it held
+// less, as a session compacted by hand early on has room for more.
+func Room(tokens int64) int { return int(max(tokens, parts.Floor) * CharsPerToken / Share) }
 
 // Note is what the first part adds to its label when parts are left out.
 func Note(total, k int, document string) string { return parts.Note(total, k, document) }

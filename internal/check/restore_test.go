@@ -197,3 +197,38 @@ func TestCheckRestoreWithNoSessionTakesTheNewest(t *testing.T) {
 		t.Errorf("two sessions: exit %d, %s", code, errs)
 	}
 }
+
+// TestCheckRestoreSaysWhenTheBudgetWasOf200K: a session that held less than
+// 200,000 tokens had a share of 200,000, and the check says so.
+func TestCheckRestoreSaysWhenTheBudgetWasOf200K(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	log := filepath.Join(p.Folder, session+".jsonl")
+	fixture.WriteLog(t, log, talk()...)
+	inserted := restored(t, prepared(t, p, log), 1000000)
+	folder := filepath.Join(p.Data, filepath.Base(p.Folder), "restore")
+	var ev restore.Event
+	if err := json.Unmarshal(must(os.ReadFile(filepath.Join(folder, session+".event.json"))), &ev); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		held int64
+		says string
+	}{
+		{80000, "budget: 80000 tokens the session held, from the last reply before it, so a share of 200,000; %d of %d pieces\n"},
+		{300000, "budget: 300000 tokens the session held, from the last reply before it; %d of %d pieces\n"},
+	} {
+		consumed, _ := json.Marshal(restore.Consumed{Parts: len(inserted), Pieces: len(inserted), Tokens: c.held, Source: "the last reply before it"})
+		if err := os.WriteFile(filepath.Join(folder, session+"-"+ev.ID+".consumed.json"), consumed, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		wants(t, checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...), fmt.Sprintf(c.says, len(inserted), len(inserted)))
+	}
+}
+
+func must(data []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return data
+}

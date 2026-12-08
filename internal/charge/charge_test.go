@@ -256,8 +256,8 @@ func budgetOf(t *testing.T, c *Charge, log string) Budget {
 }
 
 // TestABiggerPredecessorGetsABiggerHandover: the budget is a quarter of what
-// the agent before held when it stopped, so an agent that held 800K tokens
-// hands over more than one that held 150K.
+// the agent before held when it stopped, or of 200,000 tokens if it held less,
+// so an agent that held 800K tokens hands over more than one that held 150K.
 func TestABiggerPredecessorGetsABiggerHandover(t *testing.T) {
 	p := fixture.New(t, 10)
 	p.Setenv()
@@ -270,7 +270,7 @@ func TestABiggerPredecessorGetsABiggerHandover(t *testing.T) {
 		t.Fatalf("the document should need 20 to %d parts: %d", parts.Count, len(pieces))
 	}
 	bigBudget, smallBudget := budgetOf(t, c, big), budgetOf(t, c, small)
-	if bigBudget.Held != 800000 || bigBudget.Tokens() != 200000 || smallBudget.Held != 150000 || smallBudget.Tokens() != 37500 {
+	if bigBudget.Held != 800000 || bigBudget.Tokens() != 200000 || smallBudget.Held != 150000 || smallBudget.Tokens() != 50000 {
 		t.Fatalf("budgets: %+v %d, %+v %d", bigBudget, bigBudget.Tokens(), smallBudget, smallBudget.Tokens())
 	}
 	bigFits, smallFits := bigBudget.Count(pieces, parts.Count, "a.md"), smallBudget.Count(pieces, parts.Count, "a.md")
@@ -278,11 +278,45 @@ func TestABiggerPredecessorGetsABiggerHandover(t *testing.T) {
 	if bigFits != len(pieces) || smallFits >= bigFits || smallFits < 2 {
 		t.Errorf("of %d pieces, 800K fits %d and 150K fits %d", len(pieces), bigFits, smallFits)
 	}
-	if want := parts.Fit(pieces, parts.Count, 37500*parts.CharsPerToken, parts.Label, "a.md"); smallFits != want {
-		t.Errorf("150K fits %d, a quarter of it in UTF-16 units %d", smallFits, want)
+	if want := parts.Fit(pieces, parts.Count, 50000*parts.CharsPerToken, parts.Label, "a.md"); smallFits != want {
+		t.Errorf("150K fits %d, a quarter of 200,000 in UTF-16 units %d", smallFits, want)
 	}
-	if got := smallBudget.Says(c, small); got != "about 37,500 tokens, a quarter of the 150,000 tokens agent-small.jsonl held when it stopped, as its last reply's usage says" {
+	if got := smallBudget.Says(c, small); got != "about 50,000 tokens, a quarter of 200,000 tokens, since agent-small.jsonl held 150,000 when it stopped, as its last reply's usage says" {
 		t.Errorf("Says: %q", got)
+	}
+	if got := bigBudget.Says(c, big); got != "about 200,000 tokens, a quarter of the 800,000 tokens agent-big.jsonl held when it stopped, as its last reply's usage says" {
+		t.Errorf("Says: %q", got)
+	}
+}
+
+// TestAnAgentThatHeldLittleHandsOverAQuarterOf200K: an agent that finished
+// its task early held little, though the one after it has a window of at
+// least 200,000 tokens: a small handover goes in whole.
+func TestAnAgentThatHeldLittleHandsOverAQuarterOf200K(t *testing.T) {
+	p := fixture.New(t, 10)
+	p.Setenv()
+	p.Define("builder", "", "")
+	c := Find("builder", p.Project)
+	pieces := document(700)
+	early := budgetOf(t, c, p.Agent("early", "builder", true, nil, 0, fixture.Usage(43043)))
+	if early.Held != 43043 || early.Tokens() != 50000 {
+		t.Fatalf("budget: %+v, %d tokens", early, early.Tokens())
+	}
+	if fits := early.Count(pieces, parts.Count, "a.md"); fits != len(pieces) {
+		t.Errorf("%d of %d pieces go in", fits, len(pieces))
+	}
+	// A quarter of what it held alone would leave some out.
+	if fits := parts.Fit(pieces, parts.Count, 43043/4*parts.CharsPerToken, parts.Label, "a.md"); fits >= len(pieces) {
+		t.Fatalf("the document should need more than a quarter of 43,043 tokens: %d of %d pieces fit it", fits, len(pieces))
+	}
+	if got := early.Says(c, p.Folder); !strings.HasPrefix(got, "about 50,000 tokens, a quarter of 200,000 tokens, since ") ||
+		!strings.Contains(got, " held 43,043 when it stopped") {
+		t.Errorf("Says: %q", got)
+	}
+	// At 200,000 and over, what it held counts.
+	if at := budgetOf(t, c, p.Agent("at", "builder", true, nil, 0, fixture.Usage(200000))); at.Tokens() != 50000 ||
+		!strings.Contains(at.Says(c, "agent-at.jsonl"), "a quarter of the 200,000 tokens agent-at.jsonl held") {
+		t.Errorf("200,000: %d tokens, %q", at.Tokens(), at.Says(c, "agent-at.jsonl"))
 	}
 }
 
@@ -299,13 +333,14 @@ func TestADefinitionCanSetTheShare(t *testing.T) {
 	p.Define("builder", "pipefall: true\npipefall-share: 0.4", "")
 	c := Find("builder", p.Project)
 	b := budgetOf(t, c, small)
-	if c.Share != 0.4 || !c.ShareSet || c.ShareError != "" || b.Tokens() != 60000 {
+	// The share is of 200,000 tokens, as the agent held less.
+	if c.Share != 0.4 || !c.ShareSet || c.ShareError != "" || b.Tokens() != 80000 {
 		t.Fatalf("0.4: %+v, %d tokens", c, b.Tokens())
 	}
 	if fits := b.Count(pieces, parts.Count, "a.md"); fits <= byDefault {
 		t.Errorf("0.4 fits %d parts, a quarter %d", fits, byDefault)
 	}
-	if got := b.Says(c, small); !strings.HasPrefix(got, "about 60,000 tokens, 0.4 (pipefall-share in "+c.Definition+") of the 150,000 tokens") {
+	if got := b.Says(c, small); !strings.HasPrefix(got, "about 80,000 tokens, 0.4 (pipefall-share in "+c.Definition+") of 200,000 tokens, since agent-small.jsonl held 150,000") {
 		t.Errorf("Says: %q", got)
 	}
 	for value, share := range map[string]float64{"1": 1, ".05": 0.05, " 0.5": 0.5, "'0.3'": 0.3} {
@@ -321,7 +356,7 @@ func TestADefinitionCanSetTheShare(t *testing.T) {
 			t.Errorf("%q: %+v", value, c)
 			continue
 		}
-		if got := budgetOf(t, c, small).Says(c, small); !strings.HasPrefix(got, "about 37,500 tokens, a quarter, the default (in "+c.Definition+", "+c.ShareError+") of") {
+		if got := budgetOf(t, c, small).Says(c, small); !strings.HasPrefix(got, "about 50,000 tokens, a quarter, the default (in "+c.Definition+", "+c.ShareError+") of 200,000 tokens") {
 			t.Errorf("%q: Says %q", value, got)
 		}
 	}

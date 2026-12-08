@@ -9,7 +9,7 @@
 // for that rendering and returns its part, labelled and in order as a
 // handover's parts are: the document's first piece, then as many of the
 // newest as fit in about a quarter of what the session held before it
-// compacted.
+// compacted, or of 200,000 tokens (parts.Floor) if it held less.
 //
 // The rendering is pipefall's own, in this process, as a person renders a
 // session: the log, in the default mode, into a folder. It reads the log only
@@ -56,8 +56,8 @@ const (
 	Count = 64
 
 	// CharsPerToken and Share size a restore: about 1/Share of the tokens
-	// the session held before it compacted, at CharsPerToken characters
-	// (UTF-16 units) a token.
+	// the session held before it compacted, or of parts.Floor if it held
+	// less, at CharsPerToken characters (UTF-16 units) a token (Room).
 	CharsPerToken = parts.CharsPerToken
 	Share         = 4
 

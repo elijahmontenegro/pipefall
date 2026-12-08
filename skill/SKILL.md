@@ -47,8 +47,8 @@ the first time.
    printed.
 3. `pipefall-sessions: N` in the definition renders N sessions instead of 3.
    The handover is sized to about a quarter of what the agent before held when
-   it stopped, as its last reply's usage says: the first part, then as many of
-   the newest as fit. `pipefall-share: 0.4` in the definition takes another
+   it stopped, as its last reply's usage says, or of 200,000 tokens if it held
+   less: the first part, then as many of the newest as fit. `pipefall-share: 0.4` in the definition takes another
    share, above 0 and at most 1; anything else is the default, with a line in
    `errors.log`.
 4. Claude Code loads a new or changed agent definition only in a session started

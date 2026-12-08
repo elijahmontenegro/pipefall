@@ -139,10 +139,10 @@ func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
 // before set, and the parts are whole when they are the first and as many of
 // the newest as fit in it; all of them, over the budget, are not.
 func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
-	p := fixture.New(t, 1200)
+	p := fixture.New(t, 3000)
 	p.Setenv()
 	p.Define("builder", "", "")
-	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(40000))
+	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(220000))
 	all, rendering := handedOver(t, p, old, parts.Count)
 	n := len(all)
 	info, err := os.Stat(old)
@@ -158,7 +158,7 @@ func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
 	p.Agent("new", "builder", true, nil, 0, given(fitted))
 	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
 	for _, want := range []string{
-		"budget: about 10,000 tokens, a quarter of the 40,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
+		"budget: about 55,000 tokens, a quarter of the 220,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
 		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, the oldest after the first, did not fit\n", k, n, n-k+1),
 		"joined parts equal a rendering: " + rendering + " (its first part and its newest)\n", "ends at the resume line: true",
 	} {
@@ -175,6 +175,26 @@ func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
 	if !strings.Contains(out, fmt.Sprintf("parts in order: true, whole: false (%d parts, labelled of [%d])\n", n, n)) ||
 		!strings.Contains(out, "joined parts equal a rendering: "+rendering+"\n") {
 		t.Errorf("parts over the budget were taken as whole:\n%s", out)
+	}
+}
+
+// TestCheckSaysWhenTheBudgetWasOf200K: an agent that held less than 200,000
+// tokens left a quarter of 200,000, and a small handover whole.
+func TestCheckSaysWhenTheBudgetWasOf200K(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(43043))
+	all, _ := handedOver(t, p, old, parts.Count)
+	p.Agent("new", "builder", true, nil, 0, given(all))
+	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
+	for _, want := range []string{
+		"budget: about 50,000 tokens, a quarter of 200,000 tokens, since agent-old.jsonl held 43,043 when it stopped, as its last reply's usage says\n",
+		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d])\n", len(all), len(all)),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
 	}
 }
 

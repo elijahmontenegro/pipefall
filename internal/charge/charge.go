@@ -33,9 +33,10 @@ import (
 // previous agent's and the ones before it.
 const Sessions = 3
 
-// Share is how much of what the previous agent held when it stopped its
-// handover may take, when the definition does not say: a quarter, as a restore
-// takes of what a session held before it compacted.
+// Share is how much of what the previous agent held when it stopped, or of
+// parts.Floor if it held less, its handover may take, when the definition does
+// not say: a quarter, as a restore takes of what a session held before it
+// compacted.
 const Share = 0.25
 
 // Wait is how long a part waits for the rendering, or for the part before it.
@@ -140,7 +141,8 @@ func Find(agentType, project string) *Charge {
 }
 
 // Budget is how much of the next agent's context a handover may take: a share
-// of what the previous agent held when it stopped.
+// of what the previous agent held when it stopped, or of parts.Floor if it
+// held less.
 type Budget struct {
 	Held  int64   // the tokens the previous agent held when it stopped; 0 when its log does not say
 	Share float64 // how much of them the handover may take
@@ -152,8 +154,14 @@ func (c *Charge) Budget(log string, size int64) Budget {
 	return Budget{Held: claude.Held(log, size), Share: c.Share}
 }
 
-// Tokens is the budget in tokens, or 0 when there is none.
-func (b Budget) Tokens() int64 { return int64(float64(b.Held) * b.Share) }
+// Tokens is the budget in tokens, or 0 when there is none: the share of what
+// the agent held, or of parts.Floor if it held less.
+func (b Budget) Tokens() int64 {
+	if b.Held <= 0 {
+		return 0
+	}
+	return int64(float64(max(b.Held, parts.Floor)) * b.Share)
+}
 
 // Count is how many parts of these pieces go in, with count hook entries: the
 // first and as many of the newest as fit in the budget (parts.Fit), or, with no
@@ -182,8 +190,11 @@ func (b Budget) Says(c *Charge, log string) string {
 	case c.ShareSet:
 		share += " (pipefall-share in " + c.Definition + ")"
 	}
-	return fmt.Sprintf("about %s tokens, %s of the %s tokens %s held when it stopped, as its last reply's usage says",
-		text.Commas(b.Tokens()), share, text.Commas(b.Held), filepath.Base(log))
+	of := fmt.Sprintf("the %s tokens %s held when it stopped", text.Commas(b.Held), filepath.Base(log))
+	if b.Held < parts.Floor {
+		of = fmt.Sprintf("%s tokens, since %s held %s when it stopped", text.Commas(parts.Floor), filepath.Base(log), text.Commas(b.Held))
+	}
+	return fmt.Sprintf("about %s tokens, %s of %s, as its last reply's usage says", text.Commas(b.Tokens()), share, of)
 }
 
 // MemoryIndex is the index of the memory Claude Code keeps for the charge,

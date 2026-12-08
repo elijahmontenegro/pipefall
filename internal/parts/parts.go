@@ -48,6 +48,13 @@ const (
 	// CharsPerToken is how many UTF-16 units a token is taken to be, when a
 	// handover's or a restore's budget in tokens becomes room for parts.
 	CharsPerToken = 4
+
+	// Floor is the fewest tokens a handover's or a restore's budget takes its
+	// share of: 200,000, the smallest context window of current Claude
+	// models. What an agent held stands for its window only when it stopped at
+	// its limit; one that finished early held little, though the agent after
+	// it has room.
+	Floor = 200000
 )
 
 // Wait is how long a part waits for the parts before it to enter the order;
