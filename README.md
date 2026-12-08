@@ -150,19 +150,28 @@ handover in doubt.
 
 ## The restore
 
-When a session compacts, by `/compact` or by itself, Claude Code replaces its
-history with a summary. Pipefall renders the session just before, and puts the
-record back just after: the session's compaction summaries, then its recent
-stretch word for word, in labelled parts, in order.
+When a session's context fills, or you run `/compact`, Claude Code replaces the
+conversation with a summary. Pipefall puts the session's own record back right
+after.
 
-- When that is more than about a quarter of what the session held, or of 200,000
-  tokens if it held less, the first part and as many of the newest as fit go in,
-  and the first part says where the rest is.
-- The whole record is kept for 30 days, in `~/.claude/pipefall/state/`.
-- If the record isn't ready within 2 minutes, the session gets one line saying
-  where it will be, and goes on.
-- Agents are skipped (a charge's agents get their handover instead), and so are
-  `claude -p` and the Agent SDK.
+1. **Before the compaction,** it starts rendering the session in the background:
+   its earlier summaries, then its recent stretch word for word. Compacting takes
+   a minute or two, so the rendering is usually ready when it ends.
+2. **After the compaction,** it inserts the document in labelled parts, in order.
+   If it's larger than about a quarter of what the session held (or of 200,000
+   tokens), the first part and the newest parts that fit go in, and the first
+   part says where the rest is.
+3. **If the rendering isn't ready 2 minutes after the compaction,** pipefall
+   doesn't hold your session up. It inserts one line saying where the record will
+   be, and the session carries on while the rendering finishes.
+
+Beside the document it writes the *whole record*: every session word for word,
+for anything the document leaves out. Both stay in `~/.claude/pipefall/state/`
+for 30 days, then pipefall deletes them.
+
+Agents are skipped (a charge's agents get their handover instead), and so are
+`claude -p` and the Agent SDK. To turn the restore off, see
+[Turning it off](#turning-it-off).
 
 ## Sizes and knobs
 
@@ -184,10 +193,16 @@ pipefall's `errors.log`.
 
 ## Updating
 
-Pipefall updates its own copy once a day at most, at a session's start, without
-making the session wait. A release must be signed with pipefall's release key. A
-new version runs on trial: if it fails, the old one takes back over, and that
-version is never taken again. It follows Claude Code's own update settings:
+Pipefall checks for a new release at most once a day, when a session starts,
+without making the session wait. Most days there's nothing new, and it does
+nothing. When there is a new release, pipefall:
+
+1. downloads it, and checks it's signed with pipefall's release key;
+2. installs it beside the current version, and runs it once on your machine;
+3. switches to it. If the new version then fails, pipefall switches back by
+   itself, and never takes that version again.
+
+It follows Claude Code's own update settings:
 
 | Setting | Where | What it does to pipefall |
 | --- | --- | --- |
