@@ -56,7 +56,8 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 		if ok && consumed.Parts > 0 {
 			count = consumed.Parts
 		}
-		report(stdout, found.parts, documents(filepath.Join(restores, session)), "the restore rendering", count)
+		report(stdout, found.parts, documents(filepath.Join(restores, session)), "the restore rendering",
+			func(string, []string) int { return count })
 		if ok && consumed.Parts > 0 {
 			fmt.Fprintf(stdout, "budget: %d tokens the session held, from %s; %d of %d pieces\n",
 				consumed.Tokens, consumed.Source, consumed.Parts, consumed.Pieces)

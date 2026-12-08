@@ -10,6 +10,13 @@
 // only after the part before it, so that Claude Code inserts the parts in
 // order before the agent's first word.
 //
+// What goes in is sized to what the previous agent held when it stopped, as
+// its last reply's usage records it: the first piece, which says how to read
+// the rest and where the whole record is, then as many of the newest as fit in
+// a share of it, a quarter unless the definition's pipefall-share says
+// otherwise, and one piece an entry at most. Where its log records no usage,
+// as many go in as there are entries for.
+//
 // Anything else (another agent, a resumed one, a charge's first agent) returns
 // at once with nothing. When the charge's handover cannot be made, the first
 // part says so in one line, so neither the agent nor the person relies on a
@@ -56,6 +63,7 @@ type hook struct {
 	projectFolder string
 	folder        string
 	key           string // the order's key, once this registration does the work
+	fits          int    // how many parts go in: the first and the newest that fit the budget
 	entered       bool   // in the order: the parts after it follow it
 	said          bool
 }
@@ -141,10 +149,17 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		h.fail(err)
 		return
 	}
-	stem, err := charge.RenderingStem(log, c.Sessions)
+	// One look at the log names the rendering and reads the budget, so every
+	// part with the same key fits the same pieces to the same budget.
+	info, err := os.Stat(log)
 	if err != nil {
 		h.fail(err)
 		return
+	}
+	stem := charge.StemOf(log, info, c.Sessions)
+	budget := c.Budget(log, info.Size())
+	if part == 1 && c.ShareError != "" {
+		h.log(fmt.Errorf("%s: %s, so the handover takes the default, %v", c.Definition, c.ShareError, charge.Share))
 	}
 	// From here a part that fails still keeps the order (fail).
 	h.key = stem + "-" + h.agentID
@@ -155,16 +170,16 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	}
 	pieces := parts.Cut(text)
 	total := len(pieces)
-	number := parts.Piece(part, total, count)
+	whole := filepath.Join(h.folder, stem+".md")
+	h.fits = budget.Count(pieces, count, whole)
+	number := parts.Piece(part, total, h.fits)
 	if number == 0 {
 		return
 	}
 	context := parts.Label(number, total)
-	if from, to := parts.Left(total, count); part == 1 && from > 0 {
-		context += fmt.Sprintf(" [Parts %d to %d, the oldest after this one, did not fit: %d of %d left out. "+
-			"The whole handover is in %s. Tell the session that started you.]",
-			from, to, to-from+1, total, filepath.Join(h.folder, stem+".md"))
-		note := fmt.Sprintf("%s: %d parts, %d fit\n", filepath.Base(log), total, count)
+	if part == 1 && h.fits < total {
+		context += parts.Note(total, h.fits, whole)
+		note := fmt.Sprintf("%s: %d parts, %d fit\n", filepath.Base(log), total, h.fits)
 		if err := os.WriteFile(filepath.Join(h.folder, "did-not-fit.txt"), []byte(note), 0o644); err != nil {
 			h.log(err)
 		}
@@ -179,11 +194,11 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	}
 	h.entered = true
 	if missing := follow(h.folder, h.key, part); len(missing) > 0 {
-		context += missingNote(missing, total, count, filepath.Join(h.folder, stem+".md"))
+		context += missingNote(missing, total, h.fits, whole)
 		h.log(fmt.Errorf("parts before this one are missing: %v", missing))
 	}
 	context += "\n" + pieces[number-1]
-	if part == min(total, count) {
+	if part == h.fits {
 		parts.FinishLast(h.folder, h.key, part)
 	}
 	parts.Said(h.folder, h.key, part)

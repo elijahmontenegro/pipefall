@@ -217,42 +217,13 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 }
 
 // Note is what the first part adds to its label when parts are left out.
-func Note(total, k int, document string) string {
-	from, to := parts.Left(total, k)
-	if from == 0 {
-		return ""
-	}
-	return fmt.Sprintf(" [Parts %d to %d, the oldest after this one, did not fit: %d of %d left out. They are in %s.]",
-		from, to, to-from+1, total, document)
-}
+func Note(total, k int, document string) string { return parts.Note(total, k, document) }
 
 // Fit is how many parts a restore of these pieces takes: the first piece and
 // as many of the newest as fit in budget UTF-16 units with their labels, at
-// most count, and never fewer than the first and the newest.
+// most count, and never fewer than the first and the newest (parts.Fit).
 func Fit(pieces []string, count, budget int, document string) int {
-	total := len(pieces)
-	most := min(total, count)
-	units := make([]int, total)
-	for i, piece := range pieces {
-		units[i] = parts.Units(piece)
-	}
-	for k := most; k > 2; k-- {
-		if cost(units, k, document) <= budget {
-			return k
-		}
-	}
-	return min(2, most)
-}
-
-// cost is the UTF-16 units k parts of the pieces take, labels and note too.
-func cost(units []int, k int, document string) int {
-	total := len(units)
-	n := parts.Units(Note(total, k, document))
-	for entry := 1; entry <= k; entry++ {
-		number := parts.Piece(entry, total, k)
-		n += parts.Units(Label(number, total)) + 1 + units[number-1]
-	}
-	return n
+	return parts.Fit(pieces, count, budget, Label, document)
 }
 
 // budget is how many tokens the session held before it compacted, and where

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 func TestMain(m *testing.M) {
@@ -36,8 +38,9 @@ func TestNextSaysWhatTheNextAgentWillBeGiven(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
 	pieces := len(parts.Cut(p.Rendering()))
-	for _, want := range []string{"previous agent: agent-old.jsonl (session session-1)",
-		fmt.Sprintf("parts: %d of 40, lines: 402, sessions: 3, rendering: agent-old-", pieces),
+	for _, want := range []string{"previous agent: agent-old.jsonl (session session-1)\n",
+		"budget: none: no reply in agent-old.jsonl records its usage, so up to 40 parts go in\n",
+		fmt.Sprintf("parts: %d of %d go in, lines: 402, sessions: 3, rendering: agent-old-", pieces, pieces),
 		"last lines:", "  [Claude Resuming...]"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
@@ -52,9 +55,43 @@ func TestNextSaysWhatWillNotFit(t *testing.T) {
 	p.Agent("old", "builder", true, nil, 0)
 	code, out, _ := run(t, "--project="+p.Project, "builder")
 	n := len(parts.Cut(p.Rendering()))
-	want := fmt.Sprintf("parts: %d of 40  (DOES NOT FIT: parts 2 to %d, the oldest after the first, will be left out)", n, n-39)
+	want := fmt.Sprintf("parts: 40 of %d go in (2 to %d, the oldest after the first, are left out), lines: 5002", n, n-39)
 	if code != 0 || n <= 40 || !strings.Contains(out, want) {
 		t.Errorf("exit %d, %d pieces:\n%s", code, n, out)
+	}
+}
+
+// TestNextSaysTheBudgetAndWhatFitsIt: the budget is a quarter of what the
+// agent before held when it stopped, or the definition's share of it.
+func TestNextSaysTheBudgetAndWhatFitsIt(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Setenv()
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(40000))
+	for _, c := range []struct {
+		extra, share string
+		tokens       int
+	}{
+		{"", "a quarter", 10000},
+		{"pipefall: true\npipefall-share: 0.6", "0.6 (pipefall-share in ", 24000},
+	} {
+		p.Define("builder", c.extra, "")
+		code, out, errs := run(t, "builder", "--project", p.Project)
+		if code != 0 || errs != "" {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		pieces := parts.Cut(p.Rendering())
+		rendering, _ := filepath.Glob(filepath.Join(p.Data, "*", "*-last3.md"))
+		k := parts.Fit(pieces, parts.Count, c.tokens*parts.CharsPerToken, parts.Label, rendering[0])
+		for _, want := range []string{
+			fmt.Sprintf("budget: about %s tokens, %s", text.Commas(int64(c.tokens)), c.share),
+			"of the 40,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
+			fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 1202", k, len(pieces), len(pieces)-k+1),
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("no %q in:\n%s", want, out)
+			}
+		}
 	}
 }
 

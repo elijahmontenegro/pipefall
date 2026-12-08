@@ -46,6 +46,11 @@ the first time.
    words: the transcript keeps its words and its failed calls, not what its tools
    printed.
 3. `pipefall-sessions: N` in the definition renders N sessions instead of 3.
+   The handover is sized to about a quarter of what the agent before held when
+   it stopped, as its last reply's usage says: the first part, then as many of
+   the newest as fit. `pipefall-share: 0.4` in the definition takes another
+   share, above 0 and at most 1; anything else is the default, with a line in
+   `errors.log`.
 4. Claude Code loads a new or changed agent definition only in a session started
    after it: restart before the charge's first agent, and after editing its
    definition. (The `pipefall: true` line itself is read by the hook at each
@@ -58,8 +63,8 @@ PowerShell, start each with `& `.
 
 - **Before starting a new agent of a charge,** see what it will be given:
   `"${PIPEFALL}" next <charge>`
-  It names the previous agent, the sessions, the number of parts (40 fit) and the
-  last lines. A wrong or missing handover is seen here, before an agent starts on
+  It names the previous agent, the budget and where it comes from, the sessions,
+  how many parts go in (at most 40) and the last lines. A wrong or missing handover is seen here, before an agent starts on
   it.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`

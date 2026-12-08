@@ -178,6 +178,59 @@ func TestTheFirstAndTheNewestPiecesGoInWhenTheyDoNotAllFit(t *testing.T) {
 	}
 }
 
+// TestFitTakesTheFirstAndAsManyOfTheNewestAsFit: the parts that go in, as
+// their texts measure, fit the budget, and one more would not; however small
+// the budget, the first piece and the newest go in.
+func TestFitTakesTheFirstAndAsManyOfTheNewestAsFit(t *testing.T) {
+	var pieces []string
+	for n := range 30 {
+		pieces = append(pieces, fmt.Sprintf("piece %02d ", n+1)+strings.Repeat("words ", 165)+"\n")
+	}
+	where := filepath.Join("state", "a-rendering.md")
+	// units is what k parts insert, measured from their texts.
+	units := func(k int) int {
+		n := 0
+		for entry := 1; entry <= k; entry++ {
+			number := Piece(entry, len(pieces), k)
+			text := Label(number, len(pieces))
+			if entry == 1 {
+				text += Note(len(pieces), k, where)
+			}
+			n += Units(text + "\n" + pieces[number-1])
+		}
+		return n
+	}
+	for _, budget := range []int{0, 500, units(2), units(2) + 1, units(3) - 1, units(3), 12345, 20000, units(29), units(30), 1 << 30} {
+		k := Fit(pieces, 40, budget, Label, where)
+		switch {
+		case k < 2:
+			t.Errorf("budget %d: %d parts, fewer than the first and the newest", budget, k)
+		case k > 2 && units(k) > budget:
+			t.Errorf("budget %d: %d parts take %d", budget, k, units(k))
+		case k < 30 && units(k+1) <= budget:
+			t.Errorf("budget %d: %d parts, though %d fit in %d", budget, k, k+1, units(k+1))
+		}
+	}
+	if k := Fit(pieces, 40, 1<<30, Label, where); k != 30 {
+		t.Errorf("all should fit: %d", k)
+	}
+	if k := Fit(pieces, 12, 1<<30, Label, where); k != 12 {
+		t.Errorf("no more parts than entries: %d", k)
+	}
+	if k := Fit(pieces[:1], 40, 0, Label, where); k != 1 {
+		t.Errorf("one piece: %d", k)
+	}
+	if k := Fit(pieces, 1, 0, Label, where); k != 1 {
+		t.Errorf("one entry: %d", k)
+	}
+	if got := Note(30, 12, where); got != " [Parts 2 to 19, the oldest after this one, did not fit: 18 of 30 left out. They are in "+where+".]" {
+		t.Errorf("Note: %q", got)
+	}
+	if Note(30, 30, where) != "" || Note(30, 40, where) != "" {
+		t.Error("a note where nothing is left out")
+	}
+}
+
 func upFrom(first, last int) []int {
 	var list []int
 	for n := first; n <= last; n++ {

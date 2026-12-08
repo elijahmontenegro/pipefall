@@ -431,9 +431,9 @@ func TestWhatDoesNotFitIsSaidAndTheFirstAndNewestGoIn(t *testing.T) {
 		t.Fatalf("renderings: %v", rendering)
 	}
 	label, rest, _ := strings.Cut(texts[1], "\n")
-	note := fmt.Sprintf(" [Parts 2 to %d, the oldest after this one, did not fit: %d of %d left out. The whole handover is in %s. ",
+	note := fmt.Sprintf(" [Parts 2 to %d, the oldest after this one, did not fit: %d of %d left out. They are in %s.]",
 		n-1, n-2, n, rendering[0])
-	if !strings.HasPrefix(label, parts.Label(1, n)+note) {
+	if label != parts.Label(1, n)+note {
 		t.Errorf("the first part's label: %q", label)
 	}
 	if rest != pieces[0] {
@@ -451,6 +451,86 @@ func TestWhatDoesNotFitIsSaidAndTheFirstAndNewestGoIn(t *testing.T) {
 	written, err := os.ReadFile(filepath.Join(p.Data, filepath.Base(p.Folder), "did-not-fit.txt"))
 	if want := "agent-old.jsonl: " + strconv.Itoa(n) + " parts, 2 fit\n"; err != nil || string(written) != want {
 		t.Errorf("did-not-fit.txt: %q, %v", written, err)
+	}
+}
+
+// sized checks a start's parts against a budget of the agent before's held
+// tokens at share: the first piece with its note, then the newest, as many as
+// fit, ending at the resume line, in order. It gives how many went in.
+func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, held int64, share float64) int {
+	t.Helper()
+	texts := inserted(t, done)
+	pieces := parts.Cut(p.Rendering())
+	n := len(pieces)
+	rendering := leftBehind(t, p, "*-last3.md")
+	if len(rendering) != 1 {
+		t.Fatalf("renderings: %v", rendering)
+	}
+	budget := int(float64(held)*share) * parts.CharsPerToken
+	k := len(texts)
+	if want := parts.Fit(pieces, parts.Count, budget, parts.Label, rendering[0]); k != want || k <= 2 || k >= n {
+		t.Fatalf("%d of %d parts went in, the budget gives %d; errors.log:\n%s", k, n, want, errorsLogged(p))
+	}
+	if got := keys(texts); !slices.Equal(got, upTo(k)) {
+		t.Fatalf("parts inserted: %v", got)
+	}
+	units := 0
+	for entry := 1; entry <= k; entry++ {
+		number := parts.Piece(entry, n, k)
+		want := parts.Label(number, n) + "\n" + pieces[number-1]
+		if entry == 1 {
+			want = parts.Label(1, n) + parts.Note(n, k, rendering[0]) + "\n" + pieces[0]
+		}
+		if texts[entry] != want {
+			t.Errorf("part %d is not piece %d under its label", entry, number)
+		}
+		units += parts.Units(texts[entry])
+	}
+	if units > budget {
+		t.Errorf("the parts take %d UTF-16 units, over the budget of %d", units, budget)
+	}
+	if !strings.HasSuffix(strings.TrimRightFunc(texts[k], text.IsSpace), parts.ResumeLine) {
+		t.Error("the last part must end at the resume line")
+	}
+	if !inOrder(t, p, id, upTo(k)) {
+		t.Error("the parts must finish in order")
+	}
+	return k
+}
+
+// TestTheHandoverIsSizedToWhatTheAgentBeforeHeld: the parts that go in fit in
+// a quarter of what the agent before held when it stopped, as its last reply's
+// usage says: the first piece, then the newest.
+func TestTheHandoverIsSizedToWhatTheAgentBeforeHeld(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(40000))
+	sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 40000, charge.Share)
+	written, err := os.ReadFile(filepath.Join(p.Data, filepath.Base(p.Folder), "did-not-fit.txt"))
+	if err != nil || !strings.HasPrefix(string(written), "agent-old.jsonl: ") {
+		t.Errorf("did-not-fit.txt: %q, %v", written, err)
+	}
+	if logged := errorsLogged(p); logged != "" {
+		t.Errorf("errors.log:\n%s", logged)
+	}
+}
+
+// TestTheShareIsTheDefinitionsOrAQuarter: pipefall-share takes more or less of
+// what the agent before held; a share that is not one is the default, said
+// once in errors.log.
+func TestTheShareIsTheDefinitionsOrAQuarter(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(40000))
+	p.Define("builder", "pipefall: true\npipefall-share: 1.5", "")
+	byDefault := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 40000, charge.Share)
+	logged := errorsLogged(p)
+	if strings.Count(logged, "pipefall-share \"1.5\" is not above 0 and at most 1, so the handover takes the default, 0.25") != 1 ||
+		!strings.HasPrefix(logged, "new part 1, ") {
+		t.Errorf("errors.log:\n%s", logged)
+	}
+	p.Define("builder", "pipefall: true\npipefall-share: 0.5", "")
+	if more := sized(t, p, "newer", start(t, p, "newer", "builder", parts.Count, "hook", nil), 40000, 0.5); more <= byDefault {
+		t.Errorf("half fits %d parts, a quarter %d", more, byDefault)
 	}
 }
 

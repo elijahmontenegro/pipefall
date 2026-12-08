@@ -1,6 +1,7 @@
 package charge
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 )
 
 func TestMain(m *testing.M) {
@@ -229,5 +231,123 @@ func TestARenderingIsNamedForThisBuild(t *testing.T) {
 	after, _ := RenderingStem(log, 3)
 	if before == after || !strings.HasSuffix(after, "-last3") {
 		t.Errorf("a new build names its renderings anew: %q, %q", before, after)
+	}
+}
+
+// document is a made-up handover of lines lines, cut into pieces.
+func document(lines int) []string {
+	var b strings.Builder
+	b.WriteString("# Context for continuing this work\n")
+	for n := range lines {
+		fmt.Fprintf(&b, "line %05d of a made-up handover, said in words so the next agent knows it\n", n)
+	}
+	b.WriteString(parts.ResumeLine + "\n")
+	return parts.Cut(b.String())
+}
+
+// budgetOf is a charge's budget with the log as it stands.
+func budgetOf(t *testing.T, c *Charge, log string) Budget {
+	t.Helper()
+	info, err := os.Stat(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Budget(log, info.Size())
+}
+
+// TestABiggerPredecessorGetsABiggerHandover: the budget is a quarter of what
+// the agent before held when it stopped, so an agent that held 800K tokens
+// hands over more than one that held 150K.
+func TestABiggerPredecessorGetsABiggerHandover(t *testing.T) {
+	p := fixture.New(t, 10)
+	p.Setenv()
+	p.Define("builder", "", "")
+	big := p.Agent("big", "builder", true, nil, 0, fixture.Usage(800000))
+	small := p.Agent("small", "builder", true, nil, 0, fixture.Usage(150000))
+	c := Find("builder", p.Project)
+	pieces := document(3000)
+	if len(pieces) < 20 || len(pieces) > parts.Count {
+		t.Fatalf("the document should need 20 to %d parts: %d", parts.Count, len(pieces))
+	}
+	bigBudget, smallBudget := budgetOf(t, c, big), budgetOf(t, c, small)
+	if bigBudget.Held != 800000 || bigBudget.Tokens() != 200000 || smallBudget.Held != 150000 || smallBudget.Tokens() != 37500 {
+		t.Fatalf("budgets: %+v %d, %+v %d", bigBudget, bigBudget.Tokens(), smallBudget, smallBudget.Tokens())
+	}
+	bigFits, smallFits := bigBudget.Count(pieces, parts.Count, "a.md"), smallBudget.Count(pieces, parts.Count, "a.md")
+	t.Logf("of %d pieces, 800K fits %d and 150K fits %d", len(pieces), bigFits, smallFits)
+	if bigFits != len(pieces) || smallFits >= bigFits || smallFits < 2 {
+		t.Errorf("of %d pieces, 800K fits %d and 150K fits %d", len(pieces), bigFits, smallFits)
+	}
+	if want := parts.Fit(pieces, parts.Count, 37500*parts.CharsPerToken, parts.Label, "a.md"); smallFits != want {
+		t.Errorf("150K fits %d, a quarter of it in UTF-16 units %d", smallFits, want)
+	}
+	if got := smallBudget.Says(c, small); got != "about 37,500 tokens, a quarter of the 150,000 tokens agent-small.jsonl held when it stopped, as its last reply's usage says" {
+		t.Errorf("Says: %q", got)
+	}
+}
+
+// TestADefinitionCanSetTheShare: pipefall-share is a fraction of what the
+// agent before held, above 0 and at most 1; anything else is the default, and
+// says what is wrong.
+func TestADefinitionCanSetTheShare(t *testing.T) {
+	p := fixture.New(t, 10)
+	p.Setenv()
+	small := p.Agent("small", "builder", true, nil, 0, fixture.Usage(150000))
+	pieces := document(3000)
+	p.Define("builder", "", "")
+	byDefault := budgetOf(t, Find("builder", p.Project), small).Count(pieces, parts.Count, "a.md")
+	p.Define("builder", "pipefall: true\npipefall-share: 0.4", "")
+	c := Find("builder", p.Project)
+	b := budgetOf(t, c, small)
+	if c.Share != 0.4 || !c.ShareSet || c.ShareError != "" || b.Tokens() != 60000 {
+		t.Fatalf("0.4: %+v, %d tokens", c, b.Tokens())
+	}
+	if fits := b.Count(pieces, parts.Count, "a.md"); fits <= byDefault {
+		t.Errorf("0.4 fits %d parts, a quarter %d", fits, byDefault)
+	}
+	if got := b.Says(c, small); !strings.HasPrefix(got, "about 60,000 tokens, 0.4 (pipefall-share in "+c.Definition+") of the 150,000 tokens") {
+		t.Errorf("Says: %q", got)
+	}
+	for value, share := range map[string]float64{"1": 1, ".05": 0.05, " 0.5": 0.5, "'0.3'": 0.3} {
+		p.Define("builder", "pipefall: true\npipefall-share: "+value, "")
+		if c := Find("builder", p.Project); c.Share != share || !c.ShareSet || c.ShareError != "" {
+			t.Errorf("%q: %+v", value, c)
+		}
+	}
+	for _, value := range []string{"0", "1.5", "-0.25", "a third", "40%", "NaN", "Inf", ""} {
+		p.Define("builder", "pipefall: true\npipefall-share: "+value, "")
+		c := Find("builder", p.Project)
+		if c.Share != Share || c.ShareSet || !strings.Contains(c.ShareError, "pipefall-share \""+value+"\" is not above 0 and at most 1") {
+			t.Errorf("%q: %+v", value, c)
+			continue
+		}
+		if got := budgetOf(t, c, small).Says(c, small); !strings.HasPrefix(got, "about 37,500 tokens, a quarter, the default (in "+c.Definition+", "+c.ShareError+") of") {
+			t.Errorf("%q: Says %q", value, got)
+		}
+	}
+}
+
+// TestWithNoUsageTheHandoverIsAsBefore: where the agent before's log records
+// no usage, nothing is measured: as many parts go in as there are entries.
+func TestWithNoUsageTheHandoverIsAsBefore(t *testing.T) {
+	p := fixture.New(t, 10)
+	p.Setenv()
+	p.Define("builder", "", "")
+	synthetic := map[string]any{"type": "assistant", "message": map[string]any{"model": "<synthetic>", "content": []any{},
+		"usage": map[string]any{"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0}}}
+	log := p.Agent("quiet", "builder", true, nil, 0, synthetic)
+	c := Find("builder", p.Project)
+	b := budgetOf(t, c, log)
+	if b.Held != 0 || b.Tokens() != 0 {
+		t.Fatalf("budget: %+v", b)
+	}
+	for _, lines := range []int{300, 5000} {
+		pieces := document(lines)
+		if got, want := b.Count(pieces, parts.Count, "a.md"), min(len(pieces), parts.Count); got != want {
+			t.Errorf("%d pieces: %d go in, want %d", len(pieces), got, want)
+		}
+	}
+	if got := b.Says(c, log); got != "none: no reply in agent-quiet.jsonl records its usage, so up to 40 parts go in" {
+		t.Errorf("Says: %q", got)
 	}
 }

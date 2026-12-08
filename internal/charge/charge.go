@@ -15,11 +15,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/own"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
@@ -31,6 +33,11 @@ import (
 // previous agent's and the ones before it.
 const Sessions = 3
 
+// Share is how much of what the previous agent held when it stopped its
+// handover may take, when the definition does not say: a quarter, as a restore
+// takes of what a session held before it compacted.
+const Share = 0.25
+
 // Wait is how long a part waits for the rendering, or for the part before it.
 const Wait = 240 * time.Second
 
@@ -39,6 +46,15 @@ type Charge struct {
 	Name       string
 	Definition string
 	Sessions   int
+	// Share is how much of what the previous agent held its handover may
+	// take: the definition's pipefall-share, else Share.
+	Share float64
+	// ShareSet says the definition gave Share.
+	ShareSet bool
+	// ShareError says what is wrong with the definition's pipefall-share
+	// when it is not a share, above 0 and at most 1: Share is then the
+	// default.
+	ShareError string
 	Memory     string
 }
 
@@ -109,10 +125,65 @@ func Find(agentType, project string) *Charge {
 					sessions = n
 				}
 			}
-			return &Charge{Name: agentType, Definition: path, Sessions: max(1, sessions), Memory: fields["memory"]}
+			c := &Charge{Name: agentType, Definition: path, Sessions: max(1, sessions), Share: Share, Memory: fields["memory"]}
+			if value, ok := fields["pipefall-share"]; ok {
+				if share, err := strconv.ParseFloat(text.TrimSpace(value), 64); err == nil && share > 0 && share <= 1 {
+					c.Share, c.ShareSet = share, true
+				} else {
+					c.ShareError = fmt.Sprintf("pipefall-share %q is not above 0 and at most 1", value)
+				}
+			}
+			return c
 		}
 	}
 	return nil
+}
+
+// Budget is how much of the next agent's context a handover may take: a share
+// of what the previous agent held when it stopped.
+type Budget struct {
+	Held  int64   // the tokens the previous agent held when it stopped; 0 when its log does not say
+	Share float64 // how much of them the handover may take
+}
+
+// Budget is the handover's budget when the previous agent's log is log, as it
+// stood at size bytes: what its last reply was given (claude.Held).
+func (c *Charge) Budget(log string, size int64) Budget {
+	return Budget{Held: claude.Held(log, size), Share: c.Share}
+}
+
+// Tokens is the budget in tokens, or 0 when there is none.
+func (b Budget) Tokens() int64 { return int64(float64(b.Held) * b.Share) }
+
+// Count is how many parts of these pieces go in, with count hook entries: the
+// first and as many of the newest as fit in the budget (parts.Fit), or, with no
+// budget, as many as there are entries for. where is the rendering the first
+// part's note names.
+func (b Budget) Count(pieces []string, count int, where string) int {
+	if b.Held <= 0 {
+		return min(len(pieces), count)
+	}
+	return parts.Fit(pieces, count, int(b.Tokens())*parts.CharsPerToken, parts.Label, where)
+}
+
+// Says is the budget in words, and where it comes from: for `pipefall next`
+// and `pipefall check`, log being the previous agent's.
+func (b Budget) Says(c *Charge, log string) string {
+	if b.Held <= 0 {
+		return fmt.Sprintf("none: no reply in %s records its usage, so up to %d parts go in", filepath.Base(log), parts.Count)
+	}
+	share := "a quarter"
+	if b.Share != Share {
+		share = strconv.FormatFloat(b.Share, 'f', -1, 64)
+	}
+	switch {
+	case c.ShareError != "":
+		share += ", the default (in " + c.Definition + ", " + c.ShareError + ")"
+	case c.ShareSet:
+		share += " (pipefall-share in " + c.Definition + ")"
+	}
+	return fmt.Sprintf("about %s tokens, %s of the %s tokens %s held when it stopped, as its last reply's usage says",
+		text.Commas(b.Tokens()), share, text.Commas(b.Held), filepath.Base(log))
 }
 
 // MemoryIndex is the index of the memory Claude Code keeps for the charge,
@@ -217,12 +288,18 @@ func Renderings(projectFolder, data string) (string, error) {
 // now, so a rendering is made once and reused until either changes: the
 // renderer is this program, known by its file's time.
 func RenderingStem(log string, sessions int) (string, error) {
-	logInfo, err := os.Stat(log)
+	info, err := os.Stat(log)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s-%d-%d-%d-last%d", claude.Stem(log), logInfo.Size(),
-		logInfo.ModTime().UnixNano(), built(), sessions), nil
+	return StemOf(log, info, sessions), nil
+}
+
+// StemOf is RenderingStem for the log as info found it, so that a start names
+// its rendering and reads its budget from one look at the log.
+func StemOf(log string, info fs.FileInfo, sessions int) string {
+	return fmt.Sprintf("%s-%d-%d-%d-last%d", claude.Stem(log), info.Size(),
+		info.ModTime().UnixNano(), built(), sessions)
 }
 
 // built is when this program's file was written, in Unix nanoseconds, or 0.

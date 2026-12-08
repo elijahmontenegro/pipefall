@@ -135,6 +135,49 @@ func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
 	}
 }
 
+// TestCheckHoldsAHandoverToItsBudget: the check says the budget the agent
+// before set, and the parts are whole when they are the first and as many of
+// the newest as fit in it; all of them, over the budget, are not.
+func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(40000))
+	all, rendering := handedOver(t, p, old, parts.Count)
+	n := len(all)
+	info, err := os.Stat(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(p.Data, filepath.Base(p.Folder), rendering)
+	k := charge.Find("builder", p.Project).Budget(old, info.Size()).Count(parts.Cut(p.Rendering()), parts.Count, path)
+	if k <= 2 || k >= n {
+		t.Fatalf("the budget should leave some of %d pieces out: %d fit", n, k)
+	}
+	fitted, _ := handedOver(t, p, old, k)
+	p.Agent("new", "builder", true, nil, 0, given(fitted))
+	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
+	for _, want := range []string{
+		"budget: about 10,000 tokens, a quarter of the 40,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
+		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, the oldest after the first, did not fit\n", k, n, n-k+1),
+		"joined parts equal a rendering: " + rendering + " (its first part and its newest)\n", "ends at the resume line: true",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	// Started before the agent above wrote its log, so the agent before it is
+	// the old one too.
+	early := given(all)
+	early["timestamp"] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	p.Agent("over", "builder", true, nil, 0, early)
+	_, out, _ = run(t, "over", "--project", p.Project, "--wait", "0")
+	if !strings.Contains(out, fmt.Sprintf("parts in order: true, whole: false (%d parts, labelled of [%d])\n", n, n)) ||
+		!strings.Contains(out, "joined parts equal a rendering: "+rendering+"\n") {
+		t.Errorf("parts over the budget were taken as whole:\n%s", out)
+	}
+}
+
 // TestCheckCountsHookFailuresByTheirRecords: a hook's failure is an attachment
 // record naming the hook. The words alone, in what an agent read or wrote, are
 // not one.

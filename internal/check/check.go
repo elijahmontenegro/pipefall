@@ -124,7 +124,25 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, line)
 	} else {
-		report(stdout, pieces, renderings(folder), "a rendering", parts.Count)
+		// The hook fitted the parts to the budget the agent before this one
+		// set; with no charge or no such agent here, the parts are taken as
+		// all that was meant to go in.
+		fits := func(string, []string) int { return len(pieces) }
+		if c != nil {
+			if earlier := charge.PreviousLogBefore(projectFolder, agentType, id, started); earlier != "" {
+				if info, err := os.Stat(earlier); err == nil {
+					budget := c.Budget(earlier, info.Size())
+					fmt.Fprintf(stdout, "budget: %s\n", budget.Says(c, earlier))
+					fits = func(rendering string, cut []string) int {
+						if rendering == "" {
+							return len(pieces)
+						}
+						return budget.Count(cut, parts.Count, rendering)
+					}
+				}
+			}
+		}
+		report(stdout, pieces, renderings(folder), "a rendering", fits)
 	}
 
 	var models []string
@@ -243,9 +261,11 @@ func handover(given []map[string]any) []string {
 }
 
 // report says whether the parts are whole and in order, and which of the
-// renderings (noun) they make. Whole: they are the parts a hook of count
-// entries gives for a rendering of this many pieces.
-func report(stdout io.Writer, pieces []string, candidates []string, noun string, count int) {
+// renderings (noun) they make. Whole: they are the parts a hook gives for a
+// rendering of this many pieces when count of them go in: count is asked of
+// the rendering they make and its pieces, or of "" and nil when they make
+// none.
+func report(stdout io.Writer, pieces []string, candidates []string, noun string, count func(rendering string, pieces []string) int) {
 	var numbers []int
 	totals := map[int]bool{}
 	var body strings.Builder
@@ -273,42 +293,59 @@ func report(stdout io.Writer, pieces []string, candidates []string, noun string,
 			inOrder = false
 		}
 	}
-	// Whole: the parts are the ones the hook gives for a rendering of this
-	// many pieces, all of them or, when they do not fit, the first and the
-	// newest.
 	total := listed[0]
+	// The rendering they make: all of it, or its first piece and its newest.
+	rendering, matched, cut := "NONE", "", []string(nil)
+	for _, candidate := range candidates {
+		content, err := text.ReadFile(candidate)
+		if err != nil {
+			continue
+		}
+		if content == joined {
+			rendering, matched, cut = filepath.Base(candidate), candidate, parts.Cut(content)
+			break
+		}
+		if len(listed) == 1 && firstAndNewest(numbers, total) {
+			if c := parts.Cut(content); chosen(c, numbers, total) == joined {
+				rendering, matched, cut = filepath.Base(candidate)+" (its first part and its newest)", candidate, c
+				break
+			}
+		}
+	}
+	// Whole: the parts are the ones the hook gives for a rendering of this
+	// many pieces, all of them or, when not all go in, the first and the
+	// newest.
+	k := count(matched, cut)
 	var expected []int
-	for entry := 1; entry <= count; entry++ {
-		if n := parts.Piece(entry, total, count); n > 0 {
+	for entry := 1; entry <= k; entry++ {
+		if n := parts.Piece(entry, total, k); n > 0 {
 			expected = append(expected, n)
 		}
 	}
 	whole := len(listed) == 1 && slices.Equal(numbers, expected)
 	line := fmt.Sprintf("parts in order: %v, whole: %v (%d parts, labelled of %v)", inOrder, whole, len(numbers), listed)
-	from, to := parts.Left(total, count)
+	from, to := parts.Left(total, k)
 	if whole && from > 0 {
 		line += fmt.Sprintf("; parts %d to %d, the oldest after the first, did not fit", from, to)
 	}
 	fmt.Fprintln(stdout, line)
-
-	rendering := "NONE"
-	for _, candidate := range candidates {
-		text, err := text.ReadFile(candidate)
-		if err != nil {
-			continue
-		}
-		if text == joined {
-			rendering = filepath.Base(candidate)
-			break
-		}
-		if whole && from > 0 && chosen(parts.Cut(text), numbers, total) == joined {
-			rendering = filepath.Base(candidate) + " (its first part and its newest)"
-			break
-		}
-	}
 	fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, rendering)
 	fmt.Fprintf(stdout, "lines: %d; ends at the resume line: %v\n", len(text.SplitLines(joined, false)),
 		strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine))
+}
+
+// firstAndNewest reports whether numbers are a rendering's first piece and its
+// newest, of total, with some left out between.
+func firstAndNewest(numbers []int, total int) bool {
+	if len(numbers) < 2 || len(numbers) >= total || numbers[0] != 1 {
+		return false
+	}
+	for i, n := range numbers[1:] {
+		if n != total-len(numbers)+2+i {
+			return false
+		}
+	}
+	return true
 }
 
 // chosen is the pieces of a rendering cut into total, numbered as given,

@@ -129,6 +129,9 @@ The `/pipefall` skill holds the practice: how to write one from its template
 (`~/.claude/skills/pipefall/templates/charge.md`), when to resume an agent and
 when to start a new one, what to do after one stops, and how to check a start.
 `pipefall-sessions: N` in a definition hands over the last N sessions instead of 3.
+A handover takes about a quarter of what the agent before held when it stopped,
+as its last reply's usage says: the first part and as many of the newest as fit.
+`pipefall-share: 0.4` takes another share of it, above 0 and at most 1.
 
 Claude Code loads a new or changed agent definition only in a session started after
 it.
@@ -143,7 +146,8 @@ as `~/.claude/pipefall/pipefall`.
   here, where its skill is, and how it updates. `pipefall status DIR` asks about
   another project.
 - `pipefall next CHARGE`: before starting an agent of a charge, what it will be
-  given: the agent before it, the sessions, how many parts, and the last lines.
+  given: the agent before it, the budget and where it comes from, the sessions,
+  how many parts go in, and the last lines.
 - `pipefall check AGENT_ID`: after starting one, whether it started as it should.
   `pipefall check --restore SESSION_ID`: whether a session's last restore went in
   as it should.

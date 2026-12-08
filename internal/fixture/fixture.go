@@ -253,6 +253,14 @@ func (p *Project) Agent(id, agentType string, replied bool, meta []byte, age tim
 	return log
 }
 
+// Usage is a made-up reply whose usage says it was given held tokens (most
+// of them read from the cache) and wrote a few: a record for Agent.
+func Usage(held int64) map[string]any {
+	return map[string]any{"type": "assistant", "message": map[string]any{"model": "test-model", "content": []any{},
+		"usage": map[string]any{"input_tokens": 2, "cache_read_input_tokens": held - 502,
+			"cache_creation_input_tokens": 500, "output_tokens": 300}}}
+}
+
 // Renders is what the stand-in transcript tool was run on, in order.
 func (p *Project) Renders() []string {
 	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "runs.txt"))

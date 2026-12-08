@@ -1,8 +1,8 @@
 // Package next says, before an agent of a charge starts, what its handover
-// will be: the charge's previous agent (the latest by its log's time), how many
-// parts its handover cuts into and how many fit, its lines, the sessions it
-// covers, and its last lines, so a wrong or missing handover is seen before an
-// agent starts on it.
+// will be: the charge's previous agent (the latest by its log's time), the
+// budget and where it comes from, how many parts its handover cuts into and how
+// many go in, its lines, the sessions it covers, and its last lines, so a wrong
+// or missing handover is seen before an agent starts on it.
 //
 // It renders through the hook's own code into the hook's own folder, so the
 // hook reuses the rendering as long as the previous agent's log does not change
@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -64,25 +65,29 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
 	}
+	info, err := os.Stat(log)
+	if err != nil {
+		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
+		return 1
+	}
+	stem := charge.StemOf(log, info, c.Sessions)
+	budget := c.Budget(log, info.Size())
 	rendering, err := charge.Render(log, c.Sessions, folder)
 	if err != nil {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
 	}
-	stem, err := charge.RenderingStem(log, c.Sessions)
-	if err != nil {
-		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
-		return 1
-	}
 	pieces := parts.Cut(rendering)
+	fits := budget.Count(pieces, parts.Count, filepath.Join(folder, stem+".md"))
 	lines := text.SplitLines(rendering, false)
-	fit := ""
-	if from, to := parts.Left(len(pieces), parts.Count); from > 0 {
-		fit = fmt.Sprintf("  (DOES NOT FIT: parts %d to %d, the oldest after the first, will be left out)", from, to)
+	left := ""
+	if from, to := parts.Left(len(pieces), fits); from > 0 {
+		left = fmt.Sprintf(" (%d to %d, the oldest after the first, are left out)", from, to)
 	}
 	fmt.Fprintf(stdout, "previous agent: %s (session %s)\n", filepath.Base(log), filepath.Base(filepath.Dir(filepath.Dir(log))))
-	fmt.Fprintf(stdout, "parts: %d of %d%s, lines: %d, sessions: %d, rendering: %s.md\n",
-		len(pieces), parts.Count, fit, len(lines), c.Sessions, stem)
+	fmt.Fprintf(stdout, "budget: %s\n", budget.Says(c, log))
+	fmt.Fprintf(stdout, "parts: %d of %d go in%s, lines: %d, sessions: %d, rendering: %s.md\n",
+		fits, len(pieces), left, len(lines), c.Sessions, stem)
 	for number, line := range lines {
 		if strings.HasPrefix(line, "# Session:") {
 			fmt.Fprintf(stdout, "  line %d: %s\n", number+1, runes(line, 110))

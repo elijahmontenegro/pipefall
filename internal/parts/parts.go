@@ -44,6 +44,10 @@ const (
 	// 3 s for 13 parts, about 10 s for 40. The hooks' timeouts allow for it
 	// (internal/hooks).
 	AfterExit = 250 * time.Millisecond
+
+	// CharsPerToken is how many UTF-16 units a token is taken to be, when a
+	// handover's or a restore's budget in tokens becomes room for parts.
+	CharsPerToken = 4
 )
 
 // Wait is how long a part waits for the parts before it to enter the order;
@@ -145,6 +149,50 @@ func Left(total, count int) (int, int) {
 		return 0, 0
 	}
 	return 2, total - count + 1
+}
+
+// Note is what the first part's label adds when k parts of total pieces go in
+// and the rest are left out, or "" when they all go in: which, how many, and
+// where they are.
+func Note(total, k int, where string) string {
+	from, to := Left(total, k)
+	if from == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" [Parts %d to %d, the oldest after this one, did not fit: %d of %d left out. They are in %s.]",
+		from, to, to-from+1, total, where)
+}
+
+// Fit is how many parts of these pieces go in within budget UTF-16 units, their
+// labels and the first part's note counted: the first piece, which holds the
+// preamble and where the whole record is, then as many of the newest as fit, at
+// most count. It is never fewer than the first piece and the newest, which ends
+// where the agent resumes. label is the parts' label, and where is the file the
+// note names.
+func Fit(pieces []string, count, budget int, label func(part, total int) string, where string) int {
+	total := len(pieces)
+	most := min(total, count)
+	units := make([]int, total)
+	for i, piece := range pieces {
+		units[i] = Units(piece)
+	}
+	for k := most; k > 2; k-- {
+		if cost(units, k, label, where) <= budget {
+			return k
+		}
+	}
+	return min(2, most)
+}
+
+// cost is the UTF-16 units k parts of the pieces take, labels and note too.
+func cost(units []int, k int, label func(part, total int) string, where string) int {
+	total := len(units)
+	n := Units(Note(total, k, where))
+	for entry := 1; entry <= k; entry++ {
+		number := Piece(entry, total, k)
+		n += Units(label(number, total)) + 1 + units[number-1]
+	}
+	return n
 }
 
 // marker is the file that records a part's process while it runs.

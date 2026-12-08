@@ -58,7 +58,7 @@ const (
 	// CharsPerToken and Share size a restore: about 1/Share of the tokens
 	// the session held before it compacted, at CharsPerToken characters
 	// (UTF-16 units) a token.
-	CharsPerToken = 4
+	CharsPerToken = parts.CharsPerToken
 	Share         = 4
 
 	// DefaultTokens stands for what the session held when nothing says.
