@@ -1,0 +1,136 @@
+{
+  "description": "Pipefall: a charge's previous agent, put into the next one's context as it starts; and a session's own record, put back after it compacts. Both go in parts, in order.",
+  "hooks": {
+    "SubagentStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","1","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","2","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","3","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","4","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","5","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","6","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","7","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","8","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","9","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","10","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","11","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","12","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","13","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","14","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","15","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","16","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","17","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","18","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","19","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","20","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","21","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","22","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","23","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","24","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","25","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","26","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","27","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","28","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","29","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","30","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","31","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","32","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","33","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","34","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","35","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","36","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","37","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","38","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","39","--parts","40"],"timeout":300},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["handover","--part","40","--parts","40"],"timeout":300}
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","1","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","2","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","3","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","4","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","5","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","6","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","7","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","8","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","9","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","10","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","11","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","12","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","13","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","14","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","15","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","16","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","17","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","18","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","19","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","20","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","21","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","22","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","23","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","24","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","25","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","26","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","27","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","28","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","29","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","30","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","31","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","32","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","33","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","34","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","35","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","36","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","37","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","38","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","39","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","40","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","41","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","42","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","43","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","44","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","45","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","46","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","47","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","48","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","49","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","50","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","51","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","52","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","53","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","54","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","55","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","56","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","57","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","58","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","59","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","60","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","61","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","62","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","63","--parts","64"],"timeout":180},
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","--part","64","--parts","64"],"timeout":180}
+        ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["upkeep"],"timeout":60}
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["restore","prepare"],"timeout":1500,"async":true}
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,227 @@
+// Package handover is the SubagentStart hook: it puts the previous agent of a
+// charge into the next one's context.
+//
+// Claude Code runs the hook once per part, each hook entry with its own
+// --part, every time any agent starts. It acts only for an agent whose
+// definition takes a charge, and only when the agent is new rather than
+// resumed. Then the latest earlier agent of that charge in the project is
+// rendered as a transcript, in this process, once however many entries ask,
+// and each entry returns its part as additionalContext, labelled, finishing
+// only after the part before it, so that Claude Code inserts the parts in
+// order before the agent's first word.
+//
+// Anything else (another agent, a resumed one, a charge's first agent) returns
+// at once with nothing. When the charge's handover cannot be made, the first
+// part says so in one line, so neither the agent nor the person relies on a
+// context that is not there. The hook never fails as a program: whatever goes
+// wrong goes to errors.log, and it exits 0.
+package handover
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"time"
+
+	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/claude"
+	"github.com/elijahmontenegro/pipefall/internal/health"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/standing"
+	"github.com/elijahmontenegro/pipefall/internal/text"
+)
+
+// The steps a test replaces: the wait for the part before, and the search for
+// the previous agent.
+var (
+	afterPrevious = parts.AfterPrevious
+	previousLog   = charge.PreviousLog
+)
+
+// hook is one part's run.
+type hook struct {
+	stdout        io.Writer
+	part          int
+	agentID       string
+	isCharge      bool
+	projectFolder string
+	folder        string
+	said          bool
+}
+
+// Main runs one part of the hook, `pipefall handover --part K --parts N`,
+// with the event on stdin, and returns its exit status: always 0.
+func Main(args []string, stdin io.Reader, stdout io.Writer) int {
+	h := &hook{stdout: stdout}
+	defer func() {
+		if r := recover(); r != nil {
+			err := fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+			health.Fault(err)
+			h.fail(err)
+		}
+	}()
+	h.run(args, stdin)
+	return 0
+}
+
+func (h *hook) run(args []string, stdin io.Reader) {
+	part, count, err := flags(args)
+	if err != nil {
+		h.fail(err)
+		return
+	}
+	h.part = part
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		h.fail(err)
+		return
+	}
+	var event map[string]any
+	if err := json.Unmarshal(data, &event); err != nil || event == nil {
+		h.fail(fmt.Errorf("the event is not a JSON object: %v", err))
+		return
+	}
+	if event["hook_event_name"] != "SubagentStart" {
+		return
+	}
+	agentType, _ := event["agent_type"].(string)
+	h.agentID, _ = event["agent_id"].(string)
+	project := os.Getenv("CLAUDE_PROJECT_DIR")
+	if project == "" {
+		project, _ = event["cwd"].(string)
+	}
+	if project == "" {
+		project, _ = os.Getwd()
+	}
+	c := charge.Find(agentType, project)
+	if c == nil {
+		return
+	}
+	h.isCharge = true
+	transcriptPath, _ := event["transcript_path"].(string)
+	if transcriptPath == "" {
+		h.fail(errors.New("the event has no transcript_path"))
+		return
+	}
+	h.projectFolder = claude.ProjectFolder(transcriptPath)
+	resumed, err := claude.Resumed(h.projectFolder, h.agentID)
+	if err != nil {
+		h.fail(err)
+		return
+	}
+	if resumed {
+		return
+	}
+	log := previousLog(h.projectFolder, agentType, h.agentID)
+	if log == "" {
+		return
+	}
+	// Both registrations run this; the one that claims the start does it.
+	works, err := standing.Works(project, "agent-"+h.agentID, 24*time.Hour)
+	if err != nil {
+		h.fail(err)
+		return
+	}
+	if !works {
+		h.isCharge = false // the other registration speaks for this start
+		return
+	}
+	if h.folder, err = charge.Renderings(h.projectFolder, charge.DataRoot("")); err != nil {
+		h.fail(err)
+		return
+	}
+	text, err := charge.Render(log, c.Sessions, h.folder)
+	if err != nil {
+		h.fail(err)
+		return
+	}
+	pieces := parts.Cut(text)
+	total := len(pieces)
+	number := parts.Piece(part, total, count)
+	if number == 0 {
+		return
+	}
+	stem, err := charge.RenderingStem(log, c.Sessions)
+	if err != nil {
+		h.fail(err)
+		return
+	}
+	context := parts.Label(number, total)
+	if from, to := parts.Left(total, count); part == 1 && from > 0 {
+		context += fmt.Sprintf(" [Parts %d to %d, the oldest after this one, did not fit: %d of %d left out. "+
+			"The whole handover is in %s. Tell the session that started you.]",
+			from, to, to-from+1, total, filepath.Join(h.folder, stem+".md"))
+		note := fmt.Sprintf("%s: %d parts, %d fit\n", filepath.Base(log), total, count)
+		if err := os.WriteFile(filepath.Join(h.folder, "did-not-fit.txt"), []byte(note), 0o644); err != nil {
+			h.log(err)
+		}
+	}
+	context += "\n" + pieces[number-1]
+	key := stem + "-" + h.agentID
+	if err := afterPrevious(h.folder, key, part); err != nil {
+		h.fail(err)
+		return
+	}
+	if part == min(total, count) {
+		parts.FinishLast(h.folder, key, part)
+	}
+	h.say(context)
+}
+
+// flags reads --part K --parts N.
+func flags(args []string) (part, count int, err error) {
+	set := flag.NewFlagSet("handover", flag.ContinueOnError)
+	set.SetOutput(io.Discard)
+	set.IntVar(&part, "part", 0, "")
+	set.IntVar(&count, "parts", 0, "")
+	if err := set.Parse(args); err != nil {
+		return 0, 0, fmt.Errorf("handover %q: %w", args, err)
+	}
+	if set.NArg() > 0 || count < 1 || part < 1 || part > count {
+		return 0, 0, fmt.Errorf("handover %q: needs --part K --parts N, with K from 1 to N", args)
+	}
+	return part, count, nil
+}
+
+// say returns the part's context to Claude Code as JSON, every character
+// outside printable ASCII escaped (QuoteJSON).
+func (h *hook) say(context string) {
+	fmt.Fprintf(h.stdout, `{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": %s}}`,
+		text.QuoteJSON(context))
+	h.said = true
+}
+
+// fail records what went wrong, and, for a charge's first part, says in one
+// line that the handover could not be made.
+func (h *hook) fail(err error) {
+	h.log(err)
+	if h.isCharge && h.part == 1 && !h.said {
+		h.say("[pipefall: your charge's handover could not be made; the reason is in pipefall's errors.log. " +
+			"Tell the session that started you.]")
+	}
+}
+
+// log appends an entry to errors.log: in the project's folder of renderings
+// once it is known, else in pipefall's data folder.
+func (h *hook) log(err error) {
+	folder := h.folder
+	if folder == "" && h.projectFolder != "" {
+		folder, _ = charge.Renderings(h.projectFolder, charge.DataRoot(""))
+	}
+	if folder == "" {
+		folder = charge.DataRoot("")
+		os.MkdirAll(folder, 0o755)
+	}
+	entry := fmt.Sprintf("%s part %d, %s\n%v\n\n", h.agentID, h.part, time.Now().UTC().Format(time.RFC3339), err)
+	f, openErr := os.OpenFile(filepath.Join(folder, "errors.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if openErr != nil {
+		return
+	}
+	defer f.Close()
+	f.WriteString(entry)
+}

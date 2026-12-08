@@ -1,0 +1,14 @@
+{
+  "name": "pipefall",
+  "description": "Pipefall, the plugin that carries an agent's charge across its stops.",
+  "owner": {
+    "name": "elijahmontenegro"
+  },
+  "plugins": [
+    {
+      "name": "pipefall",
+      "source": "./",
+      "description": "An agent's charge, carried across its stops: the next agent of a charge starts with its predecessors' transcript in its context."
+    }
+  ]
+}

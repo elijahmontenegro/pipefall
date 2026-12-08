@@ -1,0 +1,107 @@
+---
+name: pipefall
+description: Keep an agent's charge going across its stops with pipefall, so the next agent of a kind (a builder, a front-end engineer) starts with its predecessors' transcript in its context. Use when setting up an agent whose work outlasts one agent's context, when starting, resuming or replacing an agent of a charge, after one stops (its context full, a restart, a usage limit), or when checking that one started with its handover.
+---
+
+# Pipefall: carrying a charge
+
+A **charge** is a kind of agent whose work runs longer than one agent's context: a
+builder taking steps one after another, a front-end engineer, a reviewer. Pipefall
+makes the charge outlive any one agent of it. When an agent of the charge stops,
+the next one starts with its predecessors' last sessions rendered as a transcript
+and put into its context before its first word, by pipefall's SubagentStart hook.
+What they tried, found, decided and left carries forward in their own words, so
+the learning that happened in context is not lost, and their outputs become the
+next one's inputs. What they distilled lasts in the charge's memory, which Claude
+Code keeps by itself.
+
+A charge is the project's, not a session's. Any session sends it the work it is
+charged with, and each new agent of it continues from the charge's last agent,
+whichever session ran that one. Send a charge only its own work: what its agent
+does becomes the history its next agent continues from, for every session. Everything
+else, whoever is at hand does; a charge isn't a gate.
+
+The hook acts only for an agent whose definition says `pipefall: true`, and only
+when it starts new (a message to a live agent resumes it, whole, with nothing
+added). It renders with pipefall's own renderer, in its own process: the same
+one `"${PIPEFALL}" transcript` runs, so a handover reads as that command's
+document does.
+
+Why the practice below is shaped as it is, from the two charges that built a web
+application (what carried forward, and the incident behind each rule):
+`docs/case-study.md`, in this skill's folder. Read it before running a charge for
+the first time.
+
+## Making a charge
+
+1. Write the agent's definition from the template at
+   `templates/charge.md` in this skill's folder into the project's
+   `.claude/agents/<name>.md` (or `~/.claude/agents/` for every project). Keep
+   `pipefall: true` and `memory:`; fill in what the project asks of it: where it
+   works, how it tests, how it commits. Then say in a line of the project's own
+   instructions what the charge is for, and that any session sends it work in its
+   charge and does everything else itself.
+2. An agent of a charge runs until its context fills and stops; pipefall takes
+   the place of compaction. The template tells it why it must say its findings in
+   words: the transcript keeps its words and its failed calls, not what its tools
+   printed.
+3. `pipefall-sessions: N` in the definition renders N sessions instead of 3.
+4. Claude Code loads a new or changed agent definition only in a session started
+   after it: restart before the charge's first agent, and after editing its
+   definition. (The `pipefall: true` line itself is read by the hook at each
+   start, so adding it to a definition already loaded needs no restart.)
+
+## Working with one
+
+The commands below run pipefall's own copy. They are written for Bash; in
+PowerShell, start each with `& `.
+
+- **Before starting a new agent of a charge,** see what it will be given:
+  `"${PIPEFALL}" next <charge>`
+  It names the previous agent, the sessions, the number of parts (40 fit) and the
+  last lines. A wrong or missing handover is seen here, before an agent starts on
+  it.
+- **After starting one,** check its start with the agent's id from the result:
+  `"${PIPEFALL}" check <agent id>`
+  Every line should hold: the parts in order, joined equal to a rendering, ending at
+  the resume line; the model meant; no hook errors; every line of its memory's
+  index given. If one does not, say so and stop that agent before it works on a
+  handover in doubt.
+- **If an agent of a charge seems to have started without its handover,**
+  `"${PIPEFALL}" status` says whether pipefall does the work in this project, and
+  if not, why: turned off, locked by the organisation, or not installed.
+- **A small next step** goes to the running agent by message: it keeps its whole
+  context. **A large step** goes to a new agent once the running one is past about
+  300K tokens of context: it starts with the handover, and runs out later.
+- **When one stops** (its context full, a restart, a usage limit): look at what it
+  left (its work-in-progress commits, what is uncommitted, anything of its still
+  running). Let a running test batch finish, so its result is in the record. Then
+  start a new agent with "Carry on." and a line on whatever happened after its
+  last words. If a usage limit stopped it and it is still alive, a message resumes
+  it instead, with no handover needed.
+- **"Carry on." continues the step the transcript ends on,** which may be another
+  session's. A new agent started for anything else gets a first message that says
+  what its step is.
+- **Don't start an agent of a charge while another agent of it is mid-step:** the
+  new one would be handed that unfinished step as its own. `"${PIPEFALL}" next`
+  shows which agent it would hand over.
+- **A message sent mid-step** reaches the next agent through the handover; after
+  sending one, check (with `"${PIPEFALL}" next`) that the rendering holds it.
+- **Tell a running agent when the ground moves under it** (a branch it builds on
+  moved, a file it uses changed), with what it will meet.
+- **An agent of a charge never forks or starts agents:** a fork carries its whole
+  context and dies at once near the limit, and a helper works outside the handover
+  the next agent receives.
+- **Never call one "fresh".** Every agent of a charge inherits: say "a new agent,
+  with its predecessors' handover".
+
+## Where things are
+
+- Renderings, part markers, `errors.log` and `did-not-fit.txt`: pipefall's state
+  folder, `${PIPEFALL_STATE}`, one folder per project.
+- To stop pipefall for one project: `claude plugin disable pipefall@pipefall --scope local`,
+  or, where the plugin isn't installed, `"enabledPlugins": { "pipefall@pipefall": false }`
+  in the project's `.claude/settings.local.json`. To remove it:
+  `claude plugin uninstall pipefall@pipefall`, and `"${PIPEFALL}" uninstall` where
+  it was installed directly. Nothing of it is in any project; the charges'
+  definitions and memory are the project's own.

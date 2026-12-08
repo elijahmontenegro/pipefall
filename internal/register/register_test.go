@@ -1,0 +1,484 @@
+package register
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/elijahmontenegro/pipefall/internal/hooks"
+	"github.com/elijahmontenegro/pipefall/internal/own"
+	"github.com/elijahmontenegro/pipefall/internal/release"
+	"github.com/elijahmontenegro/pipefall/internal/settings"
+	"github.com/elijahmontenegro/pipefall/internal/standing"
+	"github.com/elijahmontenegro/pipefall/internal/userpath"
+)
+
+// memory is a user Path in memory: no test reaches the real one.
+type memory struct {
+	value string
+	kind  uint32
+	ok    bool
+	sets  int
+}
+
+func (m *memory) Get() (string, uint32, bool, error) { return m.value, m.kind, m.ok, nil }
+func (m *memory) Set(v string, k uint32) error {
+	m.value, m.kind, m.ok = v, k, true
+	m.sets++
+	return nil
+}
+func (m *memory) Delete() error { m.value, m.kind, m.ok = "", 0, false; return nil }
+
+// TestMain puts a Path in memory in place before any test runs, whatever a
+// test forgets.
+func TestMain(m *testing.M) {
+	UserPath, userpath.Broadcast = &memory{}, func() {}
+	os.Exit(m.Run())
+}
+
+// The person's own settings and another skill of theirs, which pipefall
+// must leave as they are.
+const theirSettings = "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"notify\"}]}]\n  }\n}\n"
+
+type world struct {
+	home, project, managed string
+	plugin                 string  // the plugin's binary
+	path                   *memory // the user's Path
+	link                   string  // where a direct install's link goes
+}
+
+// thePath is the person's own Path in every test.
+const thePath = `C:\Windows;C:\tools`
+
+// setup is a scratch Claude home holding the person's settings and skill,
+// with the plugin installed, and a plugin binary of version.
+func setup(t *testing.T) *world {
+	t.Helper()
+	base := t.TempDir()
+	w := &world{home: filepath.Join(base, "claude"), project: filepath.Join(base, "project"),
+		managed: filepath.Join(base, "managed.json"), plugin: filepath.Join(base, "plugin", "dist", "pipefall.exe"),
+		path: &memory{value: thePath, kind: userpath.ExpandString, ok: true},
+		link: filepath.Join(base, "home", ".local", "bin", "pipefall")}
+	t.Setenv("CLAUDE_CONFIG_DIR", w.home)
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	standing.ManagedFiles = func() []string { return []string{w.managed} }
+	selfWas, versionWas, pathWas, linkedWas, linkWas := own.Self, release.Version, UserPath, Linked, LinkPath
+	UserPath, Linked, LinkPath = w.path, false, func() (string, error) { return w.link, nil }
+	t.Cleanup(func() {
+		standing.ManagedFiles, own.Self, release.Version = func() []string { return nil }, selfWas, versionWas
+		UserPath, Linked, LinkPath = pathWas, linkedWas, linkWas
+	})
+	os.MkdirAll(filepath.Join(w.home, "skills", "theirs"), 0o755)
+	os.WriteFile(filepath.Join(w.home, "skills", "theirs", "SKILL.md"), []byte("their skill"), 0o644)
+	os.WriteFile(filepath.Join(w.home, "settings.json"), []byte(theirSettings), 0o644)
+	os.MkdirAll(filepath.Join(w.project, ".claude"), 0o755)
+	os.MkdirAll(filepath.Dir(w.plugin), 0o755)
+	w.pluginInstalled(t, true)
+	return w
+}
+
+func (w *world) pluginInstalled(t *testing.T, yes bool) {
+	plugins := map[string]any{}
+	if yes {
+		plugins["pipefall@pipefall"] = []any{map[string]any{"scope": "user", "version": "0.2.0"}}
+	}
+	data, _ := json.Marshal(map[string]any{"version": 2, "plugins": plugins})
+	os.MkdirAll(filepath.Join(w.home, "plugins"), 0o755)
+	os.WriteFile(filepath.Join(w.home, "plugins", "installed_plugins.json"), data, 0o644)
+}
+
+// binary writes a stand-in binary of a version.
+func binary(t *testing.T, dir, version string) string {
+	path := filepath.Join(dir, "pipefall-"+version)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(path, []byte("a pipefall binary, version "+version), 0o755)
+	return path
+}
+
+// installedAs checks that the own copy is version, wholly in place.
+func installedAs(t *testing.T, version string) {
+	t.Helper()
+	rec, ok := own.Read()
+	if !ok || rec.Version != version || !own.Same(rec.Binary, own.Binary(version)) {
+		t.Fatalf("the record is %+v, want version %s", rec, version)
+	}
+	if data, err := os.ReadFile(own.Binary(version)); err != nil || !strings.HasSuffix(string(data), version) {
+		t.Errorf("the binary of %s: %q %v", version, data, err)
+	}
+	data, _ := os.ReadFile(own.Settings())
+	events := hooks.For(own.Command(own.Binary(version)))
+	if err := settings.Check(data, &events, own.Mine); err != nil {
+		t.Errorf("the settings entries: %v", err)
+	}
+	if !strings.Contains(string(data), `"theme": "dark"`) || !strings.Contains(string(data), `"notify"`) {
+		t.Error("the person's settings changed")
+	}
+	skill, err := os.ReadFile(filepath.Join(own.Skills(), "SKILL.md"))
+	if err != nil || strings.Contains(string(skill), "${PIPEFALL") || !strings.Contains(string(skill), filepath.ToSlash(own.Stable())) ||
+		!strings.Contains(string(skill), "name: pipefall") {
+		t.Errorf("the skill: %v", err)
+	}
+	for _, f := range []string{"templates/charge.md", "docs/case-study.md"} {
+		if _, err := os.Stat(filepath.Join(own.Skills(), filepath.FromSlash(f))); err != nil {
+			t.Errorf("the skill's %s: %v", f, err)
+		}
+		if _, err := os.Stat(filepath.Join(own.SkillText(), filepath.FromSlash(f))); err != nil {
+			t.Errorf("pipefall's own copy of the skill's %s: %v", f, err)
+		}
+	}
+}
+
+// TestADirectInstallIntoACleanFolder: Claude's home doesn't exist; after
+// install and uninstall it doesn't again, and the user's Path is as it was.
+func TestADirectInstallIntoACleanFolder(t *testing.T) {
+	w := setup(t)
+	os.RemoveAll(w.home)
+	res, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", Directly, false)
+	if err != nil || !res.Copied || !res.Settings || res.SkillsError != nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	data, _ := os.ReadFile(own.Settings())
+	events := hooks.For(own.Command(own.Binary("0.2.0")))
+	if err := settings.Check(data, &events, own.Mine); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := own.Read()
+	if !rec.Direct || rec.Plugin {
+		t.Errorf("the record should say installed directly: %+v", rec)
+	}
+	if _, err := os.Stat(own.Stable()); err != nil {
+		t.Error("the copy to run by hand is missing")
+	}
+	if !userpath.On(w.path.value, own.Dir()) || rec.Made.Path == nil || !strings.Contains(res.Path, "on your Path now") {
+		t.Errorf("pipefall's folder should be on the Path, and noted: %q %+v %q", w.path.value, rec.Made.Path, res.Path)
+	}
+	if !rec.Made.Settings.File || !own.Same(rec.Made.Folders[0], w.home) {
+		t.Errorf("the record should say pipefall made the settings file and Claude's home: %+v", rec.Made)
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(w.home); !os.IsNotExist(err) {
+		left, _ := filepath.Glob(filepath.Join(w.home, "*"))
+		t.Errorf("the folder pipefall made is still there, holding %v", left)
+	}
+	if w.path.value != thePath {
+		t.Errorf("the Path is %q, not as it was", w.path.value)
+	}
+}
+
+// TestWhatThePersonHadStaysEvenEmpty: an empty event list and an empty
+// skills folder the person had are there after an uninstall.
+func TestWhatThePersonHadStaysEvenEmpty(t *testing.T) {
+	w := setup(t)
+	original := "{\n  \"hooks\": {\n    \"PreCompact\": []\n  }\n}\n"
+	os.WriteFile(own.Settings(), []byte(original), 0o644)
+	os.RemoveAll(filepath.Join(w.home, "skills", "theirs"))
+	if _, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(own.Settings()); string(data) != original {
+		t.Errorf("the settings aren't as they were:\n%s", data)
+	}
+	if entries, err := os.ReadDir(filepath.Join(w.home, "skills")); err != nil || len(entries) != 0 {
+		t.Errorf("the person's empty skills folder: %v %v", entries, err)
+	}
+}
+
+// TestADirectInstallLinksOnMacAndLinux: a link in ~/.local/bin, its folder
+// made, and the person told when it isn't on PATH; uninstall takes the link
+// and the folder it made, and leaves the one the person had.
+func TestADirectInstallLinksOnMacAndLinux(t *testing.T) {
+	w := setup(t)
+	Linked = true
+	os.MkdirAll(filepath.Dir(filepath.Dir(w.link)), 0o755) // ~/.local is the person's
+	t.Setenv("PATH", t.TempDir())
+	res, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", Directly, false)
+	if err != nil {
+		if _, err := os.Readlink(w.link); err != nil && strings.Contains(res.Path, "left as it is") {
+			t.Skipf("symbolic links can't be made here: %s", res.Path)
+		}
+		t.Fatal(err)
+	}
+	if dest, err := os.Readlink(w.link); err != nil || !own.Same(dest, own.Stable()) {
+		t.Fatalf("the link: %q %v (%s)", dest, err, res.Path)
+	}
+	if !strings.Contains(res.Path, "isn't on your PATH") {
+		t.Errorf("the person should be told the link's folder isn't on PATH: %q", res.Path)
+	}
+	if w.path.sets != 0 {
+		t.Error("with a link, the Path changed")
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Dir(w.link)); !os.IsNotExist(err) {
+		t.Errorf("the link's folder pipefall made is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(filepath.Dir(w.link))); err != nil {
+		t.Error("the person's ~/.local went")
+	}
+}
+
+// TestThePluginNeverTouchesThePath: neither the plugin's first run nor its
+// refresh changes the Path or links anything.
+func TestThePluginNeverTouchesThePath(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		w := setup(t)
+		Linked = linked
+		plugin := binary(t, filepath.Dir(w.plugin), "0.2.0")
+		own.Self, release.Version = func() string { return plugin }, "0.2.0"
+		upkeep(t, "s1")
+		if w.path.sets != 0 || w.path.value != thePath {
+			t.Errorf("the plugin changed the Path: %q", w.path.value)
+		}
+		if _, err := os.Lstat(w.link); !os.IsNotExist(err) {
+			t.Error("the plugin made a link")
+		}
+		if rec, _ := own.Read(); rec.Made.Path != nil || rec.Made.Link != "" {
+			t.Errorf("the record notes a Path change: %+v", rec.Made)
+		}
+	}
+}
+
+func TestTheFirstRunRefreshesAnOlderCopyAndNeverDowngrades(t *testing.T) {
+	w := setup(t)
+	if _, err := Install(binary(t, t.TempDir(), "0.1.9"), "0.1.9", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	installedAs(t, "0.1.9")
+	if _, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	installedAs(t, "0.2.0")
+	if _, err := os.Stat(own.Binary("0.1.9")); err != nil {
+		t.Error("the version before stays, to switch back to")
+	}
+	res, err := Install(binary(t, t.TempDir(), "0.1.0"), "0.1.0", Directly, false)
+	if err != nil || res.Kept == "" {
+		t.Errorf("an older binary should be kept out: %+v %v", res, err)
+	}
+	installedAs(t, "0.2.0")
+	if rec, _ := own.Read(); !rec.Direct || !rec.Plugin {
+		t.Errorf("both ways of installing should be recorded: %+v", rec)
+	}
+	_ = w
+}
+
+func TestUninstallTakesOutExactlyWhatWentIn(t *testing.T) {
+	w := setup(t)
+	if _, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", Directly, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(w.home, "settings.json")); string(data) != theirSettings {
+		t.Errorf("the person's settings aren't as they were:\n%s", data)
+	}
+	if _, err := os.Stat(own.Dir()); !os.IsNotExist(err) {
+		t.Errorf("pipefall's folder is still there: %v", err)
+	}
+	if _, err := os.Stat(own.Skills()); !os.IsNotExist(err) {
+		t.Errorf("the skill is still there: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(w.home, "skills", "theirs", "SKILL.md")); string(data) != "their skill" {
+		t.Error("the person's own skill changed")
+	}
+	if backups, _ := filepath.Glob(filepath.Join(w.home, "backups", "pipefall.settings.json.*")); len(backups) != 1 {
+		t.Errorf("the settings before the uninstall should be kept once: %v", backups)
+	}
+}
+
+func upkeep(t *testing.T, session string) string {
+	t.Helper()
+	var out bytes.Buffer
+	event := `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + session + `","cwd":""}`
+	if code := Upkeep(strings.NewReader(event), &out); code != 0 {
+		t.Fatalf("upkeep exited %d", code)
+	}
+	return out.String()
+}
+
+func TestThePluginsFirstRunInstallsTheOwnCopy(t *testing.T) {
+	w := setup(t)
+	plugin := binary(t, filepath.Dir(w.plugin), "0.2.0")
+	own.Self, release.Version = func() string { return plugin }, "0.2.0"
+	if out := upkeep(t, "s1"); out != "" {
+		t.Errorf("upkeep said %q", out)
+	}
+	installedAs(t, "0.2.0")
+	if rec, _ := own.Read(); !rec.Plugin || rec.Direct {
+		t.Errorf("the record should say the plugin installed it: %+v", rec)
+	}
+}
+
+func TestTheOwnCopysUpkeep(t *testing.T) {
+	w := setup(t)
+	if _, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	own.Self, release.Version = func() string { return own.Binary("0.2.0") }, "0.2.0"
+
+	// A missing skill goes back.
+	os.Remove(filepath.Join(own.Skills(), "SKILL.md"))
+	upkeep(t, "s1")
+	if _, err := os.Stat(filepath.Join(own.Skills(), "SKILL.md")); err != nil {
+		t.Error("the skill wasn't put back")
+	}
+
+	// Turned off for the project: it stands down, and puts nothing back.
+	t.Setenv("CLAUDE_PROJECT_DIR", w.project)
+	os.WriteFile(filepath.Join(w.project, ".claude", "settings.local.json"), []byte(`{"enabledPlugins": {"pipefall@pipefall": false}}`), 0o644)
+	os.Remove(filepath.Join(own.Skills(), "SKILL.md"))
+	upkeep(t, "s2")
+	if _, err := os.Stat(filepath.Join(own.Skills(), "SKILL.md")); err == nil {
+		t.Error("turned off, it put the skill back")
+	}
+	os.Remove(filepath.Join(w.project, ".claude", "settings.local.json"))
+
+	// The plugin uninstalled, and pipefall not installed directly: it goes.
+	w.pluginInstalled(t, false)
+	upkeep(t, "s3")
+	if _, err := os.Stat(own.Dir()); !os.IsNotExist(err) {
+		t.Error("with the plugin uninstalled, pipefall's folder should go")
+	}
+	if data, _ := os.ReadFile(filepath.Join(w.home, "settings.json")); string(data) != theirSettings {
+		t.Error("the person's settings aren't as they were")
+	}
+}
+
+func TestInstalledDirectlyItStaysWhenThePluginGoes(t *testing.T) {
+	w := setup(t)
+	Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", ByPlugin, false)
+	Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", Directly, false)
+	own.Self, release.Version = func() string { return own.Binary("0.2.0") }, "0.2.0"
+	w.pluginInstalled(t, false)
+	upkeep(t, "s1")
+	installedAs(t, "0.2.0")
+}
+
+func TestALockedSkillIsSaidOnceWithWhereItsTextIs(t *testing.T) {
+	w := setup(t)
+	os.WriteFile(w.managed, []byte(`{"strictPluginOnlyCustomization": {"skills": true}}`), 0o644)
+	plugin := binary(t, filepath.Dir(w.plugin), "0.2.0")
+	own.Self, release.Version = func() string { return plugin }, "0.2.0"
+	first := upkeep(t, "s1")
+	own.Self = func() string { return own.Binary("0.2.0") }
+	second := upkeep(t, "s1")
+	said := first + second
+	if strings.Count(said, "additionalContext") != 1 || !strings.Contains(said, "strictPluginOnlyCustomization") ||
+		!strings.Contains(said, "isn't available here") {
+		t.Errorf("the two registrations said %q and %q; one line, once, was wanted", first, second)
+	}
+}
+
+func TestVersions(t *testing.T) {
+	for _, c := range []struct {
+		a, b  string
+		newer bool
+	}{
+		{"0.2.0", "0.1.9", true}, {"0.10.0", "0.9.9", true}, {"1.0.0", "1.0.0-rc.1", true},
+		{"1.0.0-rc.2", "1.0.0-rc.1", true}, {"0.2.0", "dev", true}, {"dev", "0.0.1", false},
+		{"0.2.0", "0.2.0", false}, {"v0.3.0", "0.2.0", true},
+	} {
+		if Newer(c.a, c.b) != c.newer {
+			t.Errorf("Newer(%q, %q) = %v", c.a, c.b, !c.newer)
+		}
+	}
+}
+
+// TestAPluginLoadedFromAFolderLeavesACopyThatStays: --plugin-dir has no
+// install record, so the copy it installs stays until uninstalled by hand.
+func TestAPluginLoadedFromAFolderLeavesACopyThatStays(t *testing.T) {
+	w := setup(t)
+	w.pluginInstalled(t, false)
+	t.Setenv("CLAUDE_PLUGIN_DATA", filepath.Join(w.home, "plugins", "data", "pipefall-inline"))
+	plugin := binary(t, filepath.Dir(w.plugin), "0.2.0")
+	own.Self, release.Version = func() string { return plugin }, "0.2.0"
+	upkeep(t, "s1")
+	own.Self = func() string { return own.Binary("0.2.0") }
+	upkeep(t, "s2")
+	installedAs(t, "0.2.0")
+	if rec, _ := own.Read(); !rec.Inline || rec.Plugin {
+		t.Errorf("the record should say a plugin loaded from a folder installed it: %+v", rec)
+	}
+}
+
+// TestInstalledForOneProjectTheOwnCopyStaysButActsOnlyThere: in another
+// project its upkeep stands down, and removes nothing.
+func TestInstalledForOneProjectTheOwnCopyStaysButActsOnlyThere(t *testing.T) {
+	w := setup(t)
+	if _, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(map[string]any{"version": 2, "plugins": map[string]any{
+		"pipefall@pipefall": []any{map[string]any{"scope": "local", "projectPath": w.project, "version": "0.2.0"}}}})
+	os.WriteFile(filepath.Join(w.home, "plugins", "installed_plugins.json"), data, 0o644)
+	own.Self, release.Version = func() string { return own.Binary("0.2.0") }, "0.2.0"
+	os.Remove(filepath.Join(own.Skills(), "SKILL.md"))
+	t.Setenv("CLAUDE_PROJECT_DIR", filepath.Join(filepath.Dir(w.project), "another"))
+	upkeep(t, "s1")
+	if _, err := os.Stat(own.Dir()); err != nil {
+		t.Fatal("installed for one project, pipefall went when a session started in another")
+	}
+	if _, err := os.Stat(filepath.Join(own.Skills(), "SKILL.md")); err == nil {
+		t.Error("in another project, the own copy's upkeep put the skill back")
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", w.project)
+	upkeep(t, "s2")
+	installedAs(t, "0.2.0")
+	var out bytes.Buffer
+	Status(filepath.Join(filepath.Dir(w.project), "another"), &out)
+	if !strings.Contains(out.String(), "installed only for") {
+		t.Errorf("status in another project should say why nothing works there:\n%s", out.String())
+	}
+}
+
+// TestTheVerdictFollowsWhichHooksRun: status's verdict says what Claude Code
+// runs under each lock. disableAllHooks stops a plugin's hooks too, so no one
+// can switch pipefall on there; allowManagedHooksOnly runs only the plugins
+// the organisation turns on; strictPluginOnlyCustomization locks the person's
+// own hooks and not a plugin's.
+func TestTheVerdictFollowsWhichHooksRun(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		r    standing.Records
+		want string
+	}{
+		{"every hook off, even turned on by the organisation",
+			standing.Records{AllHooksOff: true, EnabledByOrg: true, Installed: true, InstalledFor: true},
+			"nothing: disableAllHooks"},
+		{"managed hooks only, the plugin turned on",
+			standing.Records{ManagedHooks: true, EnabledByOrg: true, Installed: true, InstalledFor: true},
+			"the plugin's hooks: the organisation turns the plugin on"},
+		{"managed hooks only, the plugin turned on but not installed yet",
+			standing.Records{ManagedHooks: true, EnabledByOrg: true},
+			"once Claude Code installs"},
+		{"managed hooks only, the plugin installed by the person",
+			standing.Records{ManagedHooks: true, Installed: true, InstalledFor: true},
+			"Only an administrator"},
+		{"plugins only, the plugin installed",
+			standing.Records{PluginsOnly: true, Installed: true, InstalledFor: true},
+			"the plugin's hooks: hooks from your own settings are locked"},
+		{"plugins only, the plugin installed, marketplaces listed",
+			standing.Records{PluginsOnly: true, Installed: true, InstalledFor: true, Marketplaces: true},
+			"if the organisation's marketplace policy lets the plugin load"},
+		{"plugins only, the plugin installed for another project",
+			standing.Records{PluginsOnly: true, Installed: true},
+			"A plugin's would run: claude plugin install"},
+		{"plugins only, no plugin, marketplaces listed",
+			standing.Records{PluginsOnly: true, Marketplaces: true},
+			"if the organisation's marketplace policy allows pipefall's"},
+	} {
+		if got := verdict(c.r, true); !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want it to say %q", c.name, got, c.want)
+		}
+	}
+}

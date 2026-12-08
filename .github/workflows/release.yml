@@ -1,0 +1,166 @@
+# On a tag v<version>, the release:
+#   - the six binaries, built reproducibly on three kinds of host that must
+#     agree byte for byte;
+#   - the release index, RELEASES, with this release added, signed with the
+#     release key;
+#   - the GitHub release, whose files the updater and the one-line installs
+#     download;
+#   - the plugin with its binaries, as the one commit of this repository's
+#     plugin branch, which is the marketplace people install pipefall from
+#     (owner/repo#plugin); pushed with the job's own token.
+# tools/releases holds the logic (make, push); its tests run it locally.
+#
+# The repository needs one secret, set once: PIPEFALL_RELEASE_KEY, the
+# private release key, as `go run ./tools/releases keygen` writes it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# One release at a time: each one's index builds on the one before.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build on ${{ matrix.runner }}
+    strategy:
+      matrix:
+        runner: [ubuntu-26.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Fails unless the tag is v<plugin.json's version> and the tree is clean.
+      - name: Build the six binaries
+        shell: bash
+        run: go run ./tools/build -tag "$GITHUB_REF_NAME"
+
+      - name: Keep this host's sums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sums-${{ matrix.runner }}
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Keep the binaries
+        if: matrix.runner == 'ubuntu-26.04'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pipefall-${{ github.ref_name }}
+          path: |
+            dist/pipefall.exe
+            dist/pipefall-*
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  agree:
+    name: every host built the same bytes
+    needs: build
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sums-*
+          path: sums
+      - name: Compare
+        shell: bash
+        run: |
+          set -- sums/*/SHA256SUMS
+          test "$#" -eq 3
+          cat "$1"
+          for other in "$@"; do
+            diff "$1" "$other"
+          done
+
+  publish:
+    name: sign, publish, and push the plugin branch
+    needs: agree
+    runs-on: ubuntu-26.04
+    # To push the plugin branch and publish the release.
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pipefall-${{ github.ref_name }}
+          path: build
+
+      - name: Check the release's secret
+        shell: bash
+        env:
+          PIPEFALL_RELEASE_KEY: ${{ secrets.PIPEFALL_RELEASE_KEY }}
+        run: |
+          if [ -z "$PIPEFALL_RELEASE_KEY" ]; then
+            echo "::error::The secret PIPEFALL_RELEASE_KEY isn't set, so the release index can't be signed. Set it to the private release key, as 'go run ./tools/releases keygen' writes it."
+            exit 1
+          fi
+
+      # The newest published release's index, which this release adds to.
+      # None for the first release.
+      - name: Fetch the release index so far
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir index
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft | not)] | length')
+          if [ "$published" -gt 0 ]; then
+            gh release download --repo "$GITHUB_REPOSITORY" --dir index --pattern RELEASES --pattern RELEASES.sig
+          fi
+
+      # Checks the key against the one the source carries, the build against
+      # its sums, and the tag against plugin.json, before writing anything.
+      - name: Make the release
+        shell: bash
+        env:
+          PIPEFALL_RELEASE_KEY: ${{ secrets.PIPEFALL_RELEASE_KEY }}
+        run: go run ./tools/releases make -version "$TAG" -dist build -index index -out out -source "$GITHUB_REPOSITORY" -commit "$GITHUB_SHA"
+
+      # The plugin branch replaced by one commit, pushed over HTTPS with the
+      # job's own token, which gh gives git as its credential.
+      - name: Push the plugin branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          gh auth setup-git
+          go run ./tools/releases push -tree out/plugin -repo "https://github.com/$GITHUB_REPOSITORY.git" -message "pipefall ${TAG#v}, built from $GITHUB_REPOSITORY at $GITHUB_SHA"
+
+      # A draft first, published once every file is on it; a draft an
+      # earlier run left goes. A published release is never made again.
+      - name: Publish the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --yes
+          fi
+          {
+            echo "As a plugin: \`/plugin marketplace add $GITHUB_REPOSITORY#plugin\`, then \`/plugin install pipefall@pipefall\`."
+            echo
+            echo "Directly, where plugins can't load: \`install.sh\` (macOS, Linux) or \`install.ps1\` (Windows), as the README says. Both check the binary they download against \`RELEASES\`, the index signed with pipefall's release key. \`SHA256SUMS\` lists the binaries' checksums."
+          } > notes.md
+          gh release create "$TAG" --draft --verify-tag --title "pipefall ${TAG#v}" --notes-file notes.md out/assets/*
+          gh release edit "$TAG" --draft=false --latest

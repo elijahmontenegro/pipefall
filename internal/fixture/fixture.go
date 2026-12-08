@@ -1,0 +1,290 @@
+// Package fixture is for tests: a made-up project with Claude Code's folders
+// beside it, all under a temporary folder, and a stand-in for pipefall's
+// renderer that writes a known document and counts its runs.
+//
+// A test binary's TestMain puts Transcript in charge.Transcript's place. While
+// the project's environment says PIPEFALL_TEST_STANDIN=1, as it does unless a
+// test changes it, the stand-in renders; otherwise the real renderer does.
+package fixture
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/elijahmontenegro/pipefall/internal/claude"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/text"
+	"github.com/elijahmontenegro/pipefall/internal/transcript"
+)
+
+// Project is a made-up project with Claude Code's folders beside it.
+type Project struct {
+	t       *testing.T
+	Base    string // the temporary folder everything is under
+	Claude  string // Claude Code's folder
+	Project string // the project, with a space in its name
+	Data    string // pipefall's data folder
+	Folder  string // the project's folder of sessions
+	Session string // the session's own folder
+	Env     []string
+}
+
+// New makes a project whose stand-in transcript tool writes lines lines.
+func New(t *testing.T, lines int) *Project {
+	t.Helper()
+	base := t.TempDir()
+	p := &Project{t: t, Base: base, Claude: filepath.Join(base, "claude"), Project: filepath.Join(base, "the project")}
+	p.Data = filepath.Join(p.Claude, "pipefall", "state")
+	p.Folder = filepath.Join(p.Claude, "projects", claude.ProjectKey(p.Project))
+	p.Session = filepath.Join(p.Folder, "session-1")
+	must(t, os.MkdirAll(filepath.Join(p.Project, ".claude", "agents"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(p.Session, "subagents"), 0o755))
+	must(t, os.WriteFile(filepath.Join(p.Folder, "session-1.jsonl"), nil, 0o644))
+	p.Env = []string{
+		"CLAUDE_CONFIG_DIR=" + p.Claude,
+		"CLAUDE_PLUGIN_DATA=" + p.Data,
+		"CLAUDE_PROJECT_DIR=" + p.Project,
+		"PIPEFALL_TEST_STANDIN=1",
+		"PIPEFALL_TEST_LINES=" + strconv.Itoa(lines),
+	}
+	return p
+}
+
+// Set changes one variable of the project's environment.
+func (p *Project) Set(name, value string) {
+	for i, kv := range p.Env {
+		if strings.HasPrefix(kv, name+"=") {
+			p.Env[i] = name + "=" + value
+			return
+		}
+	}
+	p.Env = append(p.Env, name+"="+value)
+}
+
+// Setenv puts the project's environment into this test process.
+func (p *Project) Setenv() {
+	for _, kv := range p.Env {
+		name, value, _ := strings.Cut(kv, "=")
+		p.t.Setenv(name, value)
+	}
+}
+
+// Environ is this process's environment with the project's on top.
+func (p *Project) Environ() []string {
+	return append(os.Environ(), p.Env...)
+}
+
+// Define writes an agent definition: in the project's agents folder, or in
+// where.
+func (p *Project) Define(name, extra, where string) {
+	if extra == "" {
+		extra = "pipefall: true"
+	}
+	if where == "" {
+		where = filepath.Join(p.Project, ".claude", "agents")
+	}
+	must(p.t, os.MkdirAll(where, 0o755))
+	text := fmt.Sprintf("---\nname: %s\ndescription: test\nmemory: local\n%s\n---\n\nYou carry a charge.\n", name, extra)
+	must(p.t, os.WriteFile(filepath.Join(where, name+".md"), []byte(text), 0o644))
+}
+
+// Agent writes an agent's log and meta file in the session, the log age old.
+// A nil meta writes the agent type; records are added after the hook's mark.
+func (p *Project) Agent(id, agentType string, replied bool, meta []byte, age time.Duration, records ...map[string]any) string {
+	log := filepath.Join(p.Session, "subagents", "agent-"+id+".jsonl")
+	all := []map[string]any{{"type": "attachment", "attachment": map[string]any{
+		"type": "hook_success", "hookName": "SubagentStart:" + agentType}}}
+	all = append(all, records...)
+	if replied {
+		all = append(all, map[string]any{"type": "assistant", "message": map[string]any{"model": "test-model", "content": []any{}}})
+	}
+	var b strings.Builder
+	for _, r := range all {
+		line, err := json.Marshal(r)
+		must(p.t, err)
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	must(p.t, os.WriteFile(log, []byte(b.String()), 0o644))
+	if meta == nil {
+		meta, _ = json.Marshal(map[string]string{"agentType": agentType})
+	}
+	must(p.t, os.WriteFile(filepath.Join(p.Session, "subagents", "agent-"+id+".meta.json"), meta, 0o644))
+	if age > 0 {
+		past := time.Now().Add(-age)
+		must(p.t, os.Chtimes(log, past, past))
+	}
+	return log
+}
+
+// Renders is what the stand-in transcript tool was run on, in order.
+func (p *Project) Renders() []string {
+	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "runs.txt"))
+	if len(found) == 0 {
+		return nil
+	}
+	data, err := os.ReadFile(found[0])
+	must(p.t, err)
+	return text.SplitLines(string(data), false)
+}
+
+// Rendering is the one rendering the hook made, read as the hook reads it.
+func (p *Project) Rendering() string {
+	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "*-last*.md"))
+	for _, path := range found {
+		if !strings.HasSuffix(path, ".rendering.md") {
+			text, err := text.ReadFile(path)
+			must(p.t, err)
+			return text
+		}
+	}
+	p.t.Fatal("no rendering")
+	return ""
+}
+
+// Line is the stand-in document's line n for a log, as PIPEFALL_TEST_LINE
+// shapes it.
+func Line(shape, logName string, n int) string {
+	if shape == "" {
+		return fmt.Sprintf("line %05d of the transcript of %s, said in words so the next agent knows it", n, logName)
+	}
+	return fmt.Sprintf("%s %05d", shape, n)
+}
+
+// Transcript renders as charge.Transcript does, `<log> --last N -o <file>` or
+// `<log> -o <folder>/`: the stand-in while PIPEFALL_TEST_STANDIN is 1, else
+// pipefall's own renderer.
+func Transcript(args ...string) (transcript.Written, error) {
+	if os.Getenv("PIPEFALL_TEST_STANDIN") != "1" {
+		return transcript.Render(args...)
+	}
+	if os.Getenv("PIPEFALL_TEST_FAIL") != "" {
+		return transcript.Written{}, errors.New("the stand-in fails, as asked")
+	}
+	switch {
+	case len(args) == 3 && args[1] == "-o":
+		return standInFolder(args[0], args[2])
+	case len(args) == 5 && args[1] == "--last" && args[3] == "-o":
+		return standInFile(args[0], args[2], args[4])
+	}
+	return transcript.Written{}, fmt.Errorf("the stand-in does not take %q", args)
+}
+
+// standInFile is a handover's render: it writes a document of
+// PIPEFALL_TEST_LINES lines named for the log, with Windows line ends, and
+// counts its runs in runs.txt beside it.
+func standInFile(log, last, out string) (transcript.Written, error) {
+	logName := filepath.Base(log)
+	if err := count(filepath.Join(filepath.Dir(out), "runs.txt"), fmt.Sprintf("%s last=%s", logName, last)); err != nil {
+		return transcript.Written{}, err
+	}
+	lines, _ := strconv.Atoi(os.Getenv("PIPEFALL_TEST_LINES"))
+	shape := os.Getenv("PIPEFALL_TEST_LINE")
+	all := []string{fmt.Sprintf("# Context for continuing this work (%s)", logName)}
+	for n := range lines {
+		all = append(all, Line(shape, logName, n))
+	}
+	all = append(all, "[Claude Resuming...]")
+	if err := os.WriteFile(out, []byte(strings.Join(all, "\r\n")+"\r\n"), 0o644); err != nil {
+		return transcript.Written{}, err
+	}
+	return transcript.Written{Document: out}, nil
+}
+
+// count adds a line to a file of runs.
+func count(path, line string) error {
+	runs, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer runs.Close()
+	_, err = fmt.Fprintln(runs, line)
+	return err
+}
+
+// standInFolder is a restore's render, as a person renders a session. As
+// the renderer does, it needs CLAUDE_CONFIG_DIR's projects folder, and writes
+// two files into the folder, a document and the whole record, each naming the
+// log. Each has a line for every record of the log as far as it is read,
+// marking an earlier restore, then PIPEFALL_TEST_LINES lines and the resume
+// line. PIPEFALL_TEST_SLEEP makes it slow. It counts its runs in runs.txt
+// beside the folder.
+func standInFolder(log, folder string) (transcript.Written, error) {
+	projects := filepath.Join(Home(), "projects")
+	if info, err := os.Stat(projects); err != nil || !info.IsDir() {
+		return transcript.Written{}, fmt.Errorf("transcript: no Claude projects directory at %s", projects)
+	}
+	if pause, err := time.ParseDuration(os.Getenv("PIPEFALL_TEST_SLEEP")); err == nil {
+		time.Sleep(pause)
+	}
+	if err := count(filepath.Join(filepath.Dir(filepath.Clean(folder)), "runs.txt"), filepath.Base(log)+" restore"); err != nil {
+		return transcript.Written{}, err
+	}
+	body := []string{fmt.Sprintf("It is the session log `%s` rendered.", log)}
+	err := logs.EachRaw(log, func(r logs.Record) error {
+		mark := ""
+		if _, ok := logs.RestoreOf(r.Value); ok {
+			mark = " (an earlier restore)"
+		}
+		body = append(body, fmt.Sprintf("record %d of the log%s", r.Line, mark))
+		return nil
+	})
+	if err != nil {
+		return transcript.Written{}, err
+	}
+	lines, _ := strconv.Atoi(os.Getenv("PIPEFALL_TEST_LINES"))
+	for n := range lines {
+		body = append(body, Line(os.Getenv("PIPEFALL_TEST_LINE"), filepath.Base(log), n))
+	}
+	body = append(body, "[Claude Resuming...]")
+	stem := strings.TrimSuffix(filepath.Base(log), ".jsonl")
+	id8 := stem[:min(8, len(stem))]
+	w := transcript.Written{
+		Document: filepath.Join(folder, "a-test-session_"+id8+"_transcript.md"),
+		Whole:    filepath.Join(folder, "a-test-session_"+id8+"_transcript_all.md"),
+	}
+	for path, head := range map[string]string{w.Document: "# Context for continuing this work", w.Whole: "# The whole record"} {
+		text := strings.Join(append([]string{head}, body...), "\n") + "\n"
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			return transcript.Written{}, err
+		}
+	}
+	return w, nil
+}
+
+// Home is Claude Code's folder as the stand-in finds it.
+func Home() string {
+	if configured := os.Getenv("CLAUDE_CONFIG_DIR"); configured != "" {
+		return filepath.Clean(configured)
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude")
+}
+
+// WriteLog writes records as a log, one JSON object a line.
+func WriteLog(t *testing.T, path string, records ...map[string]any) {
+	t.Helper()
+	var b strings.Builder
+	for _, r := range records {
+		line, err := json.Marshal(r)
+		must(t, err)
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must(t, os.WriteFile(path, []byte(b.String()), 0o644))
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

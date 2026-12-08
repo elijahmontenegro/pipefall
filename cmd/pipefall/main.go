@@ -1,0 +1,209 @@
+// Command pipefall carries an agent's charge across its stops.
+//
+//	pipefall handover --part K --parts N   the SubagentStart hook: one part of a handover
+//	pipefall restore prepare               the PreCompact hook: render the session's record
+//	pipefall restore --part K --parts N    the SessionStart hook after a compaction: one part of it
+//	pipefall next CHARGE                   what a charge's next agent will be given
+//	pipefall check AGENT_ID                whether an agent started as it should
+//	pipefall check --restore SESSION_ID    whether a session's last restore went in as it should
+//	pipefall upkeep                        the SessionStart hook at a session's start
+//	pipefall install [--exact]             install pipefall's own copy, from this binary
+//	pipefall update                        update the own copy now
+//	pipefall uninstall                     take out everything pipefall put in
+//	pipefall status [PROJECT]              which registration does the work, and why
+//	pipefall version                       the version, commit, Go release and platform
+//
+// `update --auto` is the daily check the upkeep starts, detached; `switch`
+// is how an update hands over between versions of the own copy. `transcript`
+// is the renderer: so far it lists sessions, counts their tags and finds the
+// logs a command line names. With no command it does nothing and exits 0,
+// so a hook that runs it bare never blocks anything. It never exits 2, which
+// a hook's exit status means to Claude Code as "block": a panic is recovered
+// and reported, and the hook exits 0.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"runtime/debug"
+
+	"github.com/elijahmontenegro/pipefall/internal/check"
+	"github.com/elijahmontenegro/pipefall/internal/cli"
+	"github.com/elijahmontenegro/pipefall/internal/handover"
+	"github.com/elijahmontenegro/pipefall/internal/health"
+	"github.com/elijahmontenegro/pipefall/internal/next"
+	"github.com/elijahmontenegro/pipefall/internal/own"
+	"github.com/elijahmontenegro/pipefall/internal/register"
+	"github.com/elijahmontenegro/pipefall/internal/release"
+	"github.com/elijahmontenegro/pipefall/internal/restore"
+	"github.com/elijahmontenegro/pipefall/internal/transcript"
+	"github.com/elijahmontenegro/pipefall/internal/update"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+// run dispatches one invocation and returns its exit status.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (status int) {
+	if len(args) == 0 {
+		return 0
+	}
+	name, rest := args[0], args[1:]
+	ended := func() {} // notes how a hook run ended, while its version is on trial
+	defer func() {
+		if r := recover(); r != nil {
+			err := fmt.Errorf("pipefall %s: %v\n%s", name, r, debug.Stack())
+			health.Fault(err)
+			fmt.Fprint(stderr, err)
+			status = 1
+		}
+		ended()
+	}()
+	switch name {
+	case "handover":
+		ended = health.Watch("handover")
+		return handover.Main(rest, stdin, stdout)
+	case "restore":
+		if len(rest) > 0 && rest[0] == "prepare" {
+			ended = health.Watch("restore prepare")
+		} else {
+			ended = health.Watch("restore")
+		}
+		return restore.Main(rest, stdin, stdout)
+	case "upkeep":
+		ended = health.Watch("upkeep")
+		return register.Upkeep(stdin, stdout)
+	case "next":
+		return next.Main(rest, stdout, stderr)
+	case "check":
+		return check.Main(rest, stdout, stderr)
+	case "install":
+		return install(rest, stdout, stderr)
+	case "update":
+		return updateNow(rest, stdout, stderr)
+	case "switch":
+		return switchTo(rest, stderr)
+	case "uninstall":
+		if err := register.Uninstall(); err != nil {
+			fmt.Fprintf(stderr, "pipefall uninstall: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "pipefall is uninstalled: its entries in %s, its skill in %s and %s are gone.\n",
+			own.Settings(), own.Skills(), own.Dir())
+		return 0
+	case "status":
+		project := ""
+		if len(rest) > 0 {
+			project = rest[0]
+		} else {
+			project, _ = os.Getwd()
+		}
+		return register.Status(project, stdout)
+	case "version", "--version":
+		fmt.Fprintln(stdout, release.String())
+		return 0
+	case "transcript":
+		return transcript.Run(rest, stdout, stderr)
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "pipefall: unknown command %q\n\n%s", name, usage)
+		return 1
+	}
+}
+
+const usage = `usage: pipefall <command> [arguments]
+
+commands:
+  handover   the SubagentStart hook: one part of a charge's handover
+  restore    the hooks that put a session's record back after it compacts
+  next       what a charge's next agent will be given
+  check      whether an agent started, or a restore went in, as it should
+  install    install pipefall's own copy, its settings entries and its skill
+             (--exact: this version, even over a newer one)
+  update     update pipefall's own copy now, as Claude Code's update settings say
+  uninstall  take out everything pipefall put in
+  status     which registration does the work here, and why
+  version    the version
+`
+
+// install makes this binary pipefall's own copy, as the one-line installers
+// do.
+
+func install(args []string, stdout, stderr io.Writer) int {
+	a, err := cli.ParseWith(args, nil, []string{"exact"})
+	if err != nil || len(a.Positional) > 0 {
+		fmt.Fprintf(stderr, "usage: pipefall install [--exact]\n")
+		return 1
+	}
+	res, err := register.Install(own.Self(), release.Version, register.Directly, a.Flags["exact"])
+	if err != nil {
+		fmt.Fprintf(stderr, "pipefall install: %v\n", err)
+		return 1
+	}
+	if res.Kept != "" {
+		fmt.Fprintf(stdout, "pipefall %s is installed already: %s. It stays.\n", res.Version, res.Kept)
+		return 0
+	}
+	fmt.Fprintf(stdout, "pipefall %s is installed: %s\n", res.Version, res.Binary)
+	fmt.Fprintf(stdout, "its hooks are in %s\n", own.Settings())
+	if res.SkillsError != nil {
+		fmt.Fprintf(stdout, "its skill couldn't go in %s (%v); the text is in %s\n", own.Skills(), res.SkillsError, own.SkillText())
+	} else {
+		fmt.Fprintf(stdout, "its skill is in %s\n", own.Skills())
+	}
+	if res.Path != "" {
+		fmt.Fprintln(stdout, res.Path)
+	}
+	return 0
+}
+
+// updateNow is `pipefall update`: a check now, even when automatic updates
+// are off, unless DISABLE_UPDATES is set. With --auto it is the daily check
+// the upkeep starts: silent, whatever happens.
+func updateNow(args []string, stdout, stderr io.Writer) int {
+	a, err := cli.ParseWith(args, []string{"project"}, []string{"auto"})
+	if err != nil || len(a.Positional) > 0 {
+		fmt.Fprintf(stderr, "usage: pipefall update\n")
+		return 1
+	}
+	project := a.Options["project"]
+	if project == "" {
+		project, _ = os.Getwd()
+	}
+	if a.Flags["auto"] {
+		update.Auto(project)
+		return 0
+	}
+	if off := update.ReadPolicy(project).AllOff; off != "" {
+		fmt.Fprintf(stderr, "pipefall update: updates are off here (%s)\n", off)
+		return 1
+	}
+	outcome, err := update.Now(project)
+	if err != nil {
+		update.WriteLast(err.Error(), true)
+		fmt.Fprintf(stderr, "pipefall update: %v\n", err)
+		return 1
+	}
+	update.WriteLast(outcome, false)
+	fmt.Fprintln(stdout, outcome)
+	return 0
+}
+
+// switchTo is `pipefall switch`, run by the updater in a binary of the own
+// copy: register.Switch.
+func switchTo(args []string, stderr io.Writer) int {
+	a, err := cli.ParseWith(args, []string{"from", "back-from", "why"}, nil)
+	if err != nil || len(a.Positional) > 0 || a.Options["from"] != "" && a.Options["back-from"] != "" {
+		fmt.Fprintf(stderr, "usage: pipefall switch [--from VERSION | --back-from VERSION --why TEXT]\n")
+		return 1
+	}
+	if err := register.Switch(own.Self(), release.Version, a.Options["from"], a.Options["back-from"], a.Options["why"]); err != nil {
+		fmt.Fprintf(stderr, "pipefall switch: %v\n", err)
+		return 1
+	}
+	return 0
+}

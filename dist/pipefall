@@ -1,0 +1,43 @@
+#!/bin/sh
+# Runs the pipefall binary built for this machine, from the folder this file
+# is in, as this same process, so its pid is the one the hook started.
+# The plugin's hooks name this file: on Mac and Linux the kernel runs it, and
+# on Windows Claude Code runs pipefall.exe beside it instead. It also serves
+# Git Bash and any other POSIX shell. It never exits 2, which would block.
+
+dir=$(dirname -- "$0")
+
+case $(uname -s) in
+Darwin) os=darwin ;;
+Linux) os=linux ;;
+MINGW* | MSYS* | CYGWIN*) os=windows ;;
+*) os= ;;
+esac
+
+case $(uname -m) in
+x86_64 | amd64) arch=amd64 ;;
+arm64 | aarch64) arch=arm64 ;;
+*) arch= ;;
+esac
+
+case $os/$arch in
+/* | */)
+	echo "pipefall: no build for $(uname -s) on $(uname -m)" >&2
+	exit 1
+	;;
+windows/amd64) bin=$dir/pipefall.exe ;;
+windows/*) bin=$dir/pipefall-$os-$arch.exe ;;
+*) bin=$dir/pipefall-$os-$arch ;;
+esac
+
+if [ ! -f "$bin" ]; then
+	echo "pipefall: $bin is missing. A copy of pipefall's source has none until it is built (go run ./tools/build); the released plugin, with them, installs from the repository's plugin branch, owner/repo#plugin (see the README)." >&2
+	exit 1
+fi
+
+# An archive or a copy can lose the exec bit.
+if [ ! -x "$bin" ]; then
+	chmod +x "$bin" 2>/dev/null
+fi
+
+exec "$bin" "$@"
