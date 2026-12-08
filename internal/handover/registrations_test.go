@@ -31,7 +31,7 @@ func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) 
 	t.Helper()
 	event, _ := json.Marshal(map[string]string{
 		"hook_event_name": "SubagentStart", "agent_type": "builder", "agent_id": id, "session_id": "session-1",
-		"cwd": p.Project, "transcript_path": filepath.Join(p.Session, "subagents", "agent-"+id+".jsonl"),
+		"cwd": p.Real, "transcript_path": filepath.Join(p.Session, "subagents", "agent-"+id+".jsonl"),
 	})
 	type job struct {
 		reg  registration

@@ -33,13 +33,10 @@ func (l Log) Stem() string { return claude.Stem(l.Path) }
 func (l Log) Project() string { return filepath.Base(filepath.Dir(l.Path)) }
 
 // EncodeProject is the key of the project whose folder is dir, as Claude Code
-// names the folder of its sessions.
+// names the folder of its sessions: dir taken as claude.RealPath takes it,
+// with its links followed.
 func EncodeProject(dir string) string {
-	abs, err := filepath.Abs(ExpandHome(dir))
-	if err != nil {
-		abs = dir
-	}
-	return claude.ProjectKey(abs)
+	return claude.ProjectKey(claude.RealPath(ExpandHome(dir)))
 }
 
 // IsExport reports whether the file at path is a claude.ai export: its first

@@ -95,7 +95,8 @@ var Self = func() string {
 	return path
 }
 
-// norm is a path as compared: forward slashes, and on Windows lower case.
+// norm is a path as written, for comparing: forward slashes, and on Windows
+// lower case.
 func norm(path string) string {
 	path = filepath.ToSlash(filepath.Clean(path))
 	if runtime.GOOS == "windows" {
@@ -104,14 +105,65 @@ func norm(path string) string {
 	return path
 }
 
-// Same reports whether two paths name one file, as paths.
-func Same(a, b string) bool { return a != "" && b != "" && norm(a) == norm(b) }
+// Same reports whether two paths name one file: they are written the same,
+// or both are absolute and the system finds one file at both, its links,
+// junctions and short names followed. Two spellings of one file, such as
+// Claude's home reached through a link or by an 8.3 name, are one. Of paths
+// that don't exist, the names are compared and the folders they would be in.
+func Same(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if norm(a) == norm(b) {
+		return true
+	}
+	return filepath.IsAbs(a) && filepath.IsAbs(b) && sameFile(filepath.Clean(a), filepath.Clean(b))
+}
+
+func sameFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA == nil || errB == nil {
+		return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+	}
+	parentA, parentB := filepath.Dir(a), filepath.Dir(b)
+	if parentA == a || parentB == b || norm(filepath.Base(a)) != norm(filepath.Base(b)) {
+		return false
+	}
+	return norm(parentA) == norm(parentB) || sameFile(parentA, parentB)
+}
+
+// Within reports whether path lies inside the folder dir: as written, or,
+// when both are absolute, because a folder above path is dir's own file.
+func Within(path, dir string) bool {
+	if path == "" || dir == "" {
+		return false
+	}
+	if strings.HasPrefix(norm(path), norm(dir)+"/") {
+		return true
+	}
+	if !filepath.IsAbs(path) || !filepath.IsAbs(dir) {
+		return false
+	}
+	folder, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for p := filepath.Clean(path); ; {
+		up := filepath.Dir(p)
+		if up == p {
+			return false
+		}
+		if info, err := os.Stat(up); err == nil && os.SameFile(info, folder) {
+			return true
+		}
+		p = up
+	}
+}
 
 // Mine reports whether a hook's command runs one of pipefall's own
 // binaries: this is how its settings entries are found.
-func Mine(command string) bool {
-	return strings.HasPrefix(norm(command), norm(filepath.Join(Dir(), "bin"))+"/")
-}
+func Mine(command string) bool { return Within(command, filepath.Join(Dir(), "bin")) }
 
 // IsOwn reports whether this program is pipefall's own copy, run by the
 // settings hooks, rather than the plugin's.

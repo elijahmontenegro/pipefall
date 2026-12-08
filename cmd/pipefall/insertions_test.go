@@ -168,12 +168,12 @@ func (s *session) inserted(event, name string, texts []string) {
 func restoreOf(t *testing.T, p *fixture.Project, s *session) []string {
 	t.Helper()
 	pre, _ := json.Marshal(map[string]string{"hook_event_name": "PreCompact", "session_id": s.id, "transcript_path": s.path,
-		"cwd": p.Project, "trigger": "manual", "custom_instructions": ""})
+		"cwd": p.Real, "trigger": "manual", "custom_instructions": ""})
 	if out := pipefall(t, p, pre, "restore", "prepare"); len(out) > 0 {
 		t.Fatalf("prepare printed %q", out)
 	}
 	texts := hookParts(t, p, map[string]string{"hook_event_name": "SessionStart", "session_id": s.id,
-		"transcript_path": s.path, "cwd": p.Project, "source": "compact"}, "restore", 8)
+		"transcript_path": s.path, "cwd": p.Real, "source": "compact"}, "restore", 8)
 	if len(texts) == 0 || !strings.HasPrefix(texts[0], parts.RestoreLabel(1, len(texts))) {
 		t.Fatalf("the restore inserted %d parts", len(texts))
 	}
@@ -281,7 +281,7 @@ func TestAHandoverChainThenARestore(t *testing.T) {
 	}
 	handover := func(id string) []string {
 		return hookParts(t, p, map[string]string{"hook_event_name": "SubagentStart", "session_id": main, "transcript_path": m.path,
-			"cwd": p.Project, "agent_id": id, "agent_type": "builder"}, "handover", 8)
+			"cwd": p.Real, "agent_id": id, "agent_type": "builder"}, "handover", 8)
 	}
 	agent("0000a1", 3*time.Hour, func(a *session) { a.turn("Count the quinces.", "Eleven quinces in the loft.") })
 	toSecond := handover("0000a2")

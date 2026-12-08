@@ -29,7 +29,8 @@ type Project struct {
 	t       *testing.T
 	Base    string // the temporary folder everything is under
 	Claude  string // Claude Code's folder
-	Project string // the project, with a space in its name
+	Project string // the project, with a space in its name, as a person would type it
+	Real    string // the project as Claude Code takes it: claude.RealPath of Project
 	Data    string // pipefall's data folder
 	Folder  string // the project's folder of sessions
 	Session string // the session's own folder
@@ -42,15 +43,20 @@ func New(t *testing.T, lines int) *Project {
 	base := t.TempDir()
 	p := &Project{t: t, Base: base, Claude: filepath.Join(base, "claude"), Project: filepath.Join(base, "the project")}
 	p.Data = filepath.Join(p.Claude, "pipefall", "state")
-	p.Folder = filepath.Join(p.Claude, "projects", claude.ProjectKey(p.Project))
-	p.Session = filepath.Join(p.Folder, "session-1")
 	must(t, os.MkdirAll(filepath.Join(p.Project, ".claude", "agents"), 0o755))
+	// The temporary folder can be reached through a link (/var on a Mac is
+	// /private/var) or by a short name (a Windows runner's TEMP): Claude Code
+	// names the project's folder after the path as RealPath takes it, and
+	// gives the hooks that path.
+	p.Real = claude.RealPath(p.Project)
+	p.Folder = filepath.Join(p.Claude, "projects", claude.ProjectKey(p.Real))
+	p.Session = filepath.Join(p.Folder, "session-1")
 	must(t, os.MkdirAll(filepath.Join(p.Session, "subagents"), 0o755))
 	must(t, os.WriteFile(filepath.Join(p.Folder, "session-1.jsonl"), nil, 0o644))
 	p.Env = []string{
 		"CLAUDE_CONFIG_DIR=" + p.Claude,
 		"CLAUDE_PLUGIN_DATA=" + p.Data,
-		"CLAUDE_PROJECT_DIR=" + p.Project,
+		"CLAUDE_PROJECT_DIR=" + p.Real,
 		"PIPEFALL_TEST_STANDIN=1",
 		"PIPEFALL_TEST_LINES=" + strconv.Itoa(lines),
 	}

@@ -183,7 +183,7 @@ func Switch(self, version, from, backFrom, why string) error {
 func outside(dirs []string) []string {
 	var out []string
 	for _, d := range dirs {
-		if !own.Same(d, own.Dir()) && !strings.HasPrefix(strings.ToLower(filepath.ToSlash(d)), strings.ToLower(filepath.ToSlash(own.Dir()))+"/") {
+		if !own.Same(d, own.Dir()) && !own.Within(d, own.Dir()) {
 			out = append(out, d)
 		}
 	}

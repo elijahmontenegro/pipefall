@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +81,31 @@ func TestCheckSeesAWholeHandoverInOrder(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
+	}
+}
+
+// TestCheckFindsTheProjectThroughALink: a project named through a link (a
+// junction on Windows where no symbolic link can be made) is the folder it
+// leads to, whose sessions Claude Code keeps under that folder's name.
+func TestCheckFindsTheProjectThroughALink(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	inserted, _ := handedOver(t, p, old, parts.Count)
+	p.Agent("new", "builder", true, nil, 0, given(inserted))
+	link := filepath.Join(p.Base, "a link to the project")
+	if err := os.Symlink(p.Project, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Skip("no symbolic link can be made here")
+		}
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, p.Project).CombinedOutput(); err != nil {
+			t.Fatalf("mklink /J: %v %s", err, out)
+		}
+	}
+	code, out, errs := run(t, "new", "--project", link, "--wait", "0")
+	if code != 0 || !strings.Contains(out, "parts in order: true, whole: true") {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
 	}
 }
 

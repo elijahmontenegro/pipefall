@@ -300,19 +300,20 @@ func MatchName(name, prefix, suffix string) bool {
 
 // ProjectDir is the project a tool runs for: as given, else Claude Code's
 // project folder, else the folder the tool runs in or the top of its git work
-// tree, whichever Claude Code keeps sessions for.
+// tree, whichever Claude Code keeps sessions for. Each is taken as RealPath
+// takes it, as Claude Code does.
 func ProjectDir(given string) string {
 	if given != "" {
-		return resolve(given)
+		return RealPath(given)
 	}
 	if env := os.Getenv("CLAUDE_PROJECT_DIR"); env != "" {
-		return resolve(env)
+		return RealPath(env)
 	}
 	here, _ := os.Getwd()
-	here = resolve(here)
+	here = RealPath(here)
 	candidates := []string{here}
 	if top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output(); err == nil {
-		candidates = append(candidates, resolve(strings.TrimSpace(string(top))))
+		candidates = append(candidates, RealPath(strings.TrimSpace(string(top))))
 	}
 	for _, candidate := range candidates {
 		if info, err := os.Stat(SessionsFolder(candidate)); err == nil && info.IsDir() {
@@ -320,16 +321,4 @@ func ProjectDir(given string) string {
 		}
 	}
 	return here
-}
-
-// resolve is the absolute path with links followed, where they can be.
-func resolve(path string) string {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	if real, err := filepath.EvalSymlinks(absolute); err == nil {
-		return real
-	}
-	return absolute
 }
