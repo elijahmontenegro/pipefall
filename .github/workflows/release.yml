@@ -10,8 +10,10 @@
 #     (owner/repo#plugin); pushed with the job's own token.
 # tools/releases holds the logic (make, push); its tests run it locally.
 #
-# The repository needs one secret, set once: PIPEFALL_RELEASE_KEY, the
-# private release key, as `go run ./tools/releases keygen` writes it.
+# It needs one secret, set once: PIPEFALL_RELEASE_KEY, the private release
+# key, as `go run ./tools/releases keygen` writes it, kept in the repository's
+# environment `release`, whose deployments are limited to v* tags. Only the
+# publish job runs in that environment, so nothing else can read the key.
 name: release
 
 on:
@@ -86,6 +88,9 @@ jobs:
     name: sign, publish, and push the plugin branch
     needs: agree
     runs-on: ubuntu-26.04
+    # The release key is a secret of this environment, which only a v* tag
+    # may deploy to.
+    environment: release
     # To push the plugin branch and publish the release.
     permissions:
       contents: write
@@ -108,7 +113,7 @@ jobs:
           PIPEFALL_RELEASE_KEY: ${{ secrets.PIPEFALL_RELEASE_KEY }}
         run: |
           if [ -z "$PIPEFALL_RELEASE_KEY" ]; then
-            echo "::error::The secret PIPEFALL_RELEASE_KEY isn't set, so the release index can't be signed. Set it to the private release key, as 'go run ./tools/releases keygen' writes it."
+            echo "::error::The secret PIPEFALL_RELEASE_KEY isn't set in the environment 'release', so the release index can't be signed. Set it there to the private release key, as 'go run ./tools/releases keygen' writes it."
             exit 1
           fi
 

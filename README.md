@@ -464,11 +464,13 @@ Windows, and goes on only if all three built the same bytes. It then:
   its signature, the installers and `LICENSE`, as the updater and the one-line
   installs expect.
 
-The only setup on GitHub is one secret, `PIPEFALL_RELEASE_KEY`, the private
-release key; the workflow pushes the branch with its own token. Without the
-secret, the release stops before it changes anything, and says so. `go run
-./tools/releases make` and `push` are the workflow's steps, and their tests make
-two releases into a scratch repository.
+The only setup on GitHub is an environment named `release`, its deployments
+limited to `v*` tags, holding one secret, `PIPEFALL_RELEASE_KEY`, the private
+release key. Only the job that publishes runs in that environment, so no other
+job, branch or workflow can read the key. The workflow pushes the branch with
+its own token. Without the secret, the release stops before it changes anything,
+and says so. `go run ./tools/releases make` and `push` are the workflow's steps,
+and their tests make two releases into a scratch repository.
 
 ## Why it is shaped this way
 

@@ -366,9 +366,22 @@ func TestTheWorkflowRunsTheToolAsItIs(t *testing.T) {
 		t.Errorf("the workflow doesn't pass the release key as %s", keyEnv)
 	}
 	// The plugin branch is the repository's own, pushed with the job's token.
-	_, publish, _ := strings.Cut(workflow, "\n  publish:\n")
+	before, publish, _ := strings.Cut(workflow, "\n  publish:\n")
 	if !strings.Contains(publish, "permissions:\n      contents: write\n") ||
 		!strings.Contains(publish, `-repo "https://github.com/$GITHUB_REPOSITORY.git"`) || !strings.Contains(publish, "gh auth setup-git") {
 		t.Error("the publish job doesn't push to its own repository with its own token")
+	}
+	// The release key is a secret of the environment release, which only v*
+	// tags may deploy to; publish, the last job, runs there and alone reads it.
+	if !strings.Contains(publish, "\n    environment: release\n") {
+		t.Error("the publish job doesn't run in the environment release, which holds the release key")
+	}
+	if strings.Contains(before, "secrets.") {
+		t.Error("a job before publish reads a secret")
+	}
+	for _, line := range strings.Split(publish, "\n") {
+		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
+			t.Errorf("a job after publish, %q: these checks take publish to be the last", line)
+		}
 	}
 }

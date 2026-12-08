@@ -203,7 +203,7 @@ func privateKey(path string) (ed25519.PrivateKey, error) {
 		text, from = string(data), path
 	} else if strings.TrimSpace(text) == "" {
 		return nil, errors.New("no release key: pass -private FILE, or set " + keyEnv +
-			" (the release workflow takes it from the repository secret of that name;" +
+			" (the release workflow takes it from the secret of that name in the repository's environment release;" +
 			" `go run ./tools/releases keygen` makes a key)")
 	}
 	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(text))
