@@ -234,12 +234,14 @@ func checkBuild(dist string) (map[string]string, error) {
 func pluginReadme(o *options, sums map[string]string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# pipefall %s, the plugin\n\n", o.version)
-	fmt.Fprintf(&b, "This branch is [pipefall](https://github.com/%s)'s plugin as Claude Code installs it, with its binaries.\n", o.source)
-	fmt.Fprintf(&b, "It holds release %s, built from commit `%s`.\n", o.version, o.commit)
-	fmt.Fprintf(&b, "Pipefall's release workflow writes it: each release replaces it with one commit, and nothing in it is written by hand.\n\n")
+	fmt.Fprintf(&b, "This branch is the plugin Claude Code installs, with its binaries.\n")
+	fmt.Fprintf(&b, "Pipefall keeps Claude Code work going when a context runs out.\n")
+	fmt.Fprintf(&b, "What it does and how to use it: https://github.com/%s.\n\n", o.source)
+	fmt.Fprintf(&b, "To install it, in Claude Code:\n\n")
 	fmt.Fprintf(&b, "```\n/plugin marketplace add %s#%s\n/plugin install pipefall@pipefall\n```\n\n", o.source, branch)
-	fmt.Fprintf(&b, "The source, its documentation and its licence are on the repository's default branch, https://github.com/%s.\n", o.source)
-	fmt.Fprintf(&b, "`dist/SHA256SUMS` lists the binaries' checksums, as the release's signed index, `RELEASES`, does:\n\n")
+	fmt.Fprintf(&b, "Each release replaces this branch with one commit, and nothing here is written by hand.\n")
+	fmt.Fprintf(&b, "This is release %s, built from commit `%s`.\n", o.version, o.commit)
+	fmt.Fprintf(&b, "The binaries' checksums, as the release's signed index, `RELEASES`, lists them:\n\n")
 	names := make([]string, 0, len(sums))
 	for name := range sums {
 		names = append(names, name)

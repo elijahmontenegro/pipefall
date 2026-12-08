@@ -1,0 +1,121 @@
+# Working on pipefall
+
+Pipefall is Go, standard library only, built with the Go release that `go.mod`'s
+`toolchain` line names.
+
+## Building
+
+```
+git clone --single-branch https://github.com/elijahmontenegro/pipefall
+cd pipefall
+go run ./tools/build
+```
+
+`--single-branch` leaves out the `plugin` branch, where the releases put the
+latest build: about 16 MB you don't need to build. `go run ./tools/build` writes
+the binaries for macOS, Linux and Windows, on amd64 and arm64, into `dist/`, with
+`SHA256SUMS`; `-targets host` builds this machine's only. `dist/pipefall` is the
+launcher the plugin's hooks run: it starts the binary for the machine.
+
+To use a build:
+
+| How | Command |
+| --- | --- |
+| For one session, as a plugin | `claude --plugin-dir <folder>` |
+| As a plugin, from now on | `claude plugin marketplace add <folder>`, then `claude plugin install pipefall@pipefall` |
+| Directly | `dist/pipefall install` (`dist\pipefall.exe install` in PowerShell) |
+
+## Testing
+
+```
+gofmt -l .
+go vet ./...
+go test ./...
+```
+
+The tests run the hooks as Claude Code does, every part at once, on made-up
+projects and logs, in scratch folders only. They use pipefall's own renderer, or
+a stand-in where a test needs a document of a known size, a slow render or a
+failing one. A few use `sh`, `perl` or `git` where the machine has them, and skip
+where it doesn't.
+
+They read the order the parts went in from the parts' own notes, which pipefall
+writes only while `PIPEFALL_TEST_ORDERLOG` is set. A test can't take the order
+from when it sees each part end: on a busy machine it learns of the ends out of
+order, and a wall clock can step back. The notes say which part each followed,
+in the order they were written.
+
+`hooks/hooks.json` is generated from the binary's constants by
+`go run ./tools/hooksjson`; a test fails until the committed file matches.
+
+## Checking a change to the renderer
+
+`tools/compare` compares two builds on your own sessions:
+
+```
+go run ./tools/compare render -a HEAD -pick 6 -agents 4
+go run ./tools/compare render -a HEAD -all -j 4 -- --verbose
+go run ./tools/compare restore -a HEAD -pick 3
+```
+
+- `-a` names the build to compare against: a pipefall binary, or any revision of
+  the repository, which it builds. `-b` names the other, the working tree unless
+  given.
+- `render` runs `pipefall transcript` on each log with both builds, the flags
+  after `--` included. It compares the documents, the whole records beside them,
+  their names and the notes.
+- `restore` does the same for what pipefall puts back after a compaction, then
+  starts the parts as Claude Code does, and checks that they insert the document
+  whole and in order.
+- Each difference is reported by kind (a block missing, extra, moved or reworded,
+  spacing, an elision, the document's structure) and by position, never by what a
+  log says, so a run can be shared.
+- With no log named, `-pick`, `-agents` and `-exports` choose logs of every size,
+  and `-all` takes every one.
+
+## Releasing
+
+A release is a tag, `v` and the version in `.claude-plugin/plugin.json`, on a
+clean commit. The release workflow builds the six binaries on Linux, macOS and
+Windows, and goes on only if all three built the same bytes. Then it:
+
+1. adds the release to the index, `RELEASES`, and signs it with the release key;
+2. replaces the `plugin` branch with one commit: the plugin with its binaries, the
+   launcher and the macOS and Linux binaries recorded as programs. It keeps no
+   older build: the plugin's binaries only start pipefall's own copy, which
+   updates itself from the releases;
+3. publishes the GitHub release, with the binaries, `SHA256SUMS`, `RELEASES` and
+   its signature, the installers and `LICENSE`, as the updater and the one-line
+   installs expect.
+
+The only setup on GitHub is an environment named `release`, its deployments
+limited to `v*` tags, holding one secret, `PIPEFALL_RELEASE_KEY`: the private
+release key. Only the job that publishes runs in that environment, so no other
+job, branch or workflow can read the key. The workflow pushes the branch with its
+own token. Without the secret, the release stops before it changes anything, and
+says so.
+
+`go run ./tools/releases make` and `push` are the workflow's steps; their tests
+make two releases into a scratch repository.
+
+## Where things are
+
+| Where | What |
+| --- | --- |
+| `cmd/pipefall/` | The command, and the tests that run it whole |
+| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), the hooks (`handover`, `restore`, `parts`, `charge`, `check`), installing and updating (`register`, `settings`, `update`, `own`) |
+| `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its hooks, and the launcher they run |
+| `skill/`, `templates/`, `docs/` | The skills pipefall installs, and what they carry |
+| `install.sh`, `install.ps1` | The one-line installers |
+| `.github/workflows/` | The tests on every push, and the release on every tag |
+| `tools/` | `build`, `hooksjson`, `releases` (the signed release index, and a release made from a build) and `compare` |
+
+The skills pipefall installs are `skill/SKILL.md` (with `templates/charge.md` and
+`docs/case-study.md`) and `skill/transcript/SKILL.md` (with `docs/transcript.md`),
+carried in the binary. They aren't under `skills/`, where Claude Code would load
+them as the plugin's own: pipefall installs them itself, so they work where the
+plugin can't load, and the transcript skill only where its name is free.
+
+`docs/case-study.md` tells how two charges built a web application: what carried
+forward from one agent to the next, and the incident behind each rule of the
+practice.

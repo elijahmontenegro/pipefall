@@ -64,8 +64,8 @@ PowerShell, start each with `& `.
 - **Before starting a new agent of a charge,** see what it will be given:
   `"${PIPEFALL}" next <charge>`
   It names the previous agent, the budget and where it comes from, the sessions,
-  how many parts go in (at most 40) and the last lines. A wrong or missing handover is seen here, before an agent starts on
-  it.
+  how many parts go in (at most 40) and the last lines. A wrong or missing
+  handover is seen here, before an agent starts on it.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
   Every line should hold: the parts in order, joined equal to a rendering, ending at

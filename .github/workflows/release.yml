@@ -163,9 +163,9 @@ jobs:
             gh release delete "$TAG" --yes
           fi
           {
-            echo "As a plugin: \`/plugin marketplace add $GITHUB_REPOSITORY#plugin\`, then \`/plugin install pipefall@pipefall\`."
+            echo "To install it in Claude Code: \`/plugin marketplace add $GITHUB_REPOSITORY#plugin\`, then \`/plugin install pipefall@pipefall\`. Where pipefall is installed already, its daily check takes this release as Claude Code's update settings say."
             echo
-            echo "Directly, where plugins can't load: \`install.sh\` (macOS, Linux) or \`install.ps1\` (Windows), as the README says. Both check the binary they download against \`RELEASES\`, the index signed with pipefall's release key. \`SHA256SUMS\` lists the binaries' checksums."
+            echo "Where plugins can't load, install it with \`install.sh\` (macOS, Linux) or \`install.ps1\` (Windows), as the README says. Each checks the binary against \`RELEASES\`, the list of releases signed with pipefall's release key. \`SHA256SUMS\` lists the binaries' checksums."
           } > notes.md
           gh release create "$TAG" --draft --verify-tag --title "pipefall ${TAG#v}" --notes-file notes.md out/assets/*
           gh release edit "$TAG" --draft=false --latest
