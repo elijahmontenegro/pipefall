@@ -26,6 +26,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
@@ -36,11 +39,12 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-// The steps a test replaces: the wait for the part before, and the search for
-// the previous agent.
+// The steps a test replaces: the wait for the parts before, the rendering,
+// and the search for the previous agent.
 var (
-	afterPrevious = parts.AfterPrevious
-	previousLog   = charge.PreviousLog
+	follow      = parts.Follow
+	render      = charge.Render
+	previousLog = charge.PreviousLog
 )
 
 // hook is one part's run.
@@ -51,6 +55,8 @@ type hook struct {
 	isCharge      bool
 	projectFolder string
 	folder        string
+	key           string // the order's key, once this registration does the work
+	entered       bool   // in the order: the parts after it follow it
 	said          bool
 }
 
@@ -135,7 +141,14 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		h.fail(err)
 		return
 	}
-	text, err := charge.Render(log, c.Sessions, h.folder)
+	stem, err := charge.RenderingStem(log, c.Sessions)
+	if err != nil {
+		h.fail(err)
+		return
+	}
+	// From here a part that fails still keeps the order (fail).
+	h.key = stem + "-" + h.agentID
+	text, err := render(log, c.Sessions, h.folder)
 	if err != nil {
 		h.fail(err)
 		return
@@ -144,11 +157,6 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	total := len(pieces)
 	number := parts.Piece(part, total, count)
 	if number == 0 {
-		return
-	}
-	stem, err := charge.RenderingStem(log, c.Sessions)
-	if err != nil {
-		h.fail(err)
 		return
 	}
 	context := parts.Label(number, total)
@@ -161,16 +169,38 @@ func (h *hook) run(args []string, stdin io.Reader) {
 			h.log(err)
 		}
 	}
-	context += "\n" + pieces[number-1]
-	key := stem + "-" + h.agentID
-	if err := afterPrevious(h.folder, key, part); err != nil {
+	if err := parts.Enter(h.folder, h.key, part); err != nil {
+		if errors.Is(err, parts.ErrShutOut) {
+			h.log(err) // the part after this one says this one is missing
+			return
+		}
 		h.fail(err)
 		return
 	}
+	h.entered = true
+	if missing := follow(h.folder, h.key, part); len(missing) > 0 {
+		context += missingNote(missing, total, count, filepath.Join(h.folder, stem+".md"))
+		h.log(fmt.Errorf("parts before this one are missing: %v", missing))
+	}
+	context += "\n" + pieces[number-1]
 	if part == min(total, count) {
-		parts.FinishLast(h.folder, key, part)
+		parts.FinishLast(h.folder, h.key, part)
 	}
 	h.say(context)
+}
+
+// missingNote is what a part's label adds when parts before it are missing
+// (entries, as hook entries count them).
+func missingNote(entries []int, total, count int, whole string) string {
+	var names []string
+	for _, entry := range slices.Sorted(slices.Values(entries)) {
+		names = append(names, strconv.Itoa(parts.Piece(entry, total, count)))
+	}
+	what := "Part " + names[0] + ", before this one, is missing: pipefall could not put it in."
+	if len(names) > 1 {
+		what = "Parts " + strings.Join(names, ", ") + ", before this one, are missing: pipefall could not put them in."
+	}
+	return " [" + what + " The whole handover is in " + whole + ". Tell the session that started you.]"
 }
 
 // flags reads --part K --parts N.
@@ -197,9 +227,27 @@ func (h *hook) say(context string) {
 }
 
 // fail records what went wrong, and, for a charge's first part, says in one
-// line that the handover could not be made.
+// line that the handover could not be made. A part of the registration doing
+// the work keeps the order for the parts after it: the first part enters it
+// before it says so, and any other gives up its place, so the part after it
+// goes on at once and says this one is missing.
 func (h *hook) fail(err error) {
 	h.log(err)
+	if h.key != "" && !h.entered {
+		if h.part > 1 {
+			if err := parts.ShutOut(h.folder, h.key, h.part); err != nil {
+				h.log(err)
+			}
+			return
+		}
+		if err := parts.Enter(h.folder, h.key, 1); err != nil {
+			h.log(err)
+			if errors.Is(err, parts.ErrShutOut) {
+				return // part 2 has said that this one is missing
+			}
+		}
+		h.entered = true
+	}
 	if h.isCharge && h.part == 1 && !h.said {
 		h.say("[pipefall: your charge's handover could not be made; the reason is in pipefall's errors.log. " +
 			"Tell the session that started you.]")

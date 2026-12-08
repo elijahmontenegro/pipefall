@@ -66,7 +66,8 @@ PowerShell, start each with `& `.
   Every line should hold: the parts in order, joined equal to a rendering, ending at
   the resume line; the model meant; no hook errors; every line of its memory's
   index given. If one does not, say so and stop that agent before it works on a
-  handover in doubt.
+  handover in doubt. A part pipefall could not put in is named on the label of
+  the part after it, and the rest still go in, in order.
 - **If an agent of a charge seems to have started without its handover,**
   `"${PIPEFALL}" status` says whether pipefall does the work in this project, and
   if not, why: turned off, locked by the organisation, or not installed.

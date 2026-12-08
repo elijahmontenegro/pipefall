@@ -79,6 +79,19 @@ func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) 
 	return done
 }
 
+// errorsLogged is what the parts wrote to pipefall's errors.log files, to
+// say why one put nothing in.
+func errorsLogged(p *fixture.Project) string {
+	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "errors.log"))
+	root, _ := filepath.Glob(filepath.Join(p.Data, "errors.log"))
+	var all []byte
+	for _, f := range append(found, root...) {
+		data, _ := os.ReadFile(f)
+		all = append(all, data...)
+	}
+	return string(all)
+}
+
 // TestOneRegistrationDoesTheWork: the plugin's parts and the settings' parts
 // all start at once for one agent; the parts of one of them insert the
 // handover, whole and in order, and the other's insert nothing.
@@ -92,7 +105,8 @@ func TestOneRegistrationDoesTheWork(t *testing.T) {
 		done := startAs(t, p, id, plugin, ownCopy)
 		a, b := inserted(t, done[plugin.name]), inserted(t, done[ownCopy.name])
 		if len(a) > 0 == (len(b) > 0) {
-			t.Fatalf("round %d: the plugin's parts inserted %d, the own copy's %d: exactly one should", round, len(a), len(b))
+			t.Fatalf("round %d: the plugin's parts inserted %d, the own copy's %d: exactly one should; errors.log:\n%s",
+				round, len(a), len(b), errorsLogged(p))
 		}
 		winner := done[plugin.name]
 		if len(b) > 0 {
@@ -100,7 +114,8 @@ func TestOneRegistrationDoesTheWork(t *testing.T) {
 		}
 		pieces := parts.Cut(p.Rendering())
 		if got := keys(inserted(t, winner)); len(got) != len(pieces) || !inOrder(winner, 1, len(pieces)) {
-			t.Errorf("round %d: the handover went in as parts %v, in order: %v", round, got, inOrder(winner, 1, len(pieces)))
+			t.Errorf("round %d: the handover went in as parts %v, in order: %v; errors.log:\n%s",
+				round, got, inOrder(winner, 1, len(pieces)), errorsLogged(p))
 		}
 	}
 	if got := p.Renders(); len(got) != 1 {

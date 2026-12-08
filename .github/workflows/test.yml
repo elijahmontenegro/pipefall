@@ -55,9 +55,10 @@ jobs:
         run: go test ./...
 
       # Every part of a handover, and of a restore, started at once in random
-      # order, must go in in order; and without the wait they must not.
+      # order, must go in in order; and without the wait they must not. A part
+      # missing, or one of two registrations' parts, must not break the order.
       - name: Every part started at once finishes in order, three times over
-        run: go test -count=3 -run "TestThePreviousAgentGoesInWholeInOrder|TestTakingTheWaitOutBreaksTheOrder|TestPrepareThenEveryPartInOrder" ./internal/handover ./internal/restore
+        run: go test -count=3 -run "TestThePreviousAgentGoesInWholeInOrder|TestTakingTheWaitOutBreaksTheOrder|TestAPartThat|TestOneRegistrationDoesTheWork|TestPrepareThenEveryPartInOrder" ./internal/handover ./internal/restore
 
       - name: The launcher under sh
         if: runner.os != 'Windows'

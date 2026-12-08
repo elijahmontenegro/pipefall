@@ -171,6 +171,57 @@ func TestAClaimEndsWithItsWindow(t *testing.T) {
 	}
 }
 
+// TestAClaimInForceAnswersWhileItsLockIsHeld: an event's parts don't queue
+// for the claim's lock. With the lock held, as the first of 80 parts holds it,
+// a part reads the claim in force at once. They once waited for the lock one
+// after another, and on a busy machine parts gave up after its 10 seconds and
+// left holes in the handover.
+func TestAClaimInForceAnswersWhileItsLockIsHeld(t *testing.T) {
+	scratch(t)
+	if mine, err := claimAs("agent-x", time.Hour, "/a"); !mine || err != nil {
+		t.Fatalf("the first claim: %v %v", mine, err)
+	}
+	if err := os.WriteFile(filepath.Join(claimsDir(), "agent-x.lock"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	mineA, errA := claimAs("agent-x", time.Hour, "/a")
+	mineB, errB := claimAs("agent-x", time.Hour, "/b")
+	if !mineA || errA != nil || mineB || errB != nil {
+		t.Errorf("with the lock held: /a %v %v, /b %v %v; want true for /a and false for /b", mineA, errA, mineB, errB)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("the claim in force took %s to read: it waited for the lock", took)
+	}
+}
+
+// TestAClaimMadeWhileWaitingIsSeen: a part waiting for the lock sees the claim
+// the lock's holder puts in place, without waiting for the lock to go.
+func TestAClaimMadeWhileWaitingIsSeen(t *testing.T) {
+	scratch(t)
+	os.MkdirAll(claimsDir(), 0o755)
+	lock := filepath.Join(claimsDir(), "agent-y.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		data, _ := json.Marshal(claim{Binary: "/a", Time: time.Now()})
+		os.WriteFile(filepath.Join(claimsDir(), "agent-y.writing"), data, 0o644)
+		os.Rename(filepath.Join(claimsDir(), "agent-y.writing"), filepath.Join(claimsDir(), "agent-y"))
+	}()
+	began := time.Now()
+	if mine, err := claimAs("agent-y", time.Hour, "/b"); mine || err != nil {
+		t.Errorf("claimAs: %v %v; want false: /a claimed it", mine, err)
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("seeing the claim took %s: it waited for the lock", took)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Error("the lock went: the claim was seen only once it had")
+	}
+}
+
 // TestServerManagedSettingsAreManaged: the organisation's settings cached
 // from the claude.ai console count as managed settings.
 func TestServerManagedSettingsAreManaged(t *testing.T) {

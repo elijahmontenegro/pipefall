@@ -28,6 +28,15 @@ import (
 // ordering's mutation check), or with a step that panics.
 func TestMain(m *testing.M) {
 	charge.Transcript = fixture.Transcript
+	if wait, err := time.ParseDuration(os.Getenv("PIPEFALL_TEST_WAIT")); err == nil {
+		parts.Wait = wait
+	}
+	// One part, named by PIPEFALL_TEST_FAIL_PART, fails after its registration
+	// has the claim, as a part's own read of the rendering could.
+	if fails := os.Getenv("PIPEFALL_TEST_FAIL_PART"); fails != "" && slices.Contains(os.Args, fails) &&
+		slices.Index(os.Args, fails) == slices.Index(os.Args, "--part")+1 {
+		render = func(string, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
+	}
 	switch os.Getenv("PIPEFALL_TEST_ROLE") {
 	case "hook":
 		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout))
@@ -35,7 +44,7 @@ func TestMain(m *testing.M) {
 		own.Self = func() string { return os.Getenv("PIPEFALL_TEST_SELF") }
 		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout))
 	case "hook-unordered":
-		afterPrevious = func(string, string, int) error { return nil }
+		follow = func(string, string, int) []int { return nil }
 		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout))
 	case "hook-panic":
 		previousLog = func(string, string, string) string { panic("a step that panics, as asked") }
@@ -189,7 +198,7 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 		t.Fatalf("the document should need many parts, it needs %d", len(pieces))
 	}
 	if got := keys(texts); !slices.Equal(got, upTo(len(pieces))) {
-		t.Fatalf("parts inserted: %v", got)
+		t.Fatalf("parts inserted: %v; errors.log:\n%s", got, errorsLogged(p))
 	}
 	var joined strings.Builder
 	for _, part := range keys(texts) {
@@ -232,6 +241,82 @@ func TestTakingTheWaitOutBreaksTheOrder(t *testing.T) {
 		}
 	}
 	t.Error("with the wait taken out, the parts still finished in order three times: the check cannot see disorder")
+}
+
+// without is list with one number taken out.
+func without(list []int, n int) []int {
+	return slices.DeleteFunc(slices.Clone(list), func(v int) bool { return v == n })
+}
+
+// endedInOrder reports whether the parts listed ended one after another.
+func endedInOrder(done map[int]finished, list []int) bool {
+	for i := 1; i < len(list); i++ {
+		if !done[list[i]].ended.After(done[list[i-1]].ended) {
+			return false
+		}
+	}
+	return true
+}
+
+// TestAPartThatNeverComesIsShutOutAndSaid: a part that never starts, as one
+// Claude Code didn't run or that died first, is waited for until Wait has
+// passed. Then the part after it shuts it out and goes in with a note on its
+// label that it is missing, and the rest follow in order; the part, starting
+// late, says nothing. The part after it once gave up too, silently, and the
+// next waited out Wait again: on Windows runners a handover went in as parts
+// 1 to 10 and 13.
+func TestAPartThatNeverComesIsShutOutAndSaid(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Set("PIPEFALL_TEST_WAIT", "2s")
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, 0)
+	order := without(upTo(parts.Count), 3)
+	rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+	done := start(t, p, "new", "builder", parts.Count, "hook", order)
+	texts := inserted(t, done)
+	pieces := parts.Cut(p.Rendering())
+	want := without(upTo(len(pieces)), 3)
+	if got := keys(texts); !slices.Equal(got, want) {
+		t.Fatalf("parts inserted: %v, want %v; errors.log:\n%s", got, want, errorsLogged(p))
+	}
+	if label, _, _ := strings.Cut(texts[4], "\n"); !strings.Contains(label, "[Part 3, before this one, is missing") {
+		t.Errorf("part 4's label doesn't say part 3 is missing: %s", label)
+	}
+	if !endedInOrder(done, want) {
+		t.Error("the parts that went in did not end in order")
+	}
+	if late := inserted(t, start(t, p, "new", "builder", parts.Count, "hook", []int{3})); len(late) > 0 {
+		t.Errorf("part 3, shut out, went in late: %v", keys(late))
+	}
+}
+
+// TestAPartThatFailsKeepsTheOrder: a part that fails once its registration
+// has the claim gives up its place, so the part after it goes on at once,
+// with a note on its label that the part is missing, and the rest follow in
+// order. The part after it once waited out Wait and gave up too.
+func TestAPartThatFailsKeepsTheOrder(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Set("PIPEFALL_TEST_WAIT", "20s")
+	p.Set("PIPEFALL_TEST_FAIL_PART", "5")
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, 0)
+	began := time.Now()
+	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
+	took := time.Since(began)
+	texts := inserted(t, done)
+	want := without(upTo(len(parts.Cut(p.Rendering()))), 5)
+	if got := keys(texts); !slices.Equal(got, want) {
+		t.Fatalf("parts inserted: %v, want %v; errors.log:\n%s", got, want, errorsLogged(p))
+	}
+	if label, _, _ := strings.Cut(texts[6], "\n"); !strings.Contains(label, "[Part 5, before this one, is missing") {
+		t.Errorf("part 6's label doesn't say part 5 is missing: %s", label)
+	}
+	if !endedInOrder(done, want) {
+		t.Error("the parts that went in did not end in order")
+	}
+	if took > 10*time.Second {
+		t.Errorf("the handover took %s: a part waited for the one that failed", took)
+	}
 }
 
 func TestAnotherAgentIsLeftAlone(t *testing.T) {

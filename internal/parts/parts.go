@@ -4,7 +4,9 @@
 package parts
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -26,9 +28,6 @@ const (
 	// stays under Cap.
 	Size = 9000
 
-	// Wait is how long a part waits for the part before it to start, or to end.
-	Wait = 240 * time.Second
-
 	// AfterExit is the pause after the part before has ended, so that Claude
 	// Code has taken in its output before this part's comes. In shell form it
 	// was 250 ms, for the shell that ended just after each part; in exec form
@@ -39,6 +38,11 @@ const (
 	// AfterExit. The hooks' timeouts allow for it (internal/hooks).
 	AfterExit = 20 * time.Millisecond
 )
+
+// Wait is how long a part waits for the parts before it to enter the order;
+// for the restore's parts, also how long one waits for the part before it to
+// end. Tests shorten it.
+var Wait = 240 * time.Second
 
 // ResumeLine is the line the transcript tool ends a rendering with, where the
 // agent resumes.
@@ -141,21 +145,112 @@ func marker(folder, key string, part int) string {
 	return filepath.Join(folder, fmt.Sprintf("%s.part%d.pid", key, part))
 }
 
-// AfterPrevious records this part's process, and waits until the part before
-// it has ended.
+// The handover's order. A part enters it by making its marker, which holds
+// its process, and then follows: it waits for the part before it to enter,
+// and then until that part's process has ended. The markers are named for the
+// agent starting (key), so a marker left by another start is never waited on.
+// A marker holds the process's id and its start time, so a process that has
+// ended is never mistaken for a new one given the same id.
 //
-// The files are named for the agent starting (key), so a file left by another
-// start is never waited on. Each is written whole under another name and then
-// renamed into place, so the part after it never finds the name with nothing
-// in it yet. A file holds the process's id and its start time, so a process
-// that has ended is never mistaken for a new one given the same id.
-func AfterPrevious(folder, key string, part int) error {
-	_, err := AfterPreviousUnless(folder, key, part, nil)
-	return err
+// A marker is only ever made where none is, so the first to make it decides
+// it. A part that can't put its piece in, or one the part after it has given
+// up waiting for, has a shut-out mark in place of its marker: the part after
+// it then knows it is missing at once, says so, and follows the part before
+// it instead. A part can never go in after the part that followed it, and none
+// is left out unsaid.
+
+// shutOut is what the marker of a part that will not go in holds.
+const shutOut = "shut out"
+
+// ErrShutOut is Enter's answer when the part's place is taken: the part
+// after it gave up waiting for it. It must then say nothing.
+var ErrShutOut = errors.New("the part after this one gave up waiting for it")
+
+// Enter puts a part in the order: its marker, holding this process.
+func Enter(folder, key string, part int) error {
+	return mark(marker(folder, key, part), proc.Self().String())
 }
 
-// AfterPreviousUnless is AfterPrevious, giving up as soon as stop reports
-// true while it waits: then it takes its own file away and reports true.
+// ShutOut marks a part that will not go in, so the part after it follows
+// the one before it at once. A part already shut out stays so.
+func ShutOut(folder, key string, part int) error {
+	if err := mark(marker(folder, key, part), shutOut); err != nil && !errors.Is(err, ErrShutOut) {
+		return err
+	}
+	return nil
+}
+
+// mark makes the marker at path, holding content, unless one is there.
+func mark(path, content string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return ErrShutOut
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(content)
+	return errors.Join(err, f.Close())
+}
+
+// Follow waits until the parts before this one have gone in, and gives the
+// numbers of those that are missing, last first. It waits for the part
+// before to enter, until Wait has passed since it began, and then for as long
+// as that part's process runs: a part that has entered is never overtaken. A
+// part that hasn't entered by then is shut out, so it can never go in late;
+// a part shut out is missing, and Follow follows the one before it instead.
+// It returns only so: a marker it can't yet read or make is tried again, and
+// Claude Code's timeout for the hook bounds the whole.
+func Follow(folder, key string, part int) []int {
+	deadline := time.Now().Add(Wait)
+	var missing []int
+	for before := part - 1; before >= 1; before-- {
+		path := marker(folder, key, before)
+		p, out := entered(path, deadline)
+		if out {
+			missing = append(missing, before)
+			continue
+		}
+		for p.Alive() {
+			p.Wait(Wait)
+		}
+		os.Remove(path)
+		time.Sleep(AfterExit)
+		return missing
+	}
+	return missing
+}
+
+// entered is the process of the part whose marker is at path, once it is
+// there, or out when the part is shut out: by itself, or here, once the
+// deadline has passed.
+func entered(path string, deadline time.Time) (proc.Process, bool) {
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if string(data) == shutOut {
+				return proc.Process{}, true
+			}
+			if p, ok := proc.Parse(string(data)); ok {
+				return p, false
+			}
+		}
+		// Past the deadline, shut it out; if it entered just now, its marker
+		// is read once it is written.
+		if time.Now().After(deadline) && mark(path, shutOut) == nil {
+			return proc.Process{}, true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// AfterPreviousUnless records this part's process, and waits until the part
+// before it has ended, at most Wait, giving up as soon as stop reports true
+// while it waits: then it takes its own file away and reports true. The
+// restore's parts use it.
+//
+// Each file is written whole under another name and then renamed into
+// place, so the part after it never finds the name with nothing in it yet.
 func AfterPreviousUnless(folder, key string, part int, stop func() bool) (bool, error) {
 	mine := marker(folder, key, part)
 	staging := mine + ".tmp"
