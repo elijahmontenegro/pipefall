@@ -18,9 +18,10 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/restore"
 )
 
-// checkRestore is `pipefall check --restore SESSION_ID`: after a session
-// compacted, did its record go back in as it should? From the session's log
-// and pipefall's files, it checks the newest restore inserted:
+// checkRestore is `pipefall check --restore [SESSION_ID]`: after a session
+// compacted, did its record go back in as it should? With no session, it is
+// the one pipefall restored last in the project. From the session's log and
+// pipefall's files, it checks the newest restore inserted:
 //   - its parts whole and in order, and joined, equal to the restore's
 //     rendering, ending at the line the transcript tool ends with; or the
 //     one line said instead, when the rendering came too late or could not
@@ -30,6 +31,15 @@ import (
 func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) int {
 	project := claude.ProjectDir(projectDir)
 	projectFolder := claude.SessionsFolder(project)
+	folder := filepath.Join(charge.DataRoot(data), filepath.Base(projectFolder))
+	restores := filepath.Join(folder, "restore")
+	if session == "" {
+		if session = newestRestore(restores); session == "" {
+			fmt.Fprintf(stderr, "pipefall has restored no session in %s yet: name one with --restore SESSION_ID\n", project)
+			return 1
+		}
+		fmt.Fprintf(stdout, "the session pipefall restored last here: %s\n", session)
+	}
 	log := filepath.Join(projectFolder, session+".jsonl")
 	if !claude.Exists(log) {
 		fmt.Fprintf(stderr, "no log of session %s in %s\n", session, projectFolder)
@@ -40,8 +50,6 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 		fmt.Fprintf(stderr, "pipefall check: %v\n", err)
 		return 1
 	}
-	folder := filepath.Join(charge.DataRoot(data), filepath.Base(projectFolder))
-	restores := filepath.Join(folder, "restore")
 	fmt.Fprintf(stdout, "session %s: compactions in its log: %d\n", session, found.compactions)
 	switch {
 	case found.parts == nil:
@@ -207,6 +215,27 @@ func firstLine(s string) string {
 
 // lastConsumed is what the last part of the session's latest restore
 // recorded.
+// newestRestore is the session of the newest restore pipefall began in a
+// project's folder of restores, by when its event was made, or "".
+func newestRestore(folder string) string {
+	entries, _ := os.ReadDir(folder)
+	newest, newestTime := "", time.Time{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".event.json") {
+			continue
+		}
+		var ev restore.Event
+		data, err := os.ReadFile(filepath.Join(folder, entry.Name()))
+		if err != nil || json.Unmarshal(data, &ev) != nil || ev.Session == "" {
+			continue
+		}
+		if newest == "" || ev.Created.After(newestTime) {
+			newest, newestTime = ev.Session, ev.Created
+		}
+	}
+	return newest
+}
+
 func lastConsumed(folder, session string) (restore.Consumed, bool) {
 	var ev restore.Event
 	var c restore.Consumed

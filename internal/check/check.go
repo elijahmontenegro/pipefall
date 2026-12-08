@@ -1,5 +1,6 @@
 // Package check says, after an agent of a charge starts, whether it started as
-// it should. It waits for the agent's first reply, then checks, from its own
+// it should: the agent named, or the newest agent of a charge to start in the
+// project. It waits for the agent's first reply, then checks, from its own
 // log and pipefall's errors.log:
 //   - the handover the hook inserted: its parts whole and in order, and
 //     joined, equal to a rendering the hook made (and which one), ending at the
@@ -36,17 +37,18 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-const usage = `usage: pipefall check AGENT_ID [--project DIR] [--data DIR] [--wait SECONDS]
-       pipefall check --restore SESSION_ID [--project DIR] [--data DIR]
+const usage = `usage: pipefall check [AGENT_ID] [--project DIR] [--data DIR] [--wait SECONDS]
+       pipefall check --restore [SESSION_ID] [--project DIR] [--data DIR]
 
-After starting an agent of a charge: did it start as it should?
+After starting an agent of a charge: did it start as it should? With no
+AGENT_ID, the newest agent of a charge to start in the project.
 With --restore, after a session compacted: did its record go back in as it
-should?
+should? With no SESSION_ID, the session pipefall restored last in the project.
 
   --project DIR    the project's folder (default: this one)
   --data DIR       the state folder to use (default: pipefall's)
   --wait SECONDS   how long to wait for the agent's first reply (default: 300)
-  --restore ID     check the session's last restore instead
+  --restore        check a session's last restore instead
 `
 
 // Poll is how often the check looks for the agent's first reply.
@@ -56,20 +58,25 @@ var labelled = regexp.MustCompile(`part (\d+) of (\d+)`)
 
 // Main runs `pipefall check` and returns its exit status.
 func Main(args []string, stdout, stderr io.Writer) int {
-	a, err := cli.Parse(args, "project", "data", "wait", "restore")
+	// --restore takes its session after it, or as --restore=ID, or none.
+	a, err := cli.ParseWith(args, []string{"project", "data", "wait", "restore"}, []string{"restore"})
 	if errors.Is(err, cli.ErrHelp) {
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
-	if session, ok := a.Options["restore"]; ok && err == nil {
-		if len(a.Positional) > 0 || session == "" {
-			fmt.Fprintf(stderr, "pipefall check: --restore takes one session id and nothing else\n\n%s", usage)
+	if session, ok := a.Options["restore"]; (ok || a.Flags["restore"]) && err == nil {
+		rest := a.Positional
+		if !ok && len(rest) > 0 {
+			session, rest = rest[0], rest[1:]
+		}
+		if len(rest) > 0 || (ok && session == "") {
+			fmt.Fprintf(stderr, "pipefall check: --restore takes one session id, or none, and nothing else\n\n%s", usage)
 			return 1
 		}
 		return checkRestore(stdout, stderr, session, a.Options["project"], a.Options["data"])
 	}
-	if err == nil && len(a.Positional) != 1 {
-		err = errors.New("name one agent id")
+	if err == nil && len(a.Positional) > 1 {
+		err = errors.New("name one agent id, or none")
 	}
 	wait := 300
 	if value, ok := a.Options["wait"]; ok && err == nil {
@@ -83,9 +90,17 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pipefall check: %v\n\n%s", err, usage)
 		return 1
 	}
-	id := a.Positional[0]
 	project := claude.ProjectDir(a.Options["project"])
 	projectFolder := claude.SessionsFolder(project)
+	var id string
+	if len(a.Positional) == 1 {
+		id = a.Positional[0]
+	} else if id = newestStart(projectFolder, project); id == "" {
+		fmt.Fprintf(stderr, "no agent of a charge has started in %s yet\n", project)
+		return 1
+	} else {
+		fmt.Fprintf(stdout, "the newest agent of a charge to start here: %s\n", id)
+	}
 	log := firstReply(projectFolder, id, time.Duration(wait)*time.Second)
 	if log == "" {
 		fmt.Fprintf(stderr, "no reply from agent %s in %s after %ds\n", id, project, wait)
@@ -199,6 +214,75 @@ func firstReply(projectFolder, id string, wait time.Duration) string {
 		}
 		time.Sleep(min(Poll, time.Until(deadline)))
 	}
+}
+
+// newestStart is the id of the newest agent of a charge to start in the
+// project, by the first time its log records, or "". An agent's type is its
+// meta file's, or, where that file can't be read, the one its log's
+// SubagentStart hook names.
+func newestStart(projectFolder, project string) string {
+	isCharge := map[string]bool{}
+	newest, newestTime := "", time.Time{}
+	sessions, _ := os.ReadDir(projectFolder)
+	for _, session := range sessions {
+		folder := filepath.Join(projectFolder, session.Name(), "subagents")
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !claude.MatchName(entry.Name(), "agent-", ".jsonl") {
+				continue
+			}
+			log := filepath.Join(folder, entry.Name())
+			agentType, readable := claude.AgentType(claude.MetaFile(log))
+			if !readable {
+				agentType = claude.HookType(log)
+			}
+			if agentType == "" {
+				continue
+			}
+			takes, known := isCharge[agentType]
+			if !known {
+				takes = charge.Find(agentType, project) != nil
+				isCharge[agentType] = takes
+			}
+			if !takes {
+				continue
+			}
+			if began := startOf(log); newest == "" || began.After(newestTime) {
+				newest, newestTime = strings.TrimPrefix(claude.Stem(log), "agent-"), began
+			}
+		}
+	}
+	return newest
+}
+
+// startOf is when an agent started: the first time among its log's first
+// lines, else its log's own time.
+func startOf(log string) time.Time {
+	if f, err := os.Open(log); err == nil {
+		defer f.Close()
+		reader := bufio.NewReaderSize(f, 1<<16)
+		for range 50 {
+			line, err := reader.ReadBytes('\n')
+			var r struct {
+				Timestamp string `json:"timestamp"`
+			}
+			if json.Unmarshal(line, &r) == nil && r.Timestamp != "" {
+				if t, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil {
+					return t
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+	}
+	if info, err := os.Stat(log); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
 }
 
 // decode is a log's records, skipping any line that is not a JSON object.

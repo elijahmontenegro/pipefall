@@ -41,6 +41,24 @@ func writeLog(t *testing.T, records ...map[string]any) (string, []int64) {
 	return path, ends
 }
 
+// TestHookTypeIsTheTypeTheStartsHookNames: an agent's type, read from its
+// log's SubagentStart mark, for when its meta file can't be read.
+func TestHookTypeIsTheTypeTheStartsHookNames(t *testing.T) {
+	mark := map[string]any{"type": "attachment", "attachment": map[string]any{
+		"type": "hook_success", "hookName": "SubagentStart:builder"}}
+	log, _ := writeLog(t, said("a step"), mark, reply(1, 2, 3, 4, "test-model"))
+	if got := HookType(log); got != "builder" {
+		t.Errorf("HookType: %q", got)
+	}
+	none, _ := writeLog(t, said(`words that say "hookName":"SubagentStart:reviewer" in a message`))
+	if got := HookType(none); got != "" {
+		t.Errorf("HookType of a log with no start's hook: %q", got)
+	}
+	if got := HookType(filepath.Join(t.TempDir(), "none.jsonl")); got != "" {
+		t.Errorf("HookType of no log: %q", got)
+	}
+}
+
 func TestHeldIsWhatTheLastReplyWasGiven(t *testing.T) {
 	log, ends := writeLog(t,
 		reply(10, 2000, 300, 40, "test-model"),

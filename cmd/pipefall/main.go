@@ -4,8 +4,9 @@
 //	pipefall restore prepare               the PreCompact hook: render the session's record
 //	pipefall restore --part K --parts N    the SessionStart hook after a compaction: one part of it
 //	pipefall next CHARGE                   what a charge's next agent will be given
-//	pipefall check AGENT_ID                whether an agent started as it should
-//	pipefall check --restore SESSION_ID    whether a session's last restore went in as it should
+//	pipefall check [AGENT_ID]              whether an agent started as it should (the newest, with none)
+//	pipefall check --restore [SESSION_ID]  whether a session's last restore went in as it should
+//	pipefall transcript [SESSION ...]      render a session as a readable document
 //	pipefall upkeep                        the SessionStart hook at a session's start
 //	pipefall install [--exact]             install pipefall's own copy, from this binary
 //	pipefall update                        update the own copy now
@@ -14,12 +15,11 @@
 //	pipefall version                       the version, commit, Go release and platform
 //
 // `update --auto` is the daily check the upkeep starts, detached; `switch`
-// is how an update hands over between versions of the own copy. `transcript`
-// is the renderer: so far it lists sessions, counts their tags and finds the
-// logs a command line names. With no command it does nothing and exits 0,
-// so a hook that runs it bare never blocks anything. It never exits 2, which
-// a hook's exit status means to Claude Code as "block": a panic is recovered
-// and reported, and the hook exits 0.
+// is how an update hands over between versions of the own copy. With no
+// command it does nothing and exits 0, so a hook that runs it bare never
+// blocks anything. It never exits 2, which a hook's exit status means to
+// Claude Code as "block": a panic is recovered and reported, and the hook
+// exits 0.
 package main
 
 import (

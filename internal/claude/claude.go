@@ -233,6 +233,31 @@ func HookMark(log, agentType string) bool {
 	return false
 }
 
+// HookType is the agent type the first SubagentStart hook recorded in the
+// first 50 lines of an agent's log names, or "": HookMark's mark, for an agent
+// whose type isn't known beforehand.
+func HookType(log string) string {
+	f, err := os.Open(log)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	mark := []byte(`"hookName":"SubagentStart:`)
+	reader := bufio.NewReaderSize(f, 1<<16)
+	for range 50 {
+		line, err := reader.ReadBytes('\n')
+		if _, after, ok := bytes.Cut(line, mark); ok {
+			if name, _, ok := bytes.Cut(after, []byte(`"`)); ok {
+				return string(name)
+			}
+		}
+		if err != nil {
+			return ""
+		}
+	}
+	return ""
+}
+
 // Entrypoint is how the session whose log this is was started, as the newest
 // record near the log's end that says so records it: "cli" for an interactive
 // session, "sdk-cli" for `claude -p`. It is "" when none says, or when the log

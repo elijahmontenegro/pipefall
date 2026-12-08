@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
@@ -160,4 +162,38 @@ func TestCheckRestoreCountsTheFailuresAroundIt(t *testing.T) {
 		"type": "hook_non_blocking_error", "hookName": "PreToolUse:Bash", "stderr": "it failed"}}
 	records := append(append(talk(), earlier), compacted([]any{restore.Label(1, 1) + "\nthe record\n"}, "SessionStart:compact")...)
 	wants(t, checkRestoreOf(t, p, records...), "hook errors around it: 1 (SessionStart:compact);")
+}
+
+// TestCheckRestoreWithNoSessionTakesTheNewest: with no session named, the
+// check takes the one pipefall restored last in the project, by when its
+// restore began; a session can still be named either way.
+func TestCheckRestoreWithNoSessionTakesTheNewest(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	if code, _, errs := run(t, "--restore", "--project", p.Project); code != 1 || !strings.Contains(errs, "pipefall has restored no session in ") {
+		t.Errorf("with no restore: exit %d, %s", code, errs)
+	}
+	log := filepath.Join(p.Folder, session+".jsonl")
+	fixture.WriteLog(t, log, talk()...)
+	inserted := restored(t, prepared(t, p, log), 1000000)
+	fixture.WriteLog(t, log, append(talk(), compacted(inserted)...)...)
+	// An older restore of another session.
+	older, _ := json.Marshal(restore.Event{ID: "x", Session: "0a1b2c3d-0000-4000-8000-000000000001",
+		Created: time.Now().Add(-time.Hour)})
+	if err := os.WriteFile(filepath.Join(p.Data, filepath.Base(p.Folder), "restore", "0a1b2c3d-0000-4000-8000-000000000001.event.json"), older, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--restore"}, {"--restore", session}, {"--restore=" + session}} {
+		code, out, errs := run(t, append(args, "--project", p.Project)...)
+		if code != 0 {
+			t.Fatalf("%q: exit %d: %s", args, code, errs)
+		}
+		wants(t, out, "session "+session+": compactions in its log: 1\n", "parts in order: true, whole: true")
+		if picked := strings.Contains(out, "the session pipefall restored last here: "+session+"\n"); picked != (len(args) == 1 && args[0] == "--restore") {
+			t.Errorf("%q says it picked a session: %v\n%s", args, picked, out)
+		}
+	}
+	if code, _, errs := run(t, "--restore", session, "another", "--project", p.Project); code != 1 || !strings.Contains(errs, "one session id, or none") {
+		t.Errorf("two sessions: exit %d, %s", code, errs)
+	}
 }

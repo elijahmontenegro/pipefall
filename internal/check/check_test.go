@@ -259,3 +259,39 @@ func TestCheckWaitsForAReply(t *testing.T) {
 		t.Errorf("exit %d after %s: %s", code, time.Since(began), errs)
 	}
 }
+
+// TestCheckWithNoIdTakesTheNewestStartOfACharge: a person needn't know an
+// agent's id. With none, the check takes the newest agent of a charge to
+// start in the project, by the first time its log records: not a newer agent
+// of another type, and not an agent written to later that started earlier.
+func TestCheckWithNoIdTakesTheNewestStartOfACharge(t *testing.T) {
+	p := fixture.New(t, 10)
+	p.Setenv()
+	p.Define("builder", "", "")
+	if code, _, errs := run(t, "--project", p.Project, "--wait", "0"); code != 1 || !strings.Contains(errs, "no agent of a charge has started in ") {
+		t.Errorf("with no agent: exit %d, %s", code, errs)
+	}
+	at := func(ago time.Duration) map[string]any {
+		return map[string]any{"type": "user", "timestamp": time.Now().Add(-ago).UTC().Format(time.RFC3339Nano),
+			"message": map[string]any{"role": "user", "content": "a step"}}
+	}
+	p.Agent("first", "builder", true, nil, 0, at(3*time.Hour))
+	p.Agent("second", "builder", true, nil, 0, at(2*time.Hour))
+	p.Agent("explorer", "Explore", true, nil, 0, at(time.Minute))
+	code, out, errs := run(t, "--project", p.Project, "--wait", "0")
+	if code != 0 || !strings.Contains(out, "the newest agent of a charge to start here: second\nagent second: builder\n") {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	// A meta file left as null bytes: the type is the one its log's hook names.
+	p.Agent("third", "builder", true, make([]byte, 40), 0, at(time.Hour))
+	if _, out, _ := run(t, "--project", p.Project, "--wait", "0"); !strings.Contains(out, "here: third\n") {
+		t.Errorf("an agent with an unreadable meta file was passed over:\n%s", out)
+	}
+	if code, _, errs := run(t, "one", "two", "--project", p.Project); code != 1 || !strings.Contains(errs, "name one agent id, or none") {
+		t.Errorf("two ids: exit %d, %s", code, errs)
+	}
+	if _, out, _ := run(t, "--help"); !strings.Contains(out, "usage: pipefall check [AGENT_ID]") ||
+		!strings.Contains(out, "pipefall check --restore [SESSION_ID]") || !strings.Contains(out, "With no\nAGENT_ID, the newest agent of a charge") {
+		t.Errorf("usage:\n%s", out)
+	}
+}

@@ -68,6 +68,7 @@ PowerShell, start each with `& `.
   handover is seen here, before an agent starts on it.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
+  (With no id, it checks the newest agent of a charge to start in the project.)
   Every line should hold: the parts in order, joined equal to a rendering, ending at
   the resume line; the model meant; no hook errors; every line of its memory's
   index given. If one does not, say so and stop that agent before it works on a

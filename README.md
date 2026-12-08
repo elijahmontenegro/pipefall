@@ -1,5 +1,7 @@
 # pipefall
 
+[![tests](https://github.com/elijahmontenegro/pipefall/actions/workflows/test.yml/badge.svg)](https://github.com/elijahmontenegro/pipefall/actions/workflows/test.yml)
+
 Keeps Claude Code work going when a context runs out.
 
 When an agent's context fills, it stops, and the next agent you start knows
@@ -8,11 +10,15 @@ Pipefall gives the next agent its predecessors' own words — what they tried,
 found and decided — and gives a compacted session its full record back.
 It does this by itself, in every project.
 
+When an agent of a charge stops:
+
 ```mermaid
 flowchart LR
     A["Builder agent 1 works<br>until its context is full"] -->|it stops| P["pipefall renders its last<br>sessions as a transcript"]
     P -->|before its first word| B["Builder agent 2 starts<br>where agent 1 stopped"]
 ```
+
+When a session compacts:
 
 ```mermaid
 flowchart LR
@@ -44,7 +50,9 @@ flowchart LR
    Claude Code reads a new definition when a session starts, so start one.
 
 3. That's all. Next time a builder stops and you start another, it picks up
-   where the last one left off. `pipefall check <agent id>` shows what it got.
+   where the last one left off. Claude checks each start for you, as the
+   `/pipefall` skill says, and you can too: `~/.claude/pipefall/pipefall check`
+   shows what the newest one got.
 
 The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 [the case](docs/case-study.md) behind each rule.
@@ -99,14 +107,21 @@ which Claude Code keeps by itself (`memory:` in the definition).
 
 ## Commands
 
-The plugin installs pipefall's own copy at `~/.claude/pipefall/pipefall`
-(`pipefall.exe` on Windows). A direct install also puts `pipefall` on your PATH.
+Where pipefall came as a plugin, run a command through its own copy:
+
+```
+~/.claude/pipefall/pipefall <command>
+%USERPROFILE%\.claude\pipefall\pipefall.exe <command>
+```
+
+The first is for macOS and Linux, the second for Windows. A direct install puts
+`pipefall` on your PATH, so there it's just `pipefall <command>`.
 
 | Command | What it does |
 | --- | --- |
 | `pipefall next CHARGE` | Before you start an agent of a charge: what it will be given, and why |
-| `pipefall check AGENT_ID` | After: whether it started with its handover, whole and in order |
-| `pipefall check --restore SESSION_ID` | Whether a session's last restore went in as it should |
+| `pipefall check [AGENT_ID]` | After: whether it started with its handover, whole and in order. With no id, the newest agent of a charge to start in this project |
+| `pipefall check --restore [SESSION_ID]` | Whether a session's last restore went in as it should. With no id, the session pipefall restored last here |
 | `pipefall status` | Whether pipefall does the work in this project, and if not, why |
 | `pipefall transcript [SESSION]` | Renders a session as a readable document: [its options](docs/transcript.md) |
 | `pipefall update` | Updates now |
@@ -115,11 +130,12 @@ The plugin installs pipefall's own copy at `~/.claude/pipefall/pipefall`
 
 ### How do I know it worked?
 
-Ask `pipefall check` with the id Claude Code gave the agent when it started. A
-made-up start, its long lines cut:
+Run `pipefall check` in the project after the agent starts. A made-up start, its
+long lines cut:
 
 ```
-$ pipefall check a3c9e1f2b7d04e65a
+$ pipefall check
+the newest agent of a charge to start here: a3c9e1f2b7d04e65a
 agent a3c9e1f2b7d04e65a: builder
 budget: about 150,000 tokens, a quarter of the 600,000 tokens agent-a71b…
 parts in order: true, whole: true (24 parts, labelled of [24])
@@ -158,8 +174,9 @@ stretch word for word, in labelled parts, in order.
 
 What an agent held is what its last reply was given, by the usage Claude Code
 records. A part is about 2,250 tokens: a handover has room for 40, a restore for 64.
-Where no usage is recorded, a handover takes as many parts as it has room for. A
-share that isn't one counts as the default, with a line in pipefall's `errors.log`.
+Where no usage is recorded, a handover takes as many parts as it has room for. An
+invalid share (not above 0 and at most 1) counts as the default, with a line in
+pipefall's `errors.log`.
 
 ## Updating
 
