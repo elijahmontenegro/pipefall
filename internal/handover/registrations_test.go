@@ -67,8 +67,9 @@ func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) 
 		go func() {
 			defer wg.Done()
 			err := cmd.Wait()
+			ended := time.Now()
 			mu.Lock()
-			done[j.reg.name][j.part] = finished{out.String(), 0, time.Now()}
+			done[j.reg.name][j.part] = finished{out.String(), 0, ended}
 			mu.Unlock()
 			if err != nil || stderr.Len() > 0 {
 				t.Errorf("%s's part %d: %v %s", j.reg.name, j.part, err, stderr.String())
@@ -113,9 +114,9 @@ func TestOneRegistrationDoesTheWork(t *testing.T) {
 			winner = done[ownCopy.name]
 		}
 		pieces := parts.Cut(p.Rendering())
-		if got := keys(inserted(t, winner)); len(got) != len(pieces) || !inOrder(t, p, id, upTo(len(pieces))) {
+		if got := keys(inserted(t, winner)); len(got) != len(pieces) || !inOrder(t, p, id, upTo(len(pieces))) || !observedInOrder(winner, upTo(len(pieces))) {
 			t.Errorf("round %d: the handover went in as parts %v, in order: %v; errors.log:\n%s",
-				round, got, inOrder(t, p, id, upTo(len(pieces))), errorsLogged(p))
+				round, got, inOrder(t, p, id, upTo(len(pieces))) && observedInOrder(winner, upTo(len(pieces))), errorsLogged(p))
 		}
 	}
 	if got := p.Renders(); len(got) != 1 {

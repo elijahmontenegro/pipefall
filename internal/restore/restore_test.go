@@ -132,8 +132,9 @@ func start(t *testing.T, p *fixture.Project, event []byte, count int, env ...str
 		go func() {
 			defer wg.Done()
 			err := cmd.Wait()
+			ended := time.Now()
 			mu.Lock()
-			done[part] = finished{out.String(), time.Now()}
+			done[part] = finished{out.String(), ended}
 			mu.Unlock()
 			if err != nil || stderr.Len() > 0 {
 				t.Errorf("part %d: %v %s", part, err, stderr.String())
@@ -196,6 +197,18 @@ func inOrder(t *testing.T, p *fixture.Project, last int) bool {
 		t.Log(err)
 	}
 	return err == nil
+}
+
+// observedInOrder reports whether parts 1 to last ended one after another as
+// this test learned of their ends: an outside process, as Claude Code is.
+// It holds when the parts go in AfterExit apart.
+func observedInOrder(done map[int]finished, last int) bool {
+	for part := 2; part <= last; part++ {
+		if !done[part].ended.After(done[part-1].ended) {
+			return false
+		}
+	}
+	return true
 }
 
 func folderOf(p *fixture.Project) string {
@@ -321,7 +334,7 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	if joined.String() != document || !endsAtTheResumeLine(joined.String()) {
 		t.Error("the joined parts are not the document, ending at the resume line")
 	}
-	if !inOrder(t, p, len(pieces)) {
+	if !inOrder(t, p, len(pieces)) || !observedInOrder(done, len(pieces)) {
 		t.Error("each part must finish after the one before it")
 	}
 	c := consumedOf(t, p, ev)
@@ -363,7 +376,7 @@ func TestWithNoEventOnePartStartsTheRender(t *testing.T) {
 			t.Errorf("part %d differs", part)
 		}
 	}
-	if !inOrder(t, p, len(pieces)) {
+	if !inOrder(t, p, len(pieces)) || !observedInOrder(done, len(pieces)) {
 		t.Error("each part must finish after the one before it")
 	}
 	if got := renders(t, p); len(got) != 1 || ev.Trigger != "session-start" {

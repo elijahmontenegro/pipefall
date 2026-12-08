@@ -137,6 +137,26 @@ type note struct {
 	at int
 }
 
+// Noted reports whether a part of a start match picks has noted that it did
+// did (an order note: "says", "followed", "missing").
+func (p *Project) Noted(match func(key string) bool, part int, did string) bool {
+	found := false
+	filepath.WalkDir(p.Data, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != parts.OrderLog {
+			return nil
+		}
+		data, _ := os.ReadFile(path)
+		for _, line := range strings.Split(string(data), "\n") {
+			var n parts.OrderNote
+			if json.Unmarshal([]byte(line), &n) == nil && match(n.Key) && n.Part == part && n.Did == did {
+				found = true
+			}
+		}
+		return nil
+	})
+	return found
+}
+
 // followed checks one start's notes.
 func followed(notes []note, went []int) error {
 	says := map[int]note{}

@@ -31,6 +31,12 @@ func TestMain(m *testing.M) {
 	if wait, err := time.ParseDuration(os.Getenv("PIPEFALL_TEST_WAIT")); err == nil {
 		parts.Wait = wait
 	}
+	// PIPEFALL_TEST_WAIT_PART=K=D shortens Wait for part K alone.
+	if part, wait, ok := strings.Cut(os.Getenv("PIPEFALL_TEST_WAIT_PART"), "="); ok {
+		if d, err := time.ParseDuration(wait); err == nil && slices.Index(os.Args, part) == slices.Index(os.Args, "--part")+1 {
+			parts.Wait = d
+		}
+	}
 	// One part, named by PIPEFALL_TEST_FAIL_PART, fails after its registration
 	// has the claim, as a part's own read of the rendering could.
 	if fails := os.Getenv("PIPEFALL_TEST_FAIL_PART"); fails != "" && slices.Contains(os.Args, fails) &&
@@ -174,6 +180,18 @@ func inOrder(t *testing.T, p *fixture.Project, id string, list []int) bool {
 	return err == nil
 }
 
+// observedInOrder reports whether the parts listed ended one after another
+// as this test learned of their ends: an outside process, as Claude Code is.
+// It holds when the parts go in AfterExit apart.
+func observedInOrder(done map[int]finished, list []int) bool {
+	for i := 1; i < len(list); i++ {
+		if !done[list[i]].ended.After(done[list[i-1]].ended) {
+			return false
+		}
+	}
+	return true
+}
+
 // body is a part's text after its label line.
 func body(text string) string {
 	_, rest, _ := strings.Cut(text, "\n")
@@ -208,7 +226,7 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 		}
 		joined.WriteString(body(texts[part]))
 	}
-	if !inOrder(t, p, "new", upTo(len(pieces))) {
+	if !inOrder(t, p, "new", upTo(len(pieces))) || !observedInOrder(done, upTo(len(pieces))) {
 		t.Error("each part must finish after the one before it")
 	}
 	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3"}) {
@@ -256,14 +274,32 @@ func without(list []int, n int) []int {
 // late, says nothing. The part after it once gave up too, silently, and the
 // next waited out Wait again: on Windows runners a handover went in as parts
 // 1 to 10 and 13.
+//
+// Only part 4 waits less than Wait, and it starts once part 2 has said its
+// piece: so its short wait is only ever for part 3. With a short wait for
+// every part, a slow runner's start-up shut out parts that were only late.
 func TestAPartThatNeverComesIsShutOutAndSaid(t *testing.T) {
 	p := fixture.New(t, 1200)
-	p.Set("PIPEFALL_TEST_WAIT", "2s")
+	p.Set("PIPEFALL_TEST_WAIT_PART", "4=2s")
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0)
-	order := without(upTo(parts.Count), 3)
+	order := without(without(upTo(parts.Count), 3), 4)
 	rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
-	done := start(t, p, "new", "builder", parts.Count, "hook", order)
+	var done map[int]finished
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		done = start(t, p, "new", "builder", parts.Count, "hook", order)
+	}()
+	agent := func(key string) bool { return strings.HasSuffix(key, "-new") }
+	for deadline := time.Now().Add(2 * time.Minute); !p.Noted(agent, 2, "says"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("part 2 never said its piece")
+		}
+	}
+	four := start(t, p, "new", "builder", parts.Count, "hook", []int{4})
+	<-started
+	done[4] = four[4]
 	texts := inserted(t, done)
 	pieces := parts.Cut(p.Rendering())
 	want := without(upTo(len(pieces)), 3)
@@ -287,7 +323,6 @@ func TestAPartThatNeverComesIsShutOutAndSaid(t *testing.T) {
 // order. The part after it once waited out Wait and gave up too.
 func TestAPartThatFailsKeepsTheOrder(t *testing.T) {
 	p := fixture.New(t, 1200)
-	p.Set("PIPEFALL_TEST_WAIT", "20s")
 	p.Set("PIPEFALL_TEST_FAIL_PART", "5")
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0)
@@ -305,7 +340,7 @@ func TestAPartThatFailsKeepsTheOrder(t *testing.T) {
 	if !inOrder(t, p, "new", want) {
 		t.Error("the parts that went in did not end in order")
 	}
-	if took > 10*time.Second {
+	if took > parts.Wait/2 { // the old way waited out Wait; a busy machine takes some tens of seconds
 		t.Errorf("the handover took %s: a part waited for the one that failed", took)
 	}
 }

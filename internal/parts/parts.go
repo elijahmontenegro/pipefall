@@ -31,14 +31,19 @@ const (
 	Size = 9000
 
 	// AfterExit is the pause after the part before has ended, so that Claude
-	// Code has taken in its output before this part's comes. In shell form it
-	// was 250 ms, for the shell that ended just after each part; in exec form
-	// the process Claude Code watches is the binary itself, and five real
-	// handovers went in whole and in order with none. 20 ms is a margin.
-	// A handover's or a restore's parts go in at most one AfterExit apart
-	// once their text is ready, so it sets their floor: (parts - 1) x
-	// AfterExit. The hooks' timeouts allow for it (internal/hooks).
-	AfterExit = 20 * time.Millisecond
+	// Code has taken in that part's end before this part's comes. Claude Code
+	// learns of its hooks' ends in its event loop; when the loop is busy for
+	// longer than the gap, two ends reach it at once, and it takes them in an
+	// order that need not be theirs: libuv, for one, calls the exit callbacks
+	// of children that ended together in the order it started them. On a busy
+	// runner, an observer learning of ends after the processes (the tests'
+	// own, Go) took parts 20 ms apart out of order, again and again; the
+	// earlier hook's 250 ms ran for weeks with no part out of order. A
+	// handover's or a restore's parts go in about one AfterExit apart once
+	// their text is ready, so it sets their floor: (parts - 1) x AfterExit,
+	// 3 s for 13 parts, about 10 s for 40. The hooks' timeouts allow for it
+	// (internal/hooks).
+	AfterExit = 250 * time.Millisecond
 )
 
 // Wait is how long a part waits for the parts before it to enter the order;
