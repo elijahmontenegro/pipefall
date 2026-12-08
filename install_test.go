@@ -173,6 +173,39 @@ func TestTheInstallersCheckTheSignatureAndTheChecksum(t *testing.T) {
 	}
 }
 
+// TestTheWindowsInstallerRunsOnlyCommandsThatAlwaysLoad: install.ps1 runs
+// its own functions and cmdlets compiled into PowerShell itself, which load
+// in Windows PowerShell 5.1 and PowerShell 7 alike. A command 5.1 writes in
+// script, such as Get-FileHash, doesn't load when PowerShell 7's modules come
+// first on PSModulePath, as they do when pwsh starts the installer: it is
+// "not recognized". Anything else is done with .NET.
+func TestTheWindowsInstallerRunsOnlyCommandsThatAlwaysLoad(t *testing.T) {
+	data, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled := map[string]bool{
+		"Invoke-WebRequest": true, "Join-Path": true, "New-Item": true, "New-Object": true,
+		"Out-Null": true, "Remove-Item": true, "Select-Object": true, "Sort-Object": true, "Where-Object": true,
+	}
+	own := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*function ([A-Za-z]+-[A-Za-z]+)`).FindAllStringSubmatch(string(data), -1) {
+		own[m[1]] = true
+	}
+	if !own["Test-PipefallSignature"] {
+		t.Fatal("found none of install.ps1's own functions")
+	}
+	command := regexp.MustCompile(`\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b`)
+	for i, line := range strings.Split(string(data), "\n") {
+		code, _, _ := strings.Cut(line, "#") // the script has no # but its comments'
+		for _, name := range command.FindAllString(code, -1) {
+			if !own[name] && !compiled[name] {
+				t.Errorf("install.ps1:%d runs %s, which may not load", i+1, name)
+			}
+		}
+	}
+}
+
 // TestThePerlVerifier runs install.sh's Ed25519 check in perl on its own,
 // as macOS runs it, where openssl can't check Ed25519.
 func TestThePerlVerifier(t *testing.T) {

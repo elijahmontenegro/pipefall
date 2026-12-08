@@ -146,7 +146,11 @@ try {
 
     $exe = Join-Path $tmp $file
     Invoke-WebRequest -UseBasicParsing -Uri "$base/download/v$version/$file" -OutFile $exe
-    $got = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLower()
+    # SHA-256 by .NET itself: Windows PowerShell's Get-FileHash is a script
+    # function that doesn't load when PowerShell 7's modules come first on
+    # PSModulePath, as they do when pwsh starts this.
+    $digest = [System.Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($exe))
+    $got = [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
     if ($got -ne $sums[$version]) { throw "pipefall: $file of $version doesn't match the release index's checksum" }
     if ($want -eq 'latest' -or $want -eq 'stable') { & $exe install } else { & $exe install --exact }
     if ($LASTEXITCODE -ne 0) { throw 'pipefall: the install failed' }
