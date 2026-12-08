@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/proc"
@@ -180,8 +181,26 @@ func ShutOut(folder, key string, part int) error {
 	return nil
 }
 
-// mark makes the marker at path, holding content, unless one is there.
+// mark makes the marker at path, holding content and a line end, unless one
+// is there. It is written whole under a name of its own and linked into
+// place, which fails where a marker is: so a marker is never seen half
+// written, and only the first made at a path counts. Where the file system
+// has no hard links it is made in place, and a reader takes it only once its
+// line has ended (whole).
 func mark(path, content string) error {
+	content += "\n"
+	staging := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
+	if err := os.WriteFile(staging, []byte(content), 0o644); err != nil {
+		return err
+	}
+	defer os.Remove(staging)
+	err := os.Link(staging, path)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return ErrShutOut
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return ErrShutOut
@@ -191,6 +210,15 @@ func mark(path, content string) error {
 	}
 	_, err = f.WriteString(content)
 	return errors.Join(err, f.Close())
+}
+
+// whole is a marker's content once its line has ended, else "".
+func whole(data []byte) string {
+	s := string(data)
+	if !strings.HasSuffix(s, "\n") || strings.Count(s, "\n") != 1 {
+		return ""
+	}
+	return strings.TrimSuffix(s, "\n")
 }
 
 // Follow waits until the parts before this one have gone in, and gives the
@@ -226,12 +254,12 @@ func Follow(folder, key string, part int) []int {
 // deadline has passed.
 func entered(path string, deadline time.Time) (proc.Process, bool) {
 	for {
-		data, err := os.ReadFile(path)
-		if err == nil {
-			if string(data) == shutOut {
+		if data, err := os.ReadFile(path); err == nil {
+			content := whole(data)
+			if content == shutOut {
 				return proc.Process{}, true
 			}
-			if p, ok := proc.Parse(string(data)); ok {
+			if p, ok := proc.Parse(content); ok {
 				return p, false
 			}
 		}

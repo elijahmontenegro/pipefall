@@ -51,40 +51,64 @@ func claimAs(key string, window time.Duration, self string) (bool, error) {
 	lock := path + ".lock"
 	deadline := time.Now().Add(claimWait)
 	for {
-		if c, ok := inForce(path, window); ok {
+		c, ok, known := inForce(path, window)
+		if ok {
 			return own.Same(c.Binary, self), nil
 		}
-		unlock, err := tryLock(lock)
-		if err != nil {
-			return false, err
-		}
-		if unlock != nil {
-			defer unlock()
-			if c, ok := inForce(path, window); ok {
-				return own.Same(c.Binary, self), nil
-			}
-			data, _ := json.Marshal(claim{Binary: self, Time: time.Now()})
-			staging := path + ".writing"
-			if err := os.WriteFile(staging, data, 0o644); err != nil {
+		if known {
+			unlock, err := tryLock(lock)
+			if err != nil {
 				return false, err
 			}
-			return true, replace(staging, path)
+			if unlock != nil {
+				won, done, err := claimLocked(path, window, self)
+				unlock()
+				if done {
+					return won, err
+				}
+			}
 		}
 		if time.Now().After(deadline) {
-			return false, errors.New("pipefall: " + lock + " stayed locked, and no claim came")
+			return false, errors.New("pipefall: no claim of " + key + " could be read or made in " + claimWait.String())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 }
 
-// inForce is the claim at path, if there is one within its window.
-func inForce(path string, window time.Duration) (claim, bool) {
-	var c claim
-	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &c) != nil || c.Binary == "" || time.Since(c.Time) >= window {
-		return claim{}, false
+// claimLocked decides the claim, the lock held: the claim in force, else
+// self's, put in place. It isn't done while the claim there can't be read.
+func claimLocked(path string, window time.Duration, self string) (won, done bool, err error) {
+	c, ok, known := inForce(path, window)
+	switch {
+	case ok:
+		return own.Same(c.Binary, self), true, nil
+	case !known:
+		return false, false, nil
 	}
-	return c, true
+	data, _ := json.Marshal(claim{Binary: self, Time: time.Now()})
+	staging := path + ".writing"
+	if err := os.WriteFile(staging, data, 0o644); err != nil {
+		return false, true, err
+	}
+	return true, true, replace(staging, path)
+}
+
+// inForce is the claim at path, if there is one within its window. known is
+// false when the file is there but can't be read now (Windows refuses one
+// being replaced, or scanned, for a moment): that is never taken for no claim,
+// or a second binary could claim the event.
+func inForce(path string, window time.Duration) (c claim, ok, known bool) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return claim{}, false, true
+	}
+	if err != nil {
+		return claim{}, false, false
+	}
+	if json.Unmarshal(data, &c) != nil || c.Binary == "" || time.Since(c.Time) >= window {
+		return claim{}, false, true
+	}
+	return c, true, true
 }
 
 // replace renames staging to path. On Windows a claim being read can't be

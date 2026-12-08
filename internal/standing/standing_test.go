@@ -159,14 +159,16 @@ func TestOneBinaryClaimsAnEvent(t *testing.T) {
 
 func TestAClaimEndsWithItsWindow(t *testing.T) {
 	scratch(t)
-	if mine, _ := claimAs("restore-s", 50*time.Millisecond, "/a"); !mine {
+	// Wide enough that a busy machine's claims fall well within it.
+	const window = 2 * time.Second
+	if mine, _ := claimAs("restore-s", window, "/a"); !mine {
 		t.Fatal("the first claim should win")
 	}
-	if mine, _ := claimAs("restore-s", 50*time.Millisecond, "/b"); mine {
+	if mine, _ := claimAs("restore-s", window, "/b"); mine {
 		t.Error("another binary within the window should lose")
 	}
-	time.Sleep(80 * time.Millisecond)
-	if mine, _ := claimAs("restore-s", 50*time.Millisecond, "/b"); !mine {
+	time.Sleep(window + 200*time.Millisecond)
+	if mine, _ := claimAs("restore-s", window, "/b"); !mine {
 		t.Error("after the window, the next event's first claim should win")
 	}
 }

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
-	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 // insertPart is the SessionStart hook after a compaction: it waits for the
@@ -182,7 +182,7 @@ func (r *run) start(previous *Event, s state) {
 // insert returns this part of the rendering, if it has one, after the part
 // before it has ended.
 func (r *run) insert(ev Event, rendered Rendered, count int) {
-	text, err := text.ReadFile(rendered.Document)
+	text, err := charge.ReadPlaced(rendered.Document)
 	if err != nil {
 		r.fail(err)
 		return

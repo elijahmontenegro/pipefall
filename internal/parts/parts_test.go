@@ -191,3 +191,57 @@ func TestLabel(t *testing.T) {
 		t.Errorf("Label: %q", got)
 	}
 }
+
+// TestAMarkerIsTakenOnlyWhole: a part never follows a marker it reads half
+// written. "54" of "54321 0" names another process, one long gone, and the
+// part after it went in at once, out of order, with nothing logged.
+func TestAMarkerIsTakenOnlyWhole(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "k.part1.pid")
+	got := make(chan proc.Process, 1)
+	go func() {
+		p, _ := entered(path, time.Now().Add(time.Hour))
+		got <- p
+	}()
+	for _, partial := range []string{"", "54", "shut", "54321 0"} {
+		if err := os.WriteFile(path, []byte(partial), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(150 * time.Millisecond)
+		select {
+		case p := <-got:
+			t.Fatalf("a marker holding %q was taken, as %+v", partial, p)
+		default:
+		}
+	}
+	self := proc.Self()
+	os.WriteFile(path, []byte(self.String()+"\n"), 0o644)
+	select {
+	case p := <-got:
+		if p != self {
+			t.Errorf("the whole marker was taken as %+v, want %+v", p, self)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the whole marker was never taken")
+	}
+}
+
+// TestOnlyTheFirstMarkerCounts: a part's place is taken once; a second mark
+// there, its own or a shut-out, finds it taken.
+func TestOnlyTheFirstMarkerCounts(t *testing.T) {
+	folder := t.TempDir()
+	if err := Enter(folder, "k", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := Enter(folder, "k", 2); err != ErrShutOut {
+		t.Errorf("entering twice: %v, want ErrShutOut", err)
+	}
+	if err := ShutOut(folder, "k", 2); err != nil {
+		t.Errorf("shutting out a part that entered: %v", err)
+	}
+	if p, out := entered(marker(folder, "k", 2), time.Now()); out || p != proc.Self() {
+		t.Errorf("the part that entered first reads as %+v, shut out %v", p, out)
+	}
+	if left, _ := filepath.Glob(filepath.Join(folder, "*.tmp")); len(left) > 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}

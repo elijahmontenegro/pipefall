@@ -287,7 +287,24 @@ func Render(log string, sessions int, folder string) (string, error) {
 			return "", err
 		}
 	}
-	return text.ReadFile(done)
+	return ReadPlaced(done)
+}
+
+// ReadPlaced reads a file another process puts in place whole, by renaming
+// it there. Windows refuses to open such a file for a moment, while the
+// rename finishes or a scanner looks at it ("being used by another process"),
+// so it tries again for a while; only a file that isn't there fails at once.
+// An event's parts all read the rendering the moment it appears.
+func ReadPlaced(path string) (string, error) {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s, err := text.ReadFile(path)
+		var opening *fs.PathError
+		if err == nil || !errors.As(err, &opening) || errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
+			return s, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // renderInto renders the log, and puts the rendering in place once it is
