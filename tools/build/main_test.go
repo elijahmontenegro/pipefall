@@ -103,6 +103,17 @@ func launcher(t *testing.T) string {
 	return string(data)
 }
 
+// withUname runs the launcher at path under sh with a stand-in uname that
+// answers s and m. The stand-in is a shell function, read before the
+// launcher, so it wins over any uname on PATH: Git for Windows' bin\sh.exe,
+// the sh a Windows runner finds first, puts its own /usr/bin at the front.
+func withUname(sh, path, s, m string) *exec.Cmd {
+	stand := `uname() { case $1 in -s) echo "$FAKE_S" ;; -m) echo "$FAKE_M" ;; esac; }; . "$0"`
+	cmd := exec.Command(sh, "-c", stand, path)
+	cmd.Env = append(os.Environ(), "FAKE_S="+s, "FAKE_M="+m)
+	return cmd
+}
+
 // TestTheLauncherFindsTheBuildsFiles runs the launcher under sh with a
 // stand-in uname, for every platform and the names uname gives it, with its
 // last line made to print the binary it would run.
@@ -112,7 +123,7 @@ func TestTheLauncherFindsTheBuildsFiles(t *testing.T) {
 	if !strings.HasSuffix(text, "\nexec \"$bin\" \"$@\"\n") {
 		t.Fatal("the launcher should end by exec-ing the binary")
 	}
-	dir, fake := t.TempDir(), t.TempDir()
+	dir := t.TempDir()
 	printing := strings.TrimSuffix(text, "exec \"$bin\" \"$@\"\n") + "echo \"$bin\"\n"
 	// Written by Go: Git Bash would take pipefall for pipefall.exe.
 	if err := os.WriteFile(filepath.Join(dir, "pipefall"), []byte(printing), 0o755); err != nil {
@@ -121,8 +132,6 @@ func TestTheLauncherFindsTheBuildsFiles(t *testing.T) {
 	for _, target := range all {
 		os.WriteFile(filepath.Join(dir, target.file()), nil, 0o644)
 	}
-	uname := "#!/bin/sh\ncase $1 in -s) echo \"$FAKE_S\" ;; -m) echo \"$FAKE_M\" ;; esac\n"
-	os.WriteFile(filepath.Join(fake, "uname"), []byte(uname), 0o755)
 
 	cases := []struct{ s, m, want string }{
 		{"Darwin", "x86_64", "pipefall-darwin-amd64"},
@@ -138,8 +147,7 @@ func TestTheLauncherFindsTheBuildsFiles(t *testing.T) {
 		{"Linux", "armv7l", ""},
 	}
 	for _, c := range cases {
-		cmd := exec.Command(sh, filepath.Join(dir, "pipefall"), "version")
-		cmd.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_S="+c.s, "FAKE_M="+c.m)
+		cmd := withUname(sh, filepath.Join(dir, "pipefall"), c.s, c.m)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()
@@ -157,8 +165,7 @@ func TestTheLauncherFindsTheBuildsFiles(t *testing.T) {
 
 	// A copy of the source, unbuilt: the launcher says where binaries come from.
 	os.Remove(filepath.Join(dir, "pipefall-linux-amd64"))
-	cmd := exec.Command(sh, filepath.Join(dir, "pipefall"), "version")
-	cmd.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_S=Linux", "FAKE_M=x86_64")
+	cmd := withUname(sh, filepath.Join(dir, "pipefall"), "Linux", "x86_64")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), "is missing") ||
