@@ -163,14 +163,15 @@ func upTo(n int) []int {
 	return list
 }
 
-// inOrder reports whether parts first to last ended one after another.
-func inOrder(done map[int]finished, first, last int) bool {
-	for part := first + 1; part <= last; part++ {
-		if !done[part].ended.After(done[part-1].ended) {
-			return false
-		}
+// inOrder reports whether the parts listed went in one after another, as
+// their own order notes show (fixture.FollowedInOrder), and logs why not.
+func inOrder(t *testing.T, p *fixture.Project, id string, list []int) bool {
+	t.Helper()
+	err := p.FollowedInOrder(func(key string) bool { return strings.HasSuffix(key, "-"+id) }, list)
+	if err != nil {
+		t.Log(err)
 	}
-	return true
+	return err == nil
 }
 
 // body is a part's text after its label line.
@@ -207,7 +208,7 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 		}
 		joined.WriteString(body(texts[part]))
 	}
-	if !inOrder(done, 1, len(pieces)) {
+	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("each part must finish after the one before it")
 	}
 	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3"}) {
@@ -236,7 +237,7 @@ func TestTakingTheWaitOutBreaksTheOrder(t *testing.T) {
 		if total < 30 {
 			t.Fatalf("the document should need most parts, it needs %d", total)
 		}
-		if !inOrder(done, 1, total) {
+		if !inOrder(t, p, "new-"+strconv.Itoa(try), upTo(total)) {
 			return
 		}
 	}
@@ -246,16 +247,6 @@ func TestTakingTheWaitOutBreaksTheOrder(t *testing.T) {
 // without is list with one number taken out.
 func without(list []int, n int) []int {
 	return slices.DeleteFunc(slices.Clone(list), func(v int) bool { return v == n })
-}
-
-// endedInOrder reports whether the parts listed ended one after another.
-func endedInOrder(done map[int]finished, list []int) bool {
-	for i := 1; i < len(list); i++ {
-		if !done[list[i]].ended.After(done[list[i-1]].ended) {
-			return false
-		}
-	}
-	return true
 }
 
 // TestAPartThatNeverComesIsShutOutAndSaid: a part that never starts, as one
@@ -282,7 +273,7 @@ func TestAPartThatNeverComesIsShutOutAndSaid(t *testing.T) {
 	if label, _, _ := strings.Cut(texts[4], "\n"); !strings.Contains(label, "[Part 3, before this one, is missing") {
 		t.Errorf("part 4's label doesn't say part 3 is missing: %s", label)
 	}
-	if !endedInOrder(done, want) {
+	if !inOrder(t, p, "new", want) {
 		t.Error("the parts that went in did not end in order")
 	}
 	if late := inserted(t, start(t, p, "new", "builder", parts.Count, "hook", []int{3})); len(late) > 0 {
@@ -311,7 +302,7 @@ func TestAPartThatFailsKeepsTheOrder(t *testing.T) {
 	if label, _, _ := strings.Cut(texts[6], "\n"); !strings.Contains(label, "[Part 5, before this one, is missing") {
 		t.Errorf("part 6's label doesn't say part 5 is missing: %s", label)
 	}
-	if !endedInOrder(done, want) {
+	if !inOrder(t, p, "new", want) {
 		t.Error("the parts that went in did not end in order")
 	}
 	if took > 10*time.Second {
@@ -419,7 +410,7 @@ func TestWhatDoesNotFitIsSaidAndTheFirstAndNewestGoIn(t *testing.T) {
 	if !strings.HasSuffix(strings.TrimRightFunc(texts[2], text.IsSpace), parts.ResumeLine) {
 		t.Error("the last part must end at the resume line")
 	}
-	if !inOrder(done, 1, 2) {
+	if !inOrder(t, p, "new", []int{1, 2}) {
 		t.Error("the parts must finish in order")
 	}
 	written, err := os.ReadFile(filepath.Join(p.Data, filepath.Base(p.Folder), "did-not-fit.txt"))
@@ -483,7 +474,7 @@ func TestEveryPartStaysUnderTheCapInUTF16(t *testing.T) {
 	if joined.String() != document {
 		t.Error("the joined parts are not the document")
 	}
-	if !inOrder(done, 1, len(pieces)) {
+	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("each part must finish after the one before it")
 	}
 	over := false
@@ -614,7 +605,7 @@ func TestPipefallsOwnRendererHandsOver(t *testing.T) {
 			t.Errorf("part %d differs", part)
 		}
 	}
-	if !inOrder(done, 1, len(pieces)) {
+	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("the parts did not end in order")
 	}
 	if !strings.Contains(rendering, "Weigh crate 59 of quinces.") || !strings.HasSuffix(rendering, parts.ResumeLine+"\n") {

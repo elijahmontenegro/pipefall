@@ -186,6 +186,7 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	if part == min(total, count) {
 		parts.FinishLast(h.folder, h.key, part)
 	}
+	parts.Said(h.folder, h.key, part)
 	h.say(context)
 }
 

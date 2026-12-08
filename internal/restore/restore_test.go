@@ -187,13 +187,15 @@ func upTo(n int) []int {
 	return list
 }
 
-func inOrder(done map[int]finished, last int) bool {
-	for part := 2; part <= last; part++ {
-		if !done[part].ended.After(done[part-1].ended) {
-			return false
-		}
+// inOrder reports whether parts 1 to last went in one after another, as
+// their own order notes show (fixture.FollowedInOrder), and logs why not.
+func inOrder(t *testing.T, p *fixture.Project, last int) bool {
+	t.Helper()
+	err := p.FollowedInOrder(func(key string) bool { return strings.HasPrefix(key, sessionID+"-") }, upTo(last))
+	if err != nil {
+		t.Log(err)
 	}
-	return true
+	return err == nil
 }
 
 func folderOf(p *fixture.Project) string {
@@ -319,7 +321,7 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	if joined.String() != document || !endsAtTheResumeLine(joined.String()) {
 		t.Error("the joined parts are not the document, ending at the resume line")
 	}
-	if !inOrder(done, len(pieces)) {
+	if !inOrder(t, p, len(pieces)) {
 		t.Error("each part must finish after the one before it")
 	}
 	c := consumedOf(t, p, ev)
@@ -361,7 +363,7 @@ func TestWithNoEventOnePartStartsTheRender(t *testing.T) {
 			t.Errorf("part %d differs", part)
 		}
 	}
-	if !inOrder(done, len(pieces)) {
+	if !inOrder(t, p, len(pieces)) {
 		t.Error("each part must finish after the one before it")
 	}
 	if got := renders(t, p); len(got) != 1 || ev.Trigger != "session-start" {
@@ -494,7 +496,7 @@ func TestTheBudgetIsAQuarterOfWhatTheSessionHeld(t *testing.T) {
 	if units > tokens || units+parts.Units(pieces[total-k])+100 < tokens {
 		t.Errorf("the parts take %d units of a budget of %d", units, tokens)
 	}
-	if !endsAtTheResumeLine(texts[k]) || !inOrder(done, k) {
+	if !endsAtTheResumeLine(texts[k]) || !inOrder(t, p, k) {
 		t.Error("the last part must end at the resume line, and the parts finish in order")
 	}
 }

@@ -212,6 +212,7 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 		parts.FinishLast(r.place.folder, key, r.part)
 		r.consume(&ev, Consumed{Parts: k, Pieces: len(pieces), Tokens: tokens, Source: source})
 	}
+	parts.Said(r.place.folder, key, r.part)
 	r.say(context)
 }
 

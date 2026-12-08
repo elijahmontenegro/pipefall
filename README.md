@@ -404,7 +404,10 @@ The tests run the hooks as Claude Code does, every part at once, on made-up
 projects and logs, in scratch folders only: with pipefall's own renderer, or a
 stand-in where a test needs a document of a known size, a slow render or a
 failing one. A few use `sh`, `perl` or `git` where the machine has them, and skip
-where it doesn't.
+where it doesn't. They read the order the parts went in from the parts' own
+notes, which pipefall writes only while `PIPEFALL_TEST_ORDERLOG` is set: on a
+busy machine a test learns of the parts' ends out of order, and a wall clock can
+step back.
 
 Where things are:
 

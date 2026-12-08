@@ -20,6 +20,7 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
@@ -59,7 +60,22 @@ func New(t *testing.T, lines int) *Project {
 		"CLAUDE_PROJECT_DIR=" + p.Real,
 		"PIPEFALL_TEST_STANDIN=1",
 		"PIPEFALL_TEST_LINES=" + strconv.Itoa(lines),
+		"PIPEFALL_TEST_ORDERLOG=1",
 	}
+	// A test that fails shows how its parts kept the order, and what they
+	// logged as errors.
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		filepath.WalkDir(p.Data, func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && (d.Name() == "order.log" || d.Name() == "errors.log") {
+				data, _ := os.ReadFile(path)
+				t.Logf("%s:\n%s", strings.TrimPrefix(path, p.Base), data)
+			}
+			return nil
+		})
+	})
 	return p
 }
 
@@ -72,6 +88,93 @@ func (p *Project) Set(name, value string) {
 		}
 	}
 	p.Env = append(p.Env, name+"="+value)
+}
+
+// FollowedInOrder reports, from the parts' own order notes, whether the parts
+// listed went in one after another: each said its piece after it had seen the
+// one listed before it end, by that part's own process, after that part had
+// said its piece. match picks one start's notes by their key. The error says
+// where the order isn't shown.
+//
+// The order is the notes' order in their log, where each is appended as it
+// happens: a test's own clock of when each process ended misjudges on a busy
+// machine, where it learns of the ends out of order, and a wall clock can
+// step back between two notes of one process.
+func (p *Project) FollowedInOrder(match func(key string) bool, went []int) error {
+	groups := map[string][]note{}
+	filepath.WalkDir(p.Data, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != parts.OrderLog {
+			return nil
+		}
+		data, _ := os.ReadFile(path)
+		for i, line := range strings.Split(string(data), "\n") {
+			var n parts.OrderNote
+			if json.Unmarshal([]byte(line), &n) == nil && match(n.Key) {
+				groups[path+" "+n.Key] = append(groups[path+" "+n.Key], note{n, i})
+			}
+		}
+		return nil
+	})
+	if len(groups) == 0 {
+		return errors.New("no order notes for this start")
+	}
+	var first error
+	for _, notes := range groups {
+		err := followed(notes, went)
+		if err == nil {
+			return nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// note is an order note and its place in its log.
+type note struct {
+	parts.OrderNote
+	at int
+}
+
+// followed checks one start's notes.
+func followed(notes []note, went []int) error {
+	says := map[int]note{}
+	for _, n := range notes {
+		if n.Did == "says" {
+			if _, twice := says[n.Part]; twice {
+				return fmt.Errorf("part %d said its piece twice", n.Part)
+			}
+			says[n.Part] = n
+		}
+	}
+	for i, k := range went {
+		said, ok := says[k]
+		if !ok {
+			return fmt.Errorf("part %d has no note of saying its piece", k)
+		}
+		if i == 0 {
+			continue
+		}
+		j := went[i-1]
+		var seen *note
+		for _, n := range notes {
+			if n.Did == "followed" && n.Part == k && n.Before == j {
+				seen = &n
+			}
+		}
+		switch {
+		case seen == nil:
+			return fmt.Errorf("part %d has no note of following part %d", k, j)
+		case seen.BeforePID != says[j].PID:
+			return fmt.Errorf("part %d followed pid %d, but part %d said its piece as pid %d", k, seen.BeforePID, j, says[j].PID)
+		case seen.at < says[j].at:
+			return fmt.Errorf("part %d saw part %d end before it said its piece", k, j)
+		case said.at < seen.at:
+			return fmt.Errorf("part %d said its piece before it saw part %d end", k, j)
+		}
+	}
+	return nil
 }
 
 // Setenv puts the project's environment into this test process.

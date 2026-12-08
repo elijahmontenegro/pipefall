@@ -4,6 +4,7 @@
 package parts
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -236,12 +237,14 @@ func Follow(folder, key string, part int) []int {
 		path := marker(folder, key, before)
 		p, out := entered(path, deadline)
 		if out {
+			orderNote(folder, OrderNote{Key: key, Part: part, Did: "missing", Before: before})
 			missing = append(missing, before)
 			continue
 		}
 		for p.Alive() {
 			p.Wait(Wait)
 		}
+		orderNote(folder, OrderNote{Key: key, Part: part, Did: "followed", Before: before, BeforePID: p.PID})
 		os.Remove(path)
 		time.Sleep(AfterExit)
 		return missing
@@ -327,6 +330,11 @@ func AfterPreviousUnless(folder, key string, part int, stop func() bool) (bool, 
 			before.Wait(200 * time.Millisecond)
 		}
 	}
+	did := "followed"
+	if before.Alive() {
+		did = "waited out"
+	}
+	orderNote(folder, OrderNote{Key: key, Part: part, Did: did, Before: part - 1, BeforePID: before.PID})
 	os.Remove(previous)
 	time.Sleep(AfterExit)
 	return false, nil
@@ -335,4 +343,42 @@ func AfterPreviousUnless(folder, key string, part int, stop func() bool) (bool, 
 // FinishLast takes the last part's own marker away, as nothing waits on it.
 func FinishLast(folder, key string, part int) {
 	os.Remove(marker(folder, key, part))
+}
+
+// OrderLog is the file, in a folder of markers, that holds a test's order
+// notes, written only while PIPEFALL_TEST_ORDERLOG is set.
+const OrderLog = "order.log"
+
+// OrderNote is one line of a test's order log: what a part did to keep the
+// order, and when. Tests take the order from these notes: a test's own clock
+// of when each process ended can't be trusted on a busy machine, where the
+// test learns of the ends out of order.
+type OrderNote struct {
+	Time      time.Time `json:"time"`
+	PID       int       `json:"pid"`
+	Key       string    `json:"key"`
+	Part      int       `json:"part"`
+	Did       string    `json:"did"`              // "says", "followed", "missing", or "waited out"
+	Before    int       `json:"before,omitempty"` // the part followed, or found missing
+	BeforePID int       `json:"beforePid,omitempty"`
+}
+
+// orderNote appends a note to the folder's order log, when a test asks.
+func orderNote(folder string, n OrderNote) {
+	if os.Getenv("PIPEFALL_TEST_ORDERLOG") == "" {
+		return
+	}
+	n.Time, n.PID = time.Now(), os.Getpid()
+	line, _ := json.Marshal(n)
+	f, err := os.OpenFile(filepath.Join(folder, OrderLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	f.Write(append(line, '\n'))
+	f.Close()
+}
+
+// Said notes, for a test's order log, that a part says its piece now.
+func Said(folder, key string, part int) {
+	orderNote(folder, OrderNote{Key: key, Part: part, Did: "says"})
 }
