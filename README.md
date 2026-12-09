@@ -4,11 +4,16 @@
 
 Keeps Claude Code work going when a context runs out.
 
-When a subagent's context window fills, it stops, and the next one you start
-knows nothing of what it did. When a session's context window fills, Claude Code
-compacts it to a summary. Pipefall gives the next subagent its predecessors' own
-words — what they tried, found and decided — and gives a compacted session its
-full record back. It does this by itself, in every project.
+When a subagent's context window fills, it stops. The session that started it
+then briefs the next one: instructions, and its own summary of what the last one
+did. When a session's own context window fills, Claude Code compacts it into a
+summary. Either way, what carries forward is a summary: second-hand, and only
+what someone chose to keep.
+
+Pipefall carries forward the record itself. The next subagent starts with its
+predecessors' own words — what they tried, found and decided, and how they
+worked — and a compacted session gets its own record back. It does this by
+itself, in every project.
 
 When a long-running subagent stops:
 
@@ -38,8 +43,8 @@ flowchart LR
 
 2. Make a subagent a **charge**: a long-running agent, one role carried by one
    agent after another. Each new agent starts where the last stopped, with its
-   predecessors' words, habits and memory. Add one line to the subagent's
-   definition, here a builder's, in `.claude/agents/builder.md`:
+   predecessors' words, habits and memory. Add one line to its definition. As an
+   example, a builder's, in `.claude/agents/builder.md`:
 
    ```markdown
    ---
@@ -71,6 +76,22 @@ The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 
 A *transcript* is a session written out to read: prompts, replies, tool calls and
 what failed, in order.
+
+## When should a subagent be a charge?
+
+Make a subagent a charge when its work outlasts one context window, and give
+each charge one role: a builder, a front-end engineer, a reviewer, someone
+drafting contracts.
+
+The role is the point. What carries forward in a transcript is more than facts:
+it's habits — how this agent tests, what it checks before it commits, the
+corrections it took on. Those habits are strongest when every session in the
+transcript is the same kind of work. A charge that does everything, engineering
+one day and design the next, hands on a mix of habits that pull different ways,
+and each is weaker for it. Several charges, one per role, each keep their own.
+
+A short task that fits in one context window doesn't need a charge: an ordinary
+subagent is fine.
 
 ## What does the next agent see?
 

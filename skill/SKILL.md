@@ -36,6 +36,13 @@ the first time.
 
 ## Making a charge
 
+Make a charge for work that outlasts one context window, and give each charge one
+role (a builder, a front-end engineer, a reviewer): never one charge for
+everything. A handover carries habits as well as facts, and they are strongest
+when every session in it is the same kind of work; a charge that does everything
+hands on habits that pull different ways. A short task that fits in one context
+window is an ordinary subagent's.
+
 1. Write the subagent's definition from the template at
    `templates/charge.md` in this skill's folder into the project's
    `.claude/agents/<name>.md` (or `~/.claude/agents/` for every project). Keep
