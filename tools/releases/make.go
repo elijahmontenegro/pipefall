@@ -235,7 +235,7 @@ func pluginReadme(o *options, sums map[string]string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# pipefall %s, the plugin\n\n", o.version)
 	fmt.Fprintf(&b, "Pipefall keeps Claude Code work going when a context runs out.\n")
-	fmt.Fprintf(&b, "It gives each new subagent its predecessor's transcript, and puts a session's full record back after it compacts.\n")
+	fmt.Fprintf(&b, "It gives each new subagent its predecessor's transcript, and puts a session's own record back after it compacts.\n")
 	fmt.Fprintf(&b, "This branch is its plugin as Claude Code installs it, with its binaries.\n")
 	fmt.Fprintf(&b, "What it does and how to use it: https://github.com/%s.\n\n", o.source)
 	fmt.Fprintf(&b, "To install it, in Claude Code:\n\n")

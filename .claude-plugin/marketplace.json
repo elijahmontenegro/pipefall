@@ -8,7 +8,7 @@
     {
       "name": "pipefall",
       "source": "./",
-      "description": "Gives each new subagent its predecessor's transcript, and puts a session's full record back after it compacts."
+      "description": "Gives each new subagent its predecessor's transcript, and puts a session's own record back after it compacts."
     }
   ]
 }
