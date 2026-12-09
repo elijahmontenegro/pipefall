@@ -35,6 +35,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/text"
@@ -326,15 +327,10 @@ func insertion(raw []byte, kind string) (logs.Insertion, bool) {
 // killed, or it could not say its piece) leaves a gap in the transcript's
 // parts, which this names.
 func report(stdout io.Writer, in logs.Insertion, candidates []string, noun string) {
-	inOrder := true
-	for i, part := range in.Parts {
-		if part < 1 || (i > 0 && part <= in.Parts[i-1]) {
-			inOrder = false
-		}
-	}
+	inOrder := missing.InOrder(in)
 	joined := parts.Join(in.Items)
 	matched, total := "NONE", 0
-	var missing []int
+	var gone []int
 	for _, candidate := range candidates {
 		data, err := os.ReadFile(candidate)
 		if err != nil {
@@ -347,20 +343,20 @@ func report(stdout io.Writer, in logs.Insertion, candidates []string, noun strin
 		}
 		// The parts that did go in, at their places among the transcript's.
 		cut := parts.Cut(content)
-		if gaps, ok := among(in, cut); ok {
+		if gaps, ok := missing.Gaps(in, cut); ok {
 			how := " (some of its parts)"
 			if len(gaps) == 0 {
 				how = " (its parts, out of order)"
 			}
-			matched, total, missing = filepath.Base(candidate)+how, len(cut), gaps
+			matched, total, gone = filepath.Base(candidate)+how, len(cut), gaps
 			break
 		}
 	}
-	whole := inOrder && len(missing) == 0 && matched != "NONE" && in.Between == 0 && len(in.Items) == total
+	whole := inOrder && len(gone) == 0 && matched != "NONE" && in.Between == 0 && len(in.Items) == total
 	line := fmt.Sprintf("parts in order: %v, whole: %v (%d of %d parts)", inOrder, whole, len(in.Items), max(total, len(in.Items)))
-	if len(missing) > 0 {
+	if len(gone) > 0 {
 		var names []string
-		for _, n := range missing {
+		for _, n := range gone {
 			names = append(names, fmt.Sprint(n))
 		}
 		line += "; missing: parts " + strings.Join(names, ", ") + ": their hooks printed nothing Claude Code took in"
@@ -372,29 +368,6 @@ func report(stdout io.Writer, in logs.Insertion, candidates []string, noun strin
 	fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, matched)
 	fmt.Fprintf(stdout, "lines: %d; ends at the resume line: %v\n", len(text.SplitLines(joined, false)),
 		strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine))
-}
-
-// among finds the items among a transcript's parts at the places their hooks'
-// commands name, and gives the parts missing between and around them.
-func among(in logs.Insertion, cut []string) ([]int, bool) {
-	if len(in.Items) == 0 || len(in.Items) > len(cut) {
-		return nil, false
-	}
-	at := map[int]bool{}
-	for i, item := range in.Items {
-		part := in.Parts[i]
-		if part < 1 || part > len(cut) || cut[part-1] != item {
-			return nil, false
-		}
-		at[part] = true
-	}
-	var missing []int
-	for part := 1; part <= len(cut); part++ {
-		if !at[part] {
-			missing = append(missing, part)
-		}
-	}
-	return missing, true
 }
 
 // renderings are the hook's renderings in a project's folder, newest first.

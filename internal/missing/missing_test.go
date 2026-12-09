@@ -1,0 +1,159 @@
+package missing
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/elijahmontenegro/pipefall/internal/fixture"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
+)
+
+// made is a project with a transcript of n parts written in pipefall's state,
+// and its pieces.
+func made(t *testing.T, n int) (*fixture.Project, string, []string) {
+	t.Helper()
+	p := fixture.New(t, 0)
+	p.Setenv()
+	var b strings.Builder
+	for k := range n {
+		if k > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "part %d %s", k+1, strings.Repeat("x", parts.Cap-20))
+	}
+	path := filepath.Join(p.Data, "a-transcript.md")
+	os.MkdirAll(p.Data, 0o755)
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pieces := parts.Cut(b.String())
+	if len(pieces) != n {
+		t.Fatalf("%d pieces, not %d", len(pieces), n)
+	}
+	return p, path, pieces
+}
+
+// handed is a handover's parts as Claude Code records them, numbered as
+// given, in the order given.
+func handed(pieces []string, numbers ...int) []map[string]any {
+	var commands, texts []string
+	for _, n := range numbers {
+		commands = append(commands, fixture.HandoverCommand(n, parts.Count))
+		texts = append(texts, pieces[n-1])
+	}
+	return fixture.Hooked("SubagentStart", "builder", commands, texts)
+}
+
+// noteHandover notes a handover to agent id made ago.
+func noteHandover(t *testing.T, p *fixture.Project, id, transcript string, ago time.Duration) {
+	t.Helper()
+	if err := Note(Noted{Kind: logs.HandoverKind, Name: id, Key: id, Folder: p.Folder, Transcript: transcript,
+		Made: time.Now().Add(-ago)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAWholeHandoverIsToldNothing(t *testing.T) {
+	p, path, pieces := made(t, 4)
+	noteHandover(t, p, "whole", path, 0)
+	p.Agent("whole", "builder", true, nil, 0, handed(pieces, 1, 2, 3, 4)...)
+	if found := Check(time.Now()); len(found) != 0 || Pending() {
+		t.Errorf("found %+v, a note left: %v", found, Pending())
+	}
+}
+
+func TestAPartMissingOrOutOfOrderIsTold(t *testing.T) {
+	p, path, pieces := made(t, 5)
+	noteHandover(t, p, "gap", path, 0)
+	p.Agent("gap", "builder", true, nil, 0, handed(pieces, 1, 2, 4, 5)...)
+	noteHandover(t, p, "swapped", path, 0)
+	p.Agent("swapped", "builder", true, nil, 0, handed(pieces, 1, 3, 2, 4, 5)...)
+	found := Check(time.Now())
+	line := Line(found)
+	for _, want := range []string{"pipefall: ", "the handover to agent gap went in with part 3 missing (`pipefall check gap`)",
+		"the handover to agent swapped went in out of order (`pipefall check swapped`)"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("no %q in %q", want, line)
+		}
+	}
+	if strings.Count(line, "\n") > 0 || Pending() {
+		t.Errorf("more than one line, or a note left: %q", line)
+	}
+}
+
+// TestANoteWaitsForTheRecord: an insertion Claude Code has not recorded yet
+// waits; once the session went on without it, and the note has settled, none
+// of its parts went in; a note too old is dropped.
+func TestANoteWaitsForTheRecord(t *testing.T) {
+	p, path, _ := made(t, 3)
+	noteHandover(t, p, "soon", path, time.Minute)
+	if found := Check(time.Now()); len(found) != 0 || !Pending() {
+		t.Fatalf("a note with nothing recorded yet: %+v, kept %v", found, Pending())
+	}
+	p.Agent("soon", "builder", true, nil, 0)
+	if found := Check(time.Now()); len(found) != 0 || !Pending() {
+		t.Fatalf("a young note: %+v, kept %v", found, Pending())
+	}
+	found := Check(time.Now().Add(Settle))
+	if line := Line(found); line != "pipefall: the handover to agent soon went in with none of its 3 parts (`pipefall check soon`)." {
+		t.Errorf("%q", line)
+	}
+	noteHandover(t, p, "old", path, Drop+time.Hour)
+	if found := Check(time.Now()); len(found) != 0 || Pending() {
+		t.Errorf("an old note: %+v, kept %v", found, Pending())
+	}
+}
+
+func TestARestoresMissingPartsAreTold(t *testing.T) {
+	p, path, pieces := made(t, 5)
+	log := filepath.Join(p.Folder, "0a1b2c3d-0000-4000-8000-000000000009.jsonl")
+	before := []map[string]any{{"type": "user", "message": map[string]any{"role": "user", "content": "a question"}}}
+	fixture.WriteLog(t, log, before...)
+	info, _ := os.Stat(log)
+	if err := Note(Noted{Kind: logs.RestoreKind, Name: "0a1b2c3d", Key: "0a1b2c3d-1", Log: log, Offset: info.Size(), Transcript: path}); err != nil {
+		t.Fatal(err)
+	}
+	var commands, texts []string
+	for _, n := range []int{1, 3, 4} {
+		commands = append(commands, fixture.RestoreCommand(n, parts.Count))
+		texts = append(texts, pieces[n-1])
+	}
+	fixture.WriteLog(t, log, append(before, fixture.Hooked("SessionStart", "compact", commands, texts)...)...)
+	if line := Line(Check(time.Now())); line != "pipefall: the restore of session 0a1b2c3d went in with parts 2 and 5 missing (`pipefall check --restore 0a1b2c3d`)." {
+		t.Errorf("%q", line)
+	}
+}
+
+// TestANoteIsWrittenOnce: every part of a handover notes it; the first to
+// write the note does.
+func TestANoteIsWrittenOnce(t *testing.T) {
+	p, path, _ := made(t, 2)
+	noteHandover(t, p, "once", path, 0)
+	if err := Note(Noted{Kind: logs.HandoverKind, Name: "once", Key: "once", Transcript: "elsewhere"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(Folder())
+	data, _ := os.ReadFile(filepath.Join(Folder(), "handover-once.json"))
+	if len(entries) != 1 || !strings.Contains(string(data), "a-transcript.md") {
+		t.Errorf("%d notes: %s", len(entries), data)
+	}
+}
+
+func TestPartsAreNamedAsAPersonSaysThem(t *testing.T) {
+	for list, want := range map[string]string{"3": "part 3", "3 7": "parts 3 and 7", "3 7 9": "parts 3, 7 and 9"} {
+		var n []int
+		for _, f := range strings.Fields(list) {
+			var k int
+			fmt.Sscan(f, &k)
+			n = append(n, k)
+		}
+		if got := numbers(n); got != want {
+			t.Errorf("%v: %q", n, got)
+		}
+	}
+}

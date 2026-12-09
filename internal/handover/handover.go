@@ -17,6 +17,10 @@
 // 2,000 lines (charge.Lines), as a restore's has, and within the parts there
 // are entries for (the renderer's --parts).
 //
+// Each part notes the handover for the next session's upkeep, which reads
+// Claude Code's record of what went in and tells the person of any part
+// missing (package missing): nothing about a missing part goes to the agent.
+//
 // Anything else (another agent, a resumed one, a charge's first agent) returns
 // at once with nothing. When the charge's handover cannot be made, the first
 // part says so in one line, so neither the agent nor the person relies on a
@@ -38,6 +42,8 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/health"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
 	"github.com/elijahmontenegro/pipefall/internal/text"
@@ -167,6 +173,11 @@ func (h *hook) run(args []string, stdin io.Reader) {
 			stem, len(pieces), count, parts.Join(pieces) == text))
 		return
 	}
+	// The next session's upkeep checks Claude Code's record of what went in.
+	if err := missing.Note(missing.Noted{Kind: logs.HandoverKind, Name: h.agentID, Key: h.agentID,
+		Folder: h.projectFolder, Transcript: filepath.Join(h.folder, stem+".md")}); err != nil {
+		h.log(err)
+	}
 	if part > len(pieces) {
 		return
 	}
@@ -179,8 +190,8 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		return
 	}
 	h.entered = true
-	if missing := follow(h.folder, h.key, part); len(missing) > 0 {
-		h.log(fmt.Errorf("parts before this one are missing: %v", missing))
+	if gone := follow(h.folder, h.key, part); len(gone) > 0 {
+		h.log(fmt.Errorf("parts before this one are missing: %v", gone))
 	}
 	if part == len(pieces) {
 		parts.FinishLast(h.folder, h.key, part)

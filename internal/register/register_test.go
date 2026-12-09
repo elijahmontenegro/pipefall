@@ -8,8 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/hooks"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/own"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/release"
 	"github.com/elijahmontenegro/pipefall/internal/settings"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
@@ -351,6 +355,43 @@ func TestTheOwnCopysUpkeep(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(w.home, "settings.json")); string(data) != theirSettings {
 		t.Error("the person's settings aren't as they were")
+	}
+}
+
+// TestTheNextStartTellsOfAPartMissing: a handover whose part 2 printed
+// nothing went in without it, as Claude Code recorded; the next session's
+// upkeep tells the person in one line, as a message to them and not to the
+// model, once.
+func TestTheNextStartTellsOfAPartMissing(t *testing.T) {
+	w := setup(t)
+	if _, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	own.Self, release.Version = func() string { return own.Binary("0.2.0") }, "0.2.0"
+	folder := filepath.Join(w.home, "projects", "a-project")
+	transcript := filepath.Join(t.TempDir(), "a-transcript.md")
+	text := strings.Repeat("a", parts.Cap-1) + "\n" + strings.Repeat("b", parts.Cap-1) + "\n" + strings.Repeat("c", 10)
+	os.WriteFile(transcript, []byte(text), 0o644)
+	pieces := parts.Cut(text)
+	if err := missing.Note(missing.Noted{Kind: logs.HandoverKind, Name: "new", Key: "new", Folder: folder, Transcript: transcript}); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(folder, "s1", "subagents", "agent-new.jsonl")
+	os.MkdirAll(filepath.Dir(log), 0o755)
+	records := fixture.Hooked("SubagentStart", "builder",
+		[]string{fixture.HandoverCommand(1, 40), fixture.HandoverCommand(3, 40)}, []string{pieces[0], pieces[2]})
+	fixture.WriteLog(t, log, records...)
+
+	out := upkeep(t, "s9")
+	var said map[string]any
+	if err := json.Unmarshal([]byte(out), &said); err != nil {
+		t.Fatalf("upkeep printed %q: %v", out, err)
+	}
+	if said["systemMessage"] != "pipefall: the handover to agent new went in with part 2 missing (`pipefall check new`)." || said["hookSpecificOutput"] != nil {
+		t.Errorf("upkeep said %q", out)
+	}
+	if again := upkeep(t, "s10"); again != "" {
+		t.Errorf("told twice: %q", again)
 	}
 }
 

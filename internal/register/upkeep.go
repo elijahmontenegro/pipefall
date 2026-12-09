@@ -13,6 +13,7 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/health"
 	"github.com/elijahmontenegro/pipefall/internal/hooks"
+	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/release"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
@@ -34,7 +35,9 @@ import (
 //     versions no longer needed, and once a day starts the update check,
 //     detached, so the session waits for nothing (package update).
 //   - Either way, where the skill can't be seen, one of them tells Claude in
-//     one line where the same text is.
+//     one line where the same text is; and where a handover or a restore went
+//     in with parts missing, as Claude Code recorded it, one of them tells
+//     the person in one line (package missing).
 func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -118,17 +121,25 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 	if skillsErr != nil {
 		why = append(why, "it couldn't be written: "+skillsErr.Error())
 	}
-	if len(why) == 0 || in.Session == "" {
+	if (len(why) == 0 && !missing.Pending()) || in.Session == "" {
 		return 0
 	}
 	if mine, err := standing.Claim("upkeep-"+in.Session, 30*time.Second); err != nil || !mine {
 		return 0
 	}
-	line := fmt.Sprintf("[pipefall: its skill isn't available here (%s); the same text is at %s. "+
-		"Read it before starting or checking an agent of a charge.]",
-		strings.Join(why, "; "), filepath.Join(own.SkillText(), "SKILL.md"))
-	fmt.Fprintf(stdout, `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": %s}}`,
-		text.QuoteJSON(line))
+	var said []string
+	if tell := missing.Line(missing.Check(time.Now())); tell != "" {
+		said = append(said, `"systemMessage": `+text.QuoteJSON(tell))
+	}
+	if len(why) > 0 {
+		line := fmt.Sprintf("[pipefall: its skill isn't available here (%s); the same text is at %s. "+
+			"Read it before starting or checking an agent of a charge.]",
+			strings.Join(why, "; "), filepath.Join(own.SkillText(), "SKILL.md"))
+		said = append(said, `"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": `+text.QuoteJSON(line)+`}`)
+	}
+	if len(said) > 0 {
+		fmt.Fprintf(stdout, "{%s}", strings.Join(said, ", "))
+	}
 	return 0
 }
 

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
 )
@@ -190,6 +192,11 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 		r.fail(fmt.Errorf("%s can't go in exactly: its %d parts, for %d entries, make it again: %v",
 			rendered.Document, len(pieces), count, parts.Join(pieces) == text))
 		return
+	}
+	// The next session's upkeep checks Claude Code's record of what went in.
+	if err := missing.Note(missing.Noted{Kind: logs.RestoreKind, Name: r.session, Key: r.session + "-" + ev.ID,
+		Log: r.sessionLog, Offset: ev.Size, Transcript: rendered.Document}); err != nil {
+		r.note(err)
 	}
 	if r.part > len(pieces) {
 		return
