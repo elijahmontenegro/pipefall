@@ -251,7 +251,11 @@ func fetchBinary(url, dst, sum string) error {
 		os.Remove(staging)
 		return err
 	}
-	return os.Rename(staging, dst)
+	if err := own.Replace(staging, dst); err != nil {
+		os.Remove(staging)
+		return err
+	}
+	return nil
 }
 
 func fileSum(path string) (string, error) {

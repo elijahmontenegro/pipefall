@@ -223,8 +223,10 @@ func onPath(rec *own.Record) string {
 }
 
 // place copies a binary to dst unless the same bytes are there, by way of a
-// staging file, and reports whether it copied.
+// staging file, and reports whether it copied. A dst that runs is moved aside
+// (own.Replace); what earlier copies moved aside goes once nothing runs it.
 func place(src, dst string) (bool, error) {
+	own.ClearAsides(filepath.Dir(dst))
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return false, err
@@ -239,7 +241,7 @@ func place(src, dst string) (bool, error) {
 	if err := os.WriteFile(staging, data, 0o755); err != nil {
 		return false, err
 	}
-	if err := os.Rename(staging, dst); err != nil {
+	if err := own.Replace(staging, dst); err != nil {
 		os.Remove(staging)
 		return false, err
 	}

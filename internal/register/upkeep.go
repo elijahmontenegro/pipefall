@@ -93,6 +93,7 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 			}
 		}
 		update.Prune(rec.Version, rec.Previous, release.Version)
+		own.ClearAsides(own.Asides()...)
 		if update.Due(project) {
 			if err := update.StartCheck(own.Self(), project); err != nil {
 				update.WriteLast("the update check couldn't start: "+err.Error(), true)
