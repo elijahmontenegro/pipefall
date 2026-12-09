@@ -25,8 +25,9 @@ render more: run that as `"${PIPEFALL}" transcript ...`.
 ## Choosing what to render
 
 - With no session named, the newest session of the project you are in.
-- A session by its id, the start of its id, or the path of its `.jsonl`. Several
-  render as one transcript, oldest first.
+- A session by its id, the start of its id, or the path of its `.jsonl`. A
+  subagent by its `agent-...` id the same way, whichever session started it.
+  Several render as one transcript, oldest first.
 - `-p NAME` (`--project`) looks in another project: its folder, or a fragment of
   its name. `-a` (`--all-projects`) looks in every project.
 - A claude.ai conversation exported as `.jsonl` (in `~/Downloads`, or the folder

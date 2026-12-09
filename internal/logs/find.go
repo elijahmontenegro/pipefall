@@ -79,30 +79,11 @@ func FindExports() []Log {
 // every project whose key holds the name given, in any case. An export is
 // filed under no project, so it belongs to every search.
 func FindSessions(project string, all bool) []Log {
-	root := ProjectsRoot()
-	if !isDir(root) {
+	if !isDir(ProjectsRoot()) {
 		return nil
 	}
-	var dirs []string
-	if all || project == "" {
-		for _, name := range listDir(root) {
-			if p := filepath.Join(root, name); isDir(p) {
-				dirs = append(dirs, p)
-			}
-		}
-	} else if exact := filepath.Join(root, EncodeProject(project)); isDir(exact) {
-		dirs = []string{exact}
-	} else {
-		// Not a folder: a part of a project's key, made as the key is made.
-		frag := claude.Sanitize(strings.ToLower(project))
-		for _, name := range listDir(root) {
-			if p := filepath.Join(root, name); isDir(p) && strings.Contains(strings.ToLower(name), frag) {
-				dirs = append(dirs, p)
-			}
-		}
-	}
 	var found []Log
-	for _, dir := range dirs {
+	for _, dir := range projectDirs(project, all) {
 		for _, l := range listLogs(dir) {
 			// Claude Code parks an abandoned fork beside the session as
 			// <session-id>.orphaned-<time>-<hash>.jsonl, which a prefix of the
@@ -125,13 +106,42 @@ func FindSessions(project string, all bool) []Log {
 	return found
 }
 
+// projectDirs are the folders of the projects asked for, as FindSessions
+// asks.
+func projectDirs(project string, all bool) []string {
+	root := ProjectsRoot()
+	if !isDir(root) {
+		return nil
+	}
+	var dirs []string
+	if all || project == "" {
+		for _, name := range listDir(root) {
+			if p := filepath.Join(root, name); isDir(p) {
+				dirs = append(dirs, p)
+			}
+		}
+	} else if exact := filepath.Join(root, EncodeProject(project)); isDir(exact) {
+		dirs = []string{exact}
+	} else {
+		// Not a folder: a part of a project's key, made as the key is made.
+		frag := claude.Sanitize(strings.ToLower(project))
+		for _, name := range listDir(root) {
+			if p := filepath.Join(root, name); isDir(p) && strings.Contains(strings.ToLower(name), frag) {
+				dirs = append(dirs, p)
+			}
+		}
+	}
+	return dirs
+}
+
 // Resolve picks the log a command line names. A session that holds a path
 // separator or ends in .jsonl is a path, taken as it is. Else it is a
 // session's id or an export's name, whole or the start of one, in any case,
-// looked for in every project and among the exports, the newest first. With
-// no session named, it is the newest session of the project, or of every
-// project with all set: an export is never the newest session, only ever
-// named.
+// looked for in every project and among the exports, the newest first; or,
+// named "agent-...", an agent's, among the agents every project's sessions
+// started. With no session named, it is the newest session of the project,
+// or of every project with all set: an export or an agent is never the
+// newest session, only ever named.
 func Resolve(session, project string, all bool) (string, bool) {
 	if session != "" && (strings.ContainsRune(session, filepath.Separator) || strings.HasSuffix(strings.ToLower(session), ".jsonl")) {
 		path := ExpandHome(session)
@@ -157,6 +167,9 @@ func Resolve(session, project string, all bool) (string, bool) {
 		if strings.HasPrefix(strings.ToLower(l.Stem()), key) {
 			return l.Path, true
 		}
+	}
+	if strings.HasPrefix(key, "agent-") {
+		return agentLog(projectDirs(project, true), key)
 	}
 	return "", false
 }

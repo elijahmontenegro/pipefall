@@ -2,8 +2,6 @@ package logs
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
@@ -12,8 +10,8 @@ import (
 
 // HandedFrom is the log whose transcript pipefall's handover inserted into
 // the log at path, and whether it is on disk. The first handover decides: its
-// last "- session:" line names the newest session it holds. An agent's log
-// sits beside its predecessor's; any other is looked for everywhere.
+// last "- session:" line names the newest session it holds, which Named
+// finds: beside this log, in its project's sessions' agents, or anywhere.
 func HandedFrom(path string) (string, bool) {
 	f, err := open(path)
 	if err != nil {
@@ -42,15 +40,7 @@ func HandedFrom(path string) (string, bool) {
 		if len(ids) == 0 {
 			return stop
 		}
-		id := ids[len(ids)-1]
-		if !strings.ContainsAny(id, `/\`) {
-			sibling := filepath.Join(filepath.Dir(path), id+".jsonl")
-			if st, err := os.Stat(sibling); err == nil && st.Mode().IsRegular() {
-				found, ok = sibling, true
-				return stop
-			}
-		}
-		found, ok = Resolve(id, "", true)
+		found, ok = Named(path, ids[len(ids)-1])
 		return stop
 	})
 	return found, ok

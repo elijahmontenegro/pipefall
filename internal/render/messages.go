@@ -2,8 +2,6 @@ package render
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -239,16 +237,9 @@ func isAre(n int) string {
 }
 
 // locate finds the log of a session an inserted document names: beside
-// this one, or anywhere a session id is looked for.
-func (r *renderer) locate(id string) (string, bool) {
-	if !strings.ContainsAny(id, "/\\") && id != "" && id != "." {
-		sibling := filepath.Join(filepath.Dir(r.path), id+".jsonl")
-		if st, err := os.Stat(sibling); err == nil && st.Mode().IsRegular() {
-			return sibling, true
-		}
-	}
-	return logs.Resolve(id, "", true)
-}
+// this one, in its project, among the agents of any of its sessions, or
+// anywhere a session id is looked for (logs.Named).
+func (r *renderer) locate(id string) (string, bool) { return logs.Named(r.path, id) }
 
 // sessionIDs are the ids a document's "- session:" lines name, each once,
 // in order.

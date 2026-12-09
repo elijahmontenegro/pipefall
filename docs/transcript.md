@@ -28,7 +28,8 @@ It writes two files, named for the session's title, into `~/Documents`:
   for anything the transcript leaves out.
 
 A session is named by its id, the start of one, or the path to its `.jsonl` file.
-Several render as one transcript, oldest first. A claude.ai conversation exported
+A subagent is named the same way, by its `agent-...` id, whichever session started
+it. Several render as one transcript, oldest first. A claude.ai conversation exported
 as `.jsonl`, in `~/Downloads` or the folder `CLAUDE_EXPORTS` names, renders by its
 name.
 
