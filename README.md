@@ -7,8 +7,9 @@ Keeps Claude Code work going when a context runs out.
 When a subagent's context window fills, it stops. The session that started it
 then briefs the next one: instructions, and its own summary of what the last one
 did. When a session's own context window fills, Claude Code compacts it into a
-summary. Either way, what carries forward is a summary: second-hand, and only
-what someone chose to keep.
+summary. Either way, what carries forward is a summary, holding only what its
+writer kept: the session, briefing second-hand from what the last agent reported,
+or Claude, cutting a whole session down to a page.
 
 Pipefall carries forward the record itself. The next subagent starts with its
 predecessors' own words — what they tried, found and decided, and how they
