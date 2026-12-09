@@ -1,8 +1,10 @@
 // Package standing decides whether this binary does the work of an event.
-// pipefall is registered twice, as the plugin and in the user's own settings,
-// and both registrations fire on every event: the first to claim an event
-// does it, and the other's parts exit silently. The settings side also reads
-// Claude Code's own records, and stands down wherever the plugin is off.
+// More than one registration of pipefall can fire on one event: its installed
+// program's entries in the user's settings, an organisation's entries in
+// managed settings, and, until it is updated, a plugin of an earlier version
+// whose own file still holds every hook. The first to claim an event does it,
+// and the others' parts exit silently. Each reads Claude Code's own records,
+// and stands down wherever pipefall is off.
 package standing
 
 import (
@@ -50,9 +52,17 @@ type Records struct {
 	SkillHidden  []string // the settings that hide pipefall's skill
 
 	// Which hooks run, as Claude Code decides it from the locks above.
-	AllHooksOff  bool // disableAllHooks, in any settings: no hook runs, a plugin's included
-	ManagedHooks bool // managed allowManagedHooksOnly: only the organisation's hooks, and those of the plugins it turns on
-	PluginsOnly  bool // managed strictPluginOnlyCustomization covers hooks: plugins' hooks still run
+	AllHooksOff      bool // disableAllHooks, in any settings: the person's hooks and plugins' don't run
+	AllHooksOffByOrg bool // ... in managed settings: the organisation's own don't run either
+	ManagedHooks     bool // managed allowManagedHooksOnly: only the organisation's hooks, and those of the plugins it turns on
+	PluginsOnly      bool // managed strictPluginOnlyCustomization covers hooks: plugins' and the organisation's still run
+
+	// ManagedEntries is how many of pipefall's entries the organisation's
+	// managed settings hold (`pipefall hooks --managed`): those that run
+	// `handover` or `restore`. ManagedMatcher is the matcher of their
+	// SubagentStart entries.
+	ManagedEntries int
+	ManagedMatcher string
 }
 
 // Scope is one settings file, its name, and whether an organisation
@@ -128,6 +138,12 @@ func Read(project string) Records {
 			StrictPluginOnly  json.RawMessage `json:"strictPluginOnlyCustomization"`
 			KnownMarketplaces json.RawMessage `json:"strictKnownMarketplaces"`
 			SkillOverrides    map[string]any  `json:"skillOverrides"`
+			Hooks             map[string][]struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Args []string `json:"args"`
+				} `json:"hooks"`
+			} `json:"hooks"`
 		}
 		if json.Unmarshal(data, &settings) != nil {
 			continue
@@ -149,8 +165,22 @@ func Read(project string) Records {
 		if settings.DisableAllHooks {
 			r.HooksLocked = append(r.HooksLocked, "disableAllHooks in "+s.Name)
 			r.AllHooksOff = true
+			r.AllHooksOffByOrg = r.AllHooksOffByOrg || managed
 		}
 		if managed {
+			for event, groups := range settings.Hooks {
+				for _, g := range groups {
+					for _, h := range g.Hooks {
+						if len(h.Args) == 0 || h.Args[0] != "handover" && h.Args[0] != "restore" {
+							continue
+						}
+						r.ManagedEntries++
+						if event == "SubagentStart" && h.Args[0] == "handover" {
+							r.ManagedMatcher = g.Matcher
+						}
+					}
+				}
+			}
 			if settings.ManagedHooksOnly {
 				r.HooksLocked = append(r.HooksLocked, "allowManagedHooksOnly in "+s.Name)
 				r.ManagedHooks = true

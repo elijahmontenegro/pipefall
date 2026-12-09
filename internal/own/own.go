@@ -6,7 +6,7 @@
 //	<home>/pipefall/
 //	  bin/<version>/pipefall[.exe]   what the settings hooks run
 //	  pipefall[.exe]                 the current version, to run by hand
-//	  state/                         shared by the plugin and the settings hooks
+//	  state/                         shared by every registration: claims, renderings, charges
 //	  skills/pipefall/               the skills' text, whatever the skills folder allows
 //	  skills/transcript/
 //	  backups/                       settings.json as it was before each change
@@ -27,10 +27,10 @@ import (
 // Dir is pipefall's own folder.
 func Dir() string { return filepath.Join(claude.Home(), "pipefall") }
 
-// State is the folder both registrations keep their state in.
+// State is the folder every registration keeps its state in.
 // PIPEFALL_STATE puts it elsewhere, for the tools that replay real events in
 // a scratch folder; settings' env reaches every hook, so even set there it
-// stays one folder for both registrations.
+// stays one folder for every registration.
 func State() string {
 	if v := os.Getenv("PIPEFALL_STATE"); v != "" {
 		return filepath.Clean(v)

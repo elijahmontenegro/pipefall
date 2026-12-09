@@ -55,7 +55,7 @@ flowchart LR
    ---
    ```
 
-   Claude Code reads a new subagent when a session starts, so start one.
+   Pipefall adds a new charge to its hooks when a session starts, so start one.
 
 3. That's all. When a builder's context window fills and you start another
    builder, it picks up where the last one left off. Claude checks each start for
@@ -163,6 +163,7 @@ The first is for macOS and Linux, the second for Windows. A direct install puts
 | `pipefall transcript [SESSION]` | Writes a session out as a transcript: [its options](docs/transcript.md) |
 | `pipefall update` | Updates pipefall now |
 | `pipefall install`, `pipefall uninstall` | Installs pipefall's program from this binary, or takes out everything pipefall put in |
+| `pipefall hooks --managed` | For an organisation: the hook entries to add to its managed settings, as the part on organisations below says |
 | `pipefall version` | Says which version this is |
 
 ### How do I know it worked?
@@ -222,10 +223,10 @@ Subagents are skipped (a charge's agents get their handover instead), and so are
 What an agent held is what its last reply was given, by the usage Claude Code
 records. Where an agent or a session held less than 200,000 tokens, the smallest
 context window of current Claude models, the share is of 200,000: one that
-finished early held little, though the next has room. A part is about 2,250
-tokens: a handover has room for 40, a restore for 64. Where no usage is recorded,
-a handover takes as many parts as it has room for. An invalid share (not above 0
-and at most 1) counts as the default, with a line in pipefall's `errors.log`.
+finished early held little, though the next has room. Where no usage is recorded,
+the share is of 200,000 too. A part is about 2,250 tokens, and a handover or a
+restore has room for 64: about 144,000 tokens. An invalid share (not above 0 and
+at most 1) counts as the default, with a line in pipefall's `errors.log`.
 
 ## How does pipefall update?
 
@@ -283,10 +284,9 @@ Each checks the signed list of releases and the binary's checksum, then runs
 `PIPEFALL_VERSION` picks the release: `latest`, `stable`, or a version such as
 `0.3.0`.
 
-The plugin's first start installs that same program, with hook entries in your
-`settings.json`, so pipefall works wherever your own settings' hooks run. Both
-fire on every event; the first to claim it does the work, and off means off for
-both.
+The plugin works the same way. Its one hook, at a session's start, installs that
+same program and puts its hook entries in your `settings.json`, and those do the
+work. So pipefall works wherever your own settings' hooks run.
 
 To allow pipefall in an organisation, add its marketplace to the allowlist in
 your managed settings:
@@ -312,12 +312,30 @@ To switch it on for everyone, register the marketplace and turn the plugin on:
 }
 ```
 
+Some settings lock the hooks in people's own settings, and with them
+pipefall's:
+
 | Under | Pipefall |
 | --- | --- |
-| `allowManagedHooksOnly` | Runs only where you switch it on, as above |
-| `strictPluginOnlyCustomization` over hooks | Runs as a plugin where its source is allowed |
+| `allowManagedHooksOnly` | Runs from your managed settings, as below |
+| `strictPluginOnlyCustomization` over hooks | Runs from your managed settings, as below |
 | `strictPluginOnlyCustomization` over skills | Runs, but the `/pipefall` skill doesn't load; Claude is told where its text is |
-| `disableAllHooks` | Can't run |
+| `disableAllHooks` in managed settings | Can't run |
+| `disableAllHooks` anywhere else | Runs from your managed settings, as below |
+
+Hooks in managed settings still run under all of these, unless managed settings
+themselves set `disableAllHooks`. Install pipefall on each machine with the
+one-line install, which puts `pipefall` on the PATH. Then add the entries this
+prints to your managed settings:
+
+```
+pipefall hooks --managed --charges builder,reviewer
+```
+
+`--charges` names the charges whose agents' starts run pipefall. Without it, every
+agent's start does, at a cost of 64 short-lived processes each. `--command` names
+the program the entries run, if it isn't `pipefall` on the PATH. These entries
+don't update pipefall: install the version you want.
 
 Your managed update settings apply to pipefall too. `pipefall status` says which
 of these hold on a machine.
@@ -332,10 +350,10 @@ wherever `CLAUDE_CONFIG_DIR` points.
 | What | Where |
 | --- | --- |
 | Its own folder | `~/.claude/pipefall/`: its program, the handovers and restores it writes, its working files, and a copy of `settings.json` before each change |
-| Its hooks | 106 entries in `~/.claude/settings.json` |
+| Its hooks | One in the plugin, at a session's start. In `~/.claude/settings.json`: 64 for each start of an agent of a charge, which name the charges (an agent that isn't one starts none), 65 for a compaction and 1 for a session's start |
 | Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` if no skill of yours has that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
-| What it reads | Claude Code's session logs, subagent definitions and memory indexes, plugin records, and settings at every scope |
+| What it reads | Claude Code's session logs, subagent definitions and memory indexes, plugin records, and settings at every scope; when it installs or updates, the list of projects in Claude Code's `.claude.json`, to find their charges |
 | `pipefall transcript` | Writes where you tell it, `~/Documents` by default |
 
 It never writes in a project: a charge's definition and memory are the project's own.
@@ -347,13 +365,17 @@ network use is the daily check for a release, and `pipefall update`: plain
 downloads from this repository's releases. A handover or a restore never touches
 the network.
 
-**What does it cost in context?** About a quarter of what the agent before held,
-or of 200,000 tokens if it held less, and at most 40 parts, about 90,000 tokens.
-An agent that stopped at 600,000 tokens in a 1M context window passes on up to
-90,000; one that stopped at 160,000 in a 200K window, or finished its task at
-40,000, passes on up to 50,000. A restore takes about a quarter of what the
+**What does it cost?** In context, about a quarter of what the agent before
+held, or of 200,000 tokens if it held less, and at most 64 parts, about 144,000
+tokens. An agent that stopped at 600,000 tokens in a 1M context window passes on
+up to 144,000; one that stopped at 160,000 in a 200K window, or finished its task
+at 40,000, passes on up to 50,000. A restore takes about a quarter of what the
 session held, or of 200,000. `pipefall-share` in a charge's definition changes
 the quarter.
+
+In processes, an agent that isn't a charge starts none. An agent of a charge
+starts 64, which are done in about a quarter of a second when there's nothing to
+hand over. A compaction starts 65, and a session's start one or two.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts, `pipefall
 check` after, and the handover itself in `~/.claude/pipefall/state/`, one folder

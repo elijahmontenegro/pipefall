@@ -218,7 +218,8 @@ func (r *run) begin(in input, event string) bool {
 		return false
 	}
 	if !r.detached {
-		// Both registrations run this; the one that claims the event does it.
+		// Every registration that fires runs this; the one that claims the
+		// event does it.
 		key := map[string]string{"PreCompact": "prepare-", "SessionStart": "restore-"}[event] + r.session
 		project := os.Getenv("CLAUDE_PROJECT_DIR")
 		if project == "" {

@@ -7,6 +7,13 @@
 // It renders through the hook's own code into the hook's own folder, so the
 // hook reuses the rendering as long as the previous agent's log does not change
 // before the start.
+//
+// First it brings pipefall's settings entries up to date with the charges
+// there are (register.Refresh), as a session's start does: a charge made in
+// the middle of a session is named in them before its next agent starts, and
+// Claude Code takes changed entries up within the session. Where the entries
+// still don't name the charge, it says so: that agent would start with
+// nothing.
 package next
 
 import (
@@ -15,12 +22,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
+	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/register"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
@@ -54,6 +64,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			name, filepath.Join(project, ".claude", "agents"), filepath.Join(claude.Home(), "agents"))
 		return 1
 	}
+	entries(stdout, name, project)
 	projectFolder := claude.SessionsFolder(project)
 	log := charge.PreviousLog(projectFolder, name, "")
 	if log == "" {
@@ -98,6 +109,23 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  %s\n", line)
 	}
 	return 0
+}
+
+// entries brings the settings entries up to date, and says what they do for
+// the charge's agents' starts when that is not plainly that they hand over.
+func entries(stdout io.Writer, name, project string) {
+	before := register.ReadEntries()
+	refreshed := register.Refresh(project)
+	after := register.ReadEntries()
+	named := after.Every || slices.Contains(after.Charges, name)
+	switch {
+	case named && !before.Every && !slices.Contains(before.Charges, name):
+		fmt.Fprintf(stdout, "hook entries: they name %s now, in %s; Claude Code takes them up in this session\n", name, own.Settings())
+	case !named && refreshed != nil:
+		fmt.Fprintf(stdout, "hook entries: they don't name %s, so its agents start with nothing; bringing them up to date failed: %v\n", name, refreshed)
+	case !named:
+		fmt.Fprintf(stdout, "hook entries: they don't name %s, so its agents start with nothing; `pipefall status` says why\n", name)
+	}
 }
 
 // runes is the first n characters of s.

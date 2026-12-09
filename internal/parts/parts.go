@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	// Count is how many parts a handover has room for: one hook entry each.
-	Count = 40
+	// Count is how many parts a handover has room for: one hook entry each,
+	// as many as a restore's (about 144,000 tokens). Only a charge's agent
+	// starts run them, so the ceiling costs nothing elsewhere.
+	Count = 64
 
 	// Cap is how much of one hook's additionalContext Claude Code inserts
 	// whole, in UTF-16 units, as JavaScript counts a string's length. Beyond
@@ -41,7 +43,7 @@ const (
 	// earlier hook's 250 ms ran for weeks with no part out of order. A
 	// handover's or a restore's parts go in about one AfterExit apart once
 	// their text is ready, so it sets their floor: (parts - 1) x AfterExit,
-	// 3 s for 13 parts, about 10 s for 40. The hooks' timeouts allow for it
+	// 3 s for 13 parts, about 16 s for 64. The hooks' timeouts allow for it
 	// (internal/hooks).
 	AfterExit = 250 * time.Millisecond
 

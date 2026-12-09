@@ -161,13 +161,14 @@ func tryLock(path string) (func(), error) {
 const staleLock = 30 * time.Second
 
 // Works reports whether this binary does the work of an event in a project:
-// pipefall's own copy stands down wherever the plugin is off (Records.Off),
-// and then the first registration to claim the event does it.
+// it stands down wherever pipefall is off (Records.Off), and then the first
+// registration to claim the event does it. Every registration that does an
+// event's work is pipefall's installed program or an organisation's, which
+// Claude Code runs whether or not the plugin is on, so each looks: the plugin's
+// own file holds only the upkeep.
 func Works(project, key string, window time.Duration) (bool, error) {
-	if own.IsOwn() {
-		if Read(project).Off() != "" {
-			return false, nil
-		}
+	if Read(project).Off() != "" {
+		return false, nil
 	}
 	return Claim(key, window)
 }

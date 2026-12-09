@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -253,6 +254,39 @@ func (p *Project) Agent(id, agentType string, replied bool, meta []byte, age tim
 	return log
 }
 
+// exactOnly is the characters of a matcher Claude Code compares as exact
+// strings rather than as a regular expression.
+var exactOnly = regexp.MustCompile(`^[A-Za-z0-9_\-, |]*$`)
+
+// Fires reports whether Claude Code runs a hook group with this matcher for
+// an event whose value (for SubagentStart, the agent's type) is value, by the
+// rule its hooks reference gives ("Matcher patterns"):
+//   - "*", "" or no matcher: every value;
+//   - only letters, digits, `_`, `-`, spaces, `,` and `|`: an exact string,
+//     or a list of exact strings separated by `|` or `,`, with optional
+//     surrounding whitespace;
+//   - any other character: a JavaScript regular expression, tested with
+//     RegExp.prototype.test, which succeeds on a match anywhere in the value.
+//
+// Go's regexp stands in for JavaScript's, which agrees with it on what
+// pipefall's matchers hold: escaped characters, an alternation in a group,
+// and ^ and $ with no multiline flag.
+func Fires(matcher, value string) bool {
+	switch {
+	case matcher == "*" || matcher == "":
+		return true
+	case exactOnly.MatchString(matcher):
+		for _, name := range strings.FieldsFunc(matcher, func(r rune) bool { return r == '|' || r == ',' }) {
+			if strings.TrimSpace(name) == value {
+				return true
+			}
+		}
+		return false
+	}
+	re, err := regexp.Compile(matcher)
+	return err == nil && re.MatchString(value)
+}
+
 // Usage is a made-up reply whose usage says it was given held tokens (most
 // of them read from the cache) and wrote a few: a record for Agent.
 func Usage(held int64) map[string]any {
@@ -295,9 +329,11 @@ func Line(shape, logName string, n int) string {
 	return fmt.Sprintf("%s %05d", shape, n)
 }
 
-// Transcript renders as charge.Transcript does, `<log> --last N -o <file>` or
-// `<log> -o <folder>/`: the stand-in while PIPEFALL_TEST_STANDIN is 1, else
-// pipefall's own renderer.
+// Transcript renders as charge.Transcript does, `<log> --last N --cap 0 -o
+// <file>` (a handover's, uncapped for its budget to size) or `<log> -o
+// <folder>/` (a restore's): the stand-in while PIPEFALL_TEST_STANDIN is 1,
+// else pipefall's own renderer. The stand-in takes no other arguments, so a
+// handover rendered any other way fails its tests.
 func Transcript(args ...string) (transcript.Written, error) {
 	if os.Getenv("PIPEFALL_TEST_STANDIN") != "1" {
 		return transcript.Render(args...)
@@ -308,8 +344,8 @@ func Transcript(args ...string) (transcript.Written, error) {
 	switch {
 	case len(args) == 3 && args[1] == "-o":
 		return standInFolder(args[0], args[2])
-	case len(args) == 5 && args[1] == "--last" && args[3] == "-o":
-		return standInFile(args[0], args[2], args[4])
+	case len(args) == 7 && args[1] == "--last" && args[3] == "--cap" && args[4] == "0" && args[5] == "-o":
+		return standInFile(args[0], args[2], args[6])
 	}
 	return transcript.Written{}, fmt.Errorf("the stand-in does not take %q", args)
 }

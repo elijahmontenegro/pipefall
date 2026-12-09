@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/health"
+	"github.com/elijahmontenegro/pipefall/internal/hooks"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/release"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
@@ -18,8 +20,10 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/update"
 )
 
-// Upkeep is the SessionStart hook at a session's start, in both
-// registrations, and returns its exit status: always 0.
+// Upkeep is the SessionStart hook at a session's start, the plugin's one
+// entry and one of the own copy's, and returns its exit status: always 0.
+//   - Either way, it records the charges the session's project defines, and
+//     brings the settings entries' list of charges up to date (Refresh).
 //   - Run by the plugin, it installs or refreshes the own copy from the
 //     plugin's binary, never over a newer one.
 //   - Run by the own copy, it removes pipefall when the plugin is uninstalled
@@ -67,6 +71,9 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 			return 0
 		}
 		rec = watch(rec)
+		if err := Refresh(project); err != nil {
+			note("upkeep: the charges", err)
+		}
 		if rec.Version == release.Version && len(records.SkillsLocked) == 0 {
 			if chargeSkill.missing() {
 				var made []string
@@ -96,6 +103,10 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 		res, err := Install(own.Self(), release.Version, how, false)
 		if err != nil {
 			note("upkeep", err)
+		}
+		// After the install, which makes pipefall's folder: the lock is there.
+		if err := Refresh(project); err != nil {
+			note("upkeep: the charges", err)
 		}
 		skillsErr = res.SkillsError
 	}
@@ -161,7 +172,7 @@ func noteMade(dirs []string) {
 	if len(dirs) == 0 {
 		return
 	}
-	unlock, err := standing.Lock(filepath.Join(own.Dir(), "install.lock"))
+	unlock, err := standing.Lock(installLock())
 	if err != nil {
 		note("upkeep", err)
 		return
@@ -184,34 +195,6 @@ func note(what string, err error) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "%s %s, then\n%v\n\n", time.Now().UTC().Format(time.RFC3339), what, err)
-}
-
-// ownEntries counts pipefall's own entries in the user's settings, by event.
-func ownEntries() (map[string]int, int) {
-	counts, total := map[string]int{}, 0
-	data, err := os.ReadFile(own.Settings())
-	if err != nil {
-		return counts, 0
-	}
-	var file struct {
-		Hooks map[string][]struct {
-			Hooks []struct {
-				Command string `json:"command"`
-			} `json:"hooks"`
-		} `json:"hooks"`
-	}
-	json.Unmarshal(data, &file)
-	for event, groups := range file.Hooks {
-		for _, g := range groups {
-			for _, h := range g.Hooks {
-				if own.Mine(h.Command) {
-					counts[event]++
-					total++
-				}
-			}
-		}
-	}
-	return counts, total
 }
 
 // Status writes which registration does the work in a project, and why,
@@ -250,12 +233,33 @@ func Status(project string, w io.Writer) int {
 	} else {
 		fmt.Fprintf(w, "own copy: not installed (%s)\n", own.Dir())
 	}
-	counts, total := ownEntries()
-	if total > 0 {
+	e := ReadEntries()
+	if e.Total > 0 {
 		fmt.Fprintf(w, "settings entries in %s: %d (SubagentStart %d, SessionStart %d, PreCompact %d)\n",
-			own.Settings(), total, counts["SubagentStart"], counts["SessionStart"], counts["PreCompact"])
+			own.Settings(), e.Total, e.Count["SubagentStart"], e.Count["SessionStart"], e.Count["PreCompact"])
+		switch {
+		case e.Every:
+			fmt.Fprintln(w, "  agent starts: every one runs pipefall, as an earlier version laid the entries out; the next session's start names only the charges")
+		case len(e.Charges) > 0:
+			fmt.Fprintf(w, "  agent starts: only the charges' run pipefall: %s\n", strings.Join(e.Charges, ", "))
+		default:
+			fmt.Fprintln(w, "  agent starts: none runs pipefall, as no subagent's definition says `pipefall: true`")
+		}
+		if known := KnownCharges(project); !e.Every && !slices.Equal(known, e.Charges) {
+			fmt.Fprintf(w, "  charges there are now: %s; the entries name them at the next session's start, or with `pipefall next CHARGE`\n",
+				orNone(known))
+		}
 	} else {
 		fmt.Fprintf(w, "settings entries in %s: none\n", own.Settings())
+	}
+	if records.ManagedEntries > 0 {
+		starts := "every one runs pipefall"
+		if names, ok := hooks.Named(records.ManagedMatcher); ok {
+			starts = "only the charges' run pipefall: " + strings.Join(names, ", ")
+		} else if m := records.ManagedMatcher; m != "" && m != "*" {
+			starts = "those matching " + m + " run pipefall"
+		}
+		fmt.Fprintf(w, "managed entries: %d, put there by the organisation; agent starts: %s\n", records.ManagedEntries, starts)
 	}
 	if records.Installed {
 		fmt.Fprintf(w, "plugin: installed: %s\n", strings.Join(records.Installs, "; "))
@@ -296,7 +300,7 @@ func Status(project string, w io.Writer) int {
 	default:
 		fmt.Fprintf(w, "  the transcript skill: in %s\n", own.TranscriptSkills())
 	}
-	fmt.Fprintf(w, "does the work here: %s\n", verdict(records, total > 0))
+	fmt.Fprintf(w, "does the work here: %s\n", verdict(records, e.Total > 0))
 	updates(project, w)
 	return 0
 }
@@ -333,42 +337,47 @@ func updates(project string, w io.Writer) {
 	}
 }
 
+// orNone is a list of names, or "none".
+func orNone(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
+}
+
+// verdict says which entries do pipefall's work in a project: those in the
+// person's settings, the organisation's in managed settings, or none, and
+// why. The plugin's own entry only installs; it does no work of an event.
 func verdict(r standing.Records, entries bool) string {
+	managed := r.ManagedEntries > 0
+	locked := r.ManagedHooks || r.PluginsOnly
 	switch {
 	case r.BlockedByOrg:
 		return "nothing: the organisation turns pipefall off by name"
 	case len(r.Disabled) > 0:
 		return "nothing: pipefall is turned off in " + strings.Join(r.Disabled, ", ")
+	case r.AllHooksOffByOrg:
+		return "nothing: disableAllHooks in managed settings turns off every hook, the organisation's own included"
+	case managed && (locked || r.AllHooksOff):
+		return "the organisation's entries in managed settings: hooks from your own settings are locked here, the organisation's are not"
 	case r.AllHooksOff:
-		return "nothing: disableAllHooks turns off every hook here, a plugin's included"
-	case r.ManagedHooks && r.EnabledByOrg && r.InstalledFor:
-		return "the plugin's hooks: the organisation turns the plugin on, which exempts it from the hook lock"
-	case r.ManagedHooks && r.EnabledByOrg:
-		return "the plugin's hooks, once Claude Code installs the plugin the organisation turns on, at a session's start"
-	case r.ManagedHooks:
-		return "nothing: only the organisation's own hooks run here. Only an administrator can turn pipefall on: a " +
-			"plugin the organisation turns on in its managed settings is exempt from the lock"
-	case r.PluginsOnly && r.InstalledFor && r.Marketplaces:
-		return "the plugin's hooks, if the organisation's marketplace policy lets the plugin load: hooks from your " +
-			"own settings are locked here, a plugin's are not"
-	case r.PluginsOnly && r.InstalledFor:
-		return "the plugin's hooks: hooks from your own settings are locked here, a plugin's are not"
-	case r.PluginsOnly && r.Marketplaces:
-		return "nothing: hooks from your own settings are locked here. A plugin's would run, if the organisation's " +
-			"marketplace policy allows pipefall's: claude plugin install pipefall@pipefall"
-	case r.PluginsOnly:
-		return "nothing: hooks from your own settings are locked here. A plugin's would run: claude plugin install pipefall@pipefall"
+		return "nothing: disableAllHooks turns off your own hooks and plugins' here. An administrator's entries in managed " +
+			"settings would still run: `pipefall hooks --managed` prints them"
+	case locked:
+		return "nothing: hooks from your own settings are locked here, and the plugin's one entry only installs. An " +
+			"administrator can run pipefall from managed settings: `pipefall hooks --managed` prints the entries"
+	case r.Off() != "":
+		return "nothing: " + r.Off()
+	case managed && entries:
+		return "the entries in your settings and the organisation's in managed settings both fire: the first to claim " +
+			"each event does it, and the other stands down"
+	case managed:
+		return "the organisation's entries in managed settings"
 	case !entries && !r.Installed:
 		return "nothing: pipefall isn't installed"
 	case !entries:
-		return "the plugin's hooks; the settings registration goes in at the plugin's next session start, or with `pipefall install`"
-	case r.Off() != "":
-		return "nothing: " + r.Off()
-	case !r.Installed:
-		return "the settings hooks, pipefall's own copy"
-	case r.Marketplaces:
-		return "the settings hooks if the organisation's marketplace policy blocks the plugin; otherwise whichever " +
-			"registration claims each event first"
+		return "nothing yet: the plugin puts pipefall's program and its settings entries in at its next session start, " +
+			"or `pipefall install` does now"
 	}
-	return "whichever registration claims each event first: the plugin's hooks and the settings hooks both fire, and the other stands down"
+	return "the entries in your settings, which run pipefall's installed program"
 }

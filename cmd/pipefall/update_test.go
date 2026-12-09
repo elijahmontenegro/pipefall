@@ -225,7 +225,7 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 		t.Fatalf("the plugin's first run: %d %q", code, out)
 	}
 	old, v030 := own.Binary("0.2.0"), own.Binary("0.3.0")
-	r.entries(hooks.For(own.Command(old)), "after the plugin's first run")
+	r.entries(hooks.For(own.Command(old), nil), "after the plugin's first run")
 
 	// 0.3.0 goes in on trial, its upkeep entry still running 0.2.0.
 	r.publish("0.3.0", "good")
@@ -235,7 +235,7 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 	if rec := r.record(); rec.Version != "0.3.0" || rec.Previous != "0.2.0" || rec.OnTrial == nil {
 		t.Fatalf("the record after the update: %+v", rec)
 	}
-	r.entries(hooks.Watched(own.Command(v030), own.Command(old)), "0.3.0 on trial")
+	r.entries(hooks.Watched(own.Command(v030), own.Command(old), nil), "0.3.0 on trial")
 
 	// Its real runs end well; a day on, 0.2.0's upkeep hands over.
 	for i := 0; i < 10; i++ {
@@ -252,7 +252,7 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 	if rec := r.record(); rec.OnTrial != nil || rec.Version != "0.3.0" || rec.Previous != "0.2.0" {
 		t.Fatalf("after 0.3.0 proved itself: %+v", rec)
 	}
-	r.entries(hooks.For(own.Command(v030)), "0.3.0 proven")
+	r.entries(hooks.For(own.Command(v030), nil), "0.3.0 proven")
 	if _, err := os.Stat(old); err != nil {
 		t.Error("the version before went as soon as the new one was proven")
 	}
@@ -264,7 +264,7 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 		if out, code := r.pipefall(v030, "", "update"); code != 0 || !strings.Contains(out, c.version+" is installed, on trial") {
 			t.Fatalf("pipefall update to %s: %d %s", c.version, code, out)
 		}
-		r.entries(hooks.Watched(own.Command(bin), own.Command(v030)), c.version+" on trial")
+		r.entries(hooks.Watched(own.Command(bin), own.Command(v030), nil), c.version+" on trial")
 		out, code := r.pipefall(bin, agentStart, "handover", "--part", "1", "--parts", "40")
 		if c.role == "panics" && (code != 0 || out != "") {
 			t.Errorf("%s panicking still exits 0 and prints nothing: %d %q", c.version, code, out)
@@ -276,7 +276,7 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 		if rec := r.record(); rec.Version != "0.3.0" || rec.OnTrial != nil {
 			t.Fatalf("after %s failed, 0.3.0's upkeep should have switched back: %+v", c.version, rec)
 		}
-		r.entries(hooks.For(own.Command(v030)), "switched back from "+c.version)
+		r.entries(hooks.For(own.Command(v030), nil), "switched back from "+c.version)
 		if why := update.Bad()[c.version]; !strings.Contains(why, c.why) {
 			t.Errorf("%s is noted bad as %q", c.version, why)
 		}
@@ -293,7 +293,7 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 	if out, code := r.pipefall(v030, "", "update"); code != 1 || !strings.Contains(out, "failed its first run here") {
 		t.Errorf("a release whose first run fails: %d %s", code, out)
 	}
-	r.entries(hooks.For(own.Command(v030)), "after 0.3.3's first run failed")
+	r.entries(hooks.For(own.Command(v030), nil), "after 0.3.3's first run failed")
 
 	// DISABLE_UPDATES turns off `pipefall update` as well.
 	t.Setenv("DISABLE_UPDATES", "true")

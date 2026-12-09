@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,39 @@ func Home() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".claude")
+}
+
+// Config is Claude Code's own record of the person's settings and projects:
+// .claude.json in CLAUDE_CONFIG_DIR when that is set, else beside ~/.claude.
+func Config() string {
+	if configured := os.Getenv("CLAUDE_CONFIG_DIR"); configured != "" {
+		return filepath.Join(filepath.Clean(configured), ".claude.json")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude.json")
+}
+
+// Projects is the folders Claude Code has run in, as its record lists them,
+// each once.
+func Projects() []string {
+	data, err := os.ReadFile(Config())
+	if err != nil {
+		return nil
+	}
+	var config struct {
+		Projects map[string]json.RawMessage `json:"projects"`
+	}
+	if json.Unmarshal(data, &config) != nil {
+		return nil
+	}
+	var folders []string
+	for key := range config.Projects {
+		if key != "" {
+			folders = append(folders, filepath.Clean(filepath.FromSlash(key)))
+		}
+	}
+	SortPaths(folders)
+	return slices.Compact(folders)
 }
 
 // ProjectKey is the name Claude Code gives a project's folder of sessions, as

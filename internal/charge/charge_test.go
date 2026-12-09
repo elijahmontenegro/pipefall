@@ -362,9 +362,10 @@ func TestADefinitionCanSetTheShare(t *testing.T) {
 	}
 }
 
-// TestWithNoUsageTheHandoverIsAsBefore: where the agent before's log records
-// no usage, nothing is measured: as many parts go in as there are entries.
-func TestWithNoUsageTheHandoverIsAsBefore(t *testing.T) {
+// TestWithNoUsageTheBudgetIsAShareOfTheFloor: where the agent before's log
+// records no usage, it counts as holding less than the floor: the smallest
+// context window, whose share fits any agent.
+func TestWithNoUsageTheBudgetIsAShareOfTheFloor(t *testing.T) {
 	p := fixture.New(t, 10)
 	p.Setenv()
 	p.Define("builder", "", "")
@@ -373,16 +374,17 @@ func TestWithNoUsageTheHandoverIsAsBefore(t *testing.T) {
 	log := p.Agent("quiet", "builder", true, nil, 0, synthetic)
 	c := Find("builder", p.Project)
 	b := budgetOf(t, c, log)
-	if b.Held != 0 || b.Tokens() != 0 {
-		t.Fatalf("budget: %+v", b)
+	if b.Held != 0 || b.Tokens() != parts.Floor/4 {
+		t.Fatalf("budget: %+v, %d tokens", b, b.Tokens())
 	}
 	for _, lines := range []int{300, 5000} {
 		pieces := document(lines)
-		if got, want := b.Count(pieces, parts.Count, "a.md"), min(len(pieces), parts.Count); got != want {
-			t.Errorf("%d pieces: %d go in, want %d", len(pieces), got, want)
+		want := parts.Fit(pieces, parts.Count, parts.Floor/4*parts.CharsPerToken, parts.Label, "a.md")
+		if got := b.Count(pieces, parts.Count, "a.md"); got != want || lines == 5000 && got >= len(pieces) {
+			t.Errorf("%d pieces: %d go in, want %d, fewer than all", len(pieces), got, want)
 		}
 	}
-	if got := b.Says(c, log); got != "none: no reply in agent-quiet.jsonl records its usage, so up to 40 parts go in" {
+	if got := b.Says(c, log); got != "about 50,000 tokens, a quarter of 200,000 tokens, since no reply in agent-quiet.jsonl records its usage" {
 		t.Errorf("Says: %q", got)
 	}
 }

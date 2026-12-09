@@ -18,7 +18,7 @@ func mine(command string) bool {
 }
 
 func want() *hooks.Events {
-	e := hooks.For(ownBin)
+	e := hooks.For(ownBin, []string{"builder"})
 	return &e
 }
 
@@ -181,7 +181,7 @@ func TestALaterVersionKeepsWhatTheFirstMade(t *testing.T) {
 	os.WriteFile(path, []byte(userFile), 0o644)
 	update(t, path, want())
 	first := made[path]
-	later := hooks.For("/home/someone/.claude/pipefall/bin/0.3.0/pipefall")
+	later := hooks.For("/home/someone/.claude/pipefall/bin/0.3.0/pipefall", []string{"builder"})
 	if !update(t, path, &later) {
 		t.Fatal("moving to another binary wrote nothing")
 	}

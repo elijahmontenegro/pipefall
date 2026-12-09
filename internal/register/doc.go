@@ -1,12 +1,14 @@
-// Package register keeps pipefall registered twice, as the plugin and in the
-// user's own settings. (Which one does the work is internal/standing's.)
+// Package register installs pipefall's own copy and keeps its hook entries in
+// the user's settings, which do pipefall's work. (Which registration does the
+// work of an event, where more than one fires, is internal/standing's.)
 //
-// The plugin's first run installs pipefall's own copy: a versioned binary in
-// pipefall's own folder, its hook entries in the user's settings.json, and
-// its two skills in the user's skills folder: /pipefall, and /transcript
-// where no other skill holds that name. From then on both registrations
-// fire on every event; the first to claim an event does it, and the other's
-// parts exit silently. The settings side reads Claude Code's own records and
-// stands down wherever the plugin is turned off; when the plugin is
-// uninstalled, and pipefall wasn't installed directly, it removes itself.
+// The plugin's one hook, the upkeep at a session's start, installs pipefall's
+// own copy: a versioned binary in pipefall's own folder, its hook entries in
+// the user's settings.json, and its two skills in the user's skills folder:
+// /pipefall, and /transcript where no other skill holds that name. The
+// entries fire at the start of an agent of a charge, named exactly, and at a
+// compaction; the upkeep keeps the charges' names current (charges.go). The
+// own copy reads Claude Code's own records and stands down wherever pipefall
+// is turned off; when the plugin is uninstalled, and pipefall wasn't
+// installed directly, it removes itself.
 package register

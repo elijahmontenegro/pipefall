@@ -112,8 +112,38 @@ func TestLocksAreRead(t *testing.T) {
 	// disableAllHooks counts from any settings file, the person's own too.
 	write(t, managed, map[string]any{})
 	write(t, filepath.Join(project, ".claude", "settings.local.json"), map[string]any{"disableAllHooks": true})
-	if r := Read(project); !r.AllHooksOff || r.ManagedHooks || r.PluginsOnly {
+	if r := Read(project); !r.AllHooksOff || r.AllHooksOffByOrg || r.ManagedHooks || r.PluginsOnly {
 		t.Errorf("disableAllHooks in local settings: %+v", r)
+	}
+	// In managed settings, it stops the organisation's own hooks too.
+	write(t, managed, map[string]any{"disableAllHooks": true})
+	if r := Read(project); !r.AllHooksOff || !r.AllHooksOffByOrg {
+		t.Errorf("disableAllHooks in managed settings: %+v", r)
+	}
+}
+
+// TestTheOrganisationsEntriesAreRead: pipefall's entries in managed settings
+// (those that run handover or restore), and the agent starts they fire for;
+// the same in the person's own settings count for nothing here.
+func TestTheOrganisationsEntriesAreRead(t *testing.T) {
+	_, project, managed := scratch(t)
+	entry := func(args ...string) map[string]any {
+		return map[string]any{"type": "command", "command": "pipefall", "args": args}
+	}
+	hooks := map[string]any{
+		"SubagentStart": []any{map[string]any{"matcher": "^(builder)$",
+			"hooks": []any{entry("handover", "--part", "1", "--parts", "2"), entry("handover", "--part", "2", "--parts", "2")}}},
+		"SessionStart": []any{map[string]any{"matcher": "compact", "hooks": []any{entry("restore", "--part", "1", "--parts", "1")}},
+			map[string]any{"matcher": "startup", "hooks": []any{entry("upkeep"), map[string]any{"type": "command", "command": "notify"}}}},
+		"PreCompact": []any{map[string]any{"hooks": []any{entry("restore", "prepare")}}},
+	}
+	write(t, filepath.Join(project, ".claude", "settings.json"), map[string]any{"hooks": hooks})
+	if r := Read(project); r.ManagedEntries != 0 {
+		t.Errorf("the project's own entries were taken for the organisation's: %+v", r)
+	}
+	write(t, managed, map[string]any{"hooks": hooks})
+	if r := Read(project); r.ManagedEntries != 4 || r.ManagedMatcher != "^(builder)$" {
+		t.Errorf("the organisation's entries: %d, matcher %q", r.ManagedEntries, r.ManagedMatcher)
 	}
 }
 

@@ -14,6 +14,7 @@
 //	pipefall update                        update the own copy now
 //	pipefall uninstall                     take out everything pipefall put in
 //	pipefall status [PROJECT]              which registration does the work, and why
+//	pipefall hooks [--managed]             the hook entries, as JSON: yours, or an organisation's
 //	pipefall version                       the version, commit, Go release and platform
 //
 // `update --auto` is the daily check the upkeep starts, detached; `switch`
@@ -25,15 +26,18 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"github.com/elijahmontenegro/pipefall/internal/check"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
 	"github.com/elijahmontenegro/pipefall/internal/handover"
 	"github.com/elijahmontenegro/pipefall/internal/health"
+	"github.com/elijahmontenegro/pipefall/internal/hooks"
 	"github.com/elijahmontenegro/pipefall/internal/next"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/register"
@@ -103,6 +107,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (status int) 
 			project, _ = os.Getwd()
 		}
 		return register.Status(project, stdout)
+	case "hooks":
+		return hooksJSON(rest, stdout, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, release.String())
 		return 0
@@ -129,8 +135,66 @@ commands:
   update     update pipefall's own copy now, as Claude Code's update settings say
   uninstall  take out everything pipefall put in
   status     which registration does the work here, and why
+  hooks      the hook entries, as JSON (--managed: for an organisation's
+             managed settings)
   version    the version
 `
+
+const hooksUsage = `usage: pipefall hooks [--managed] [--charges NAME,...] [--command PATH]
+
+The hook entries that run pipefall, as the "hooks" of a settings file.
+
+  (none)       the entries its installed program keeps in your settings.json,
+               for the charges there are
+  --managed    the entries an administrator adds to managed settings, where
+               hooks from people's own settings are locked
+  --charges    the charges whose agents' starts run pipefall (with --managed,
+               by default every agent's start)
+  --command    the program the entries run (with --managed, by default
+               pipefall, found on the PATH)
+`
+
+// hooksJSON is `pipefall hooks`: the entries that run pipefall, as JSON.
+func hooksJSON(args []string, stdout, stderr io.Writer) int {
+	a, err := cli.ParseWith(args, []string{"charges", "command"}, []string{"managed"})
+	if errors.Is(err, cli.ErrHelp) {
+		fmt.Fprint(stdout, hooksUsage)
+		return 0
+	}
+	if err != nil || len(a.Positional) > 0 {
+		fmt.Fprint(stderr, hooksUsage)
+		return 1
+	}
+	_, given := a.Options["charges"]
+	var charges []string
+	for _, name := range strings.Split(a.Options["charges"], ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			charges = append(charges, name)
+		}
+	}
+	if a.Flags["managed"] {
+		command := a.Options["command"]
+		if command == "" {
+			command = "pipefall"
+		}
+		stdout.Write(hooks.Settings(hooks.Managed(command, charges)))
+		return 0
+	}
+	if !given {
+		project, _ := os.Getwd()
+		charges = register.KnownCharges(project)
+	}
+	events, ok := register.Want(charges)
+	if !ok {
+		fmt.Fprintf(stderr, "pipefall hooks: pipefall's program isn't installed in %s\n", own.Dir())
+		return 1
+	}
+	if command := a.Options["command"]; command != "" {
+		events = hooks.For(command, charges)
+	}
+	stdout.Write(hooks.Settings(events))
+	return 0
+}
 
 // install makes this binary pipefall's own copy, as the one-line installers
 // do.

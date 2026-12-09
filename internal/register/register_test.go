@@ -109,7 +109,7 @@ func installedAs(t *testing.T, version string) {
 		t.Errorf("the binary of %s: %q %v", version, data, err)
 	}
 	data, _ := os.ReadFile(own.Settings())
-	events := hooks.For(own.Command(own.Binary(version)))
+	events := hooks.For(own.Command(own.Binary(version)), KnownCharges(""))
 	if err := settings.Check(data, &events, own.Mine); err != nil {
 		t.Errorf("the settings entries: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestADirectInstallIntoACleanFolder(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	data, _ := os.ReadFile(own.Settings())
-	events := hooks.For(own.Command(own.Binary("0.2.0")))
+	events := hooks.For(own.Command(own.Binary("0.2.0")), nil)
 	if err := settings.Check(data, &events, own.Mine); err != nil {
 		t.Fatal(err)
 	}
@@ -441,43 +441,45 @@ func TestInstalledForOneProjectTheOwnCopyStaysButActsOnlyThere(t *testing.T) {
 	}
 }
 
-// TestTheVerdictFollowsWhichHooksRun: status's verdict says what Claude Code
-// runs under each lock. disableAllHooks stops a plugin's hooks too, so no one
-// can switch pipefall on there; allowManagedHooksOnly runs only the plugins
-// the organisation turns on; strictPluginOnlyCustomization locks the person's
-// own hooks and not a plugin's.
+// TestTheVerdictFollowsWhichHooksRun: status's verdict says which entries
+// Claude Code runs under each lock. The plugin's own entry only installs, so
+// under a lock on the person's hooks only an organisation's managed entries
+// do the work; disableAllHooks in managed settings stops even those.
 func TestTheVerdictFollowsWhichHooksRun(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		r    standing.Records
-		want string
+		name    string
+		r       standing.Records
+		entries bool
+		want    string
 	}{
-		{"every hook off, even turned on by the organisation",
-			standing.Records{AllHooksOff: true, EnabledByOrg: true, Installed: true, InstalledFor: true},
-			"nothing: disableAllHooks"},
-		{"managed hooks only, the plugin turned on",
-			standing.Records{ManagedHooks: true, EnabledByOrg: true, Installed: true, InstalledFor: true},
-			"the plugin's hooks: the organisation turns the plugin on"},
-		{"managed hooks only, the plugin turned on but not installed yet",
-			standing.Records{ManagedHooks: true, EnabledByOrg: true},
-			"once Claude Code installs"},
-		{"managed hooks only, the plugin installed by the person",
-			standing.Records{ManagedHooks: true, Installed: true, InstalledFor: true},
-			"Only an administrator"},
+		{"every hook off by the organisation, its entries too",
+			standing.Records{AllHooksOff: true, AllHooksOffByOrg: true, ManagedEntries: 129, Installed: true, InstalledFor: true},
+			true, "nothing: disableAllHooks in managed settings"},
+		{"the person's hooks off, the organisation's entries there",
+			standing.Records{AllHooksOff: true, ManagedEntries: 129, Installed: true}, true,
+			"the organisation's entries in managed settings"},
+		{"the person's hooks off, no entries of the organisation's",
+			standing.Records{AllHooksOff: true, Installed: true}, true, "`pipefall hooks --managed` prints them"},
+		{"managed hooks only, the plugin turned on by the organisation",
+			standing.Records{ManagedHooks: true, EnabledByOrg: true, Installed: true, InstalledFor: true}, true,
+			"the plugin's one entry only installs"},
+		{"managed hooks only, the organisation's entries there",
+			standing.Records{ManagedHooks: true, ManagedEntries: 129, Installed: true, InstalledFor: true}, true,
+			"the organisation's entries in managed settings"},
 		{"plugins only, the plugin installed",
-			standing.Records{PluginsOnly: true, Installed: true, InstalledFor: true},
-			"the plugin's hooks: hooks from your own settings are locked"},
-		{"plugins only, the plugin installed, marketplaces listed",
-			standing.Records{PluginsOnly: true, Installed: true, InstalledFor: true, Marketplaces: true},
-			"if the organisation's marketplace policy lets the plugin load"},
-		{"plugins only, the plugin installed for another project",
-			standing.Records{PluginsOnly: true, Installed: true},
-			"A plugin's would run: claude plugin install"},
-		{"plugins only, no plugin, marketplaces listed",
-			standing.Records{PluginsOnly: true, Marketplaces: true},
-			"if the organisation's marketplace policy allows pipefall's"},
+			standing.Records{PluginsOnly: true, Installed: true, InstalledFor: true}, true,
+			"An administrator can run pipefall from managed settings"},
+		{"plugins only, the organisation's entries there",
+			standing.Records{PluginsOnly: true, ManagedEntries: 129}, false, "the organisation's entries in managed settings"},
+		{"no lock, the person's entries and the organisation's",
+			standing.Records{ManagedEntries: 129, Installed: true, InstalledFor: true}, true, "the first to claim each event does it"},
+		{"no lock, the person's entries",
+			standing.Records{Installed: true, InstalledFor: true}, true, "the entries in your settings"},
+		{"no lock, the plugin installed, its first start to come",
+			standing.Records{Installed: true, InstalledFor: true}, false, "nothing yet: the plugin puts"},
+		{"nothing installed", standing.Records{}, false, "nothing: pipefall isn't installed"},
 	} {
-		if got := verdict(c.r, true); !strings.Contains(got, c.want) {
+		if got := verdict(c.r, c.entries); !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q, want it to say %q", c.name, got, c.want)
 		}
 	}

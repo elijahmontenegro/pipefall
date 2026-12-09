@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,8 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/register"
+	"github.com/elijahmontenegro/pipefall/internal/release"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
@@ -39,7 +42,7 @@ func TestNextSaysWhatTheNextAgentWillBeGiven(t *testing.T) {
 	}
 	pieces := len(parts.Cut(p.Rendering()))
 	for _, want := range []string{"previous agent: agent-old.jsonl (session session-1)\n",
-		"budget: none: no reply in agent-old.jsonl records its usage, so up to 40 parts go in\n",
+		"budget: about 50,000 tokens, a quarter of 200,000 tokens, since no reply in agent-old.jsonl records its usage\n",
 		fmt.Sprintf("parts: %d of %d go in, lines: 402, sessions: 3, transcript: agent-old-", pieces, pieces),
 		"last lines:", "  [Claude Resuming...]"} {
 		if !strings.Contains(out, want) {
@@ -52,12 +55,43 @@ func TestNextSaysWhatWillNotFit(t *testing.T) {
 	p := fixture.New(t, 5000)
 	p.Setenv()
 	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0)
+	log := p.Agent("old", "builder", true, nil, 0)
 	code, out, _ := run(t, "--project="+p.Project, "builder")
-	n := len(parts.Cut(p.Rendering()))
-	want := fmt.Sprintf("parts: 40 of %d go in (2 to %d, the oldest after the first, are left out), lines: 5002", n, n-39)
-	if code != 0 || n <= 40 || !strings.Contains(out, want) {
+	pieces := parts.Cut(p.Rendering())
+	n := len(pieces)
+	folder, _ := charge.Renderings(p.Folder, charge.DataRoot(""))
+	stem, _ := charge.RenderingStem(log, 3)
+	k := parts.Fit(pieces, parts.Count, parts.Floor/4*parts.CharsPerToken, parts.Label, filepath.Join(folder, stem+".md"))
+	want := fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 5002", k, n, n-k+1)
+	if code != 0 || k >= n || !strings.Contains(out, want) {
 		t.Errorf("exit %d, %d pieces:\n%s", code, n, out)
+	}
+}
+
+// TestNextNamesAChargeMadeSinceTheSessionStarted: with pipefall's program
+// installed, and entries that don't name a charge made since the session
+// started, `next` brings them up to date and says so, once.
+func TestNextNamesAChargeMadeSinceTheSessionStarted(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	bin := filepath.Join(t.TempDir(), "pipefall-test")
+	os.WriteFile(bin, []byte("a pipefall binary"), 0o755)
+	if _, err := register.Install(bin, release.Version, register.ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	if e := register.ReadEntries(); e.Total == 0 || e.Count["SubagentStart"] != 0 {
+		t.Fatalf("before the charge: %+v", e)
+	}
+	p.Define("builder", "", "")
+	if code, out, _ := run(t, "builder", "--project", p.Project); code != 0 ||
+		!strings.Contains(out, "hook entries: they name builder now, in ") || !strings.Contains(out, "no earlier agent of builder") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if e := register.ReadEntries(); !slices.Equal(e.Charges, []string{"builder"}) || e.Count["SubagentStart"] != parts.Count {
+		t.Errorf("after next: %+v", e)
+	}
+	if _, out, _ := run(t, "builder", "--project", p.Project); strings.Contains(out, "hook entries") {
+		t.Errorf("named already, next said:\n%s", out)
 	}
 }
 

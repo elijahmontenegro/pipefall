@@ -65,7 +65,7 @@ func Install(src, version string, how How, exact bool) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	unlock, err := standing.Lock(filepath.Join(own.Dir(), "install.lock"))
+	unlock, err := standing.Lock(installLock())
 	if err != nil {
 		return res, err
 	}
@@ -89,7 +89,7 @@ func Install(src, version string, how How, exact bool) (Result, error) {
 	if had && rec.Version != version {
 		rec.Previous, rec.OnTrial = rec.Version, nil
 	}
-	if err := activate(&rec, &res, src, version, hooks.For(own.Command(own.Binary(version)))); err != nil {
+	if err := activate(&rec, &res, src, version, hooks.For(own.Command(own.Binary(version)), scanCharges("", true))); err != nil {
 		return res, err
 	}
 	if how == Directly {
@@ -143,7 +143,7 @@ func activate(rec *own.Record, res *Result, src, version string, events hooks.Ev
 //     its binary goes.
 //   - With neither, version has proven itself: every entry runs it.
 func Switch(self, version, from, backFrom, why string) error {
-	unlock, err := standing.Lock(filepath.Join(own.Dir(), "install.lock"))
+	unlock, err := standing.Lock(installLock())
 	if err != nil {
 		return err
 	}
@@ -152,10 +152,10 @@ func Switch(self, version, from, backFrom, why string) error {
 	if !ok {
 		return errors.New("pipefall's own copy isn't installed")
 	}
-	command := own.Command(own.Binary(version))
-	events := hooks.For(command)
+	command, charges := own.Command(own.Binary(version)), scanCharges("", true)
+	events := hooks.For(command, charges)
 	if from != "" {
-		events = hooks.Watched(command, own.Command(own.Binary(from)))
+		events = hooks.Watched(command, own.Command(own.Binary(from)), charges)
 	}
 	var res Result
 	if err := activate(&rec, &res, self, version, events); err != nil {
@@ -254,7 +254,7 @@ func place(src, dst string) (bool, error) {
 func Uninstall() error {
 	var errs []error
 	rec, _ := own.Read()
-	if unlock, err := standing.Lock(filepath.Join(own.Dir(), "install.lock")); err == nil {
+	if unlock, err := standing.Lock(installLock()); err == nil {
 		defer unlock() // the folder, lock and all, goes below
 	}
 	if _, _, err := settings.Update(own.Settings(), nil, own.Mine, filepath.Join(claude.Home(), "backups"),

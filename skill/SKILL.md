@@ -60,10 +60,11 @@ window is an ordinary subagent's.
    less: the first part, then as many of the newest as fit.
    `pipefall-share: 0.4` in the definition takes another share, above 0 and at
    most 1; anything else is the default, with a line in `errors.log`.
-4. Claude Code loads a new or changed subagent definition only in a session started
-   after it: restart before the charge's first agent, and after editing its
-   definition. (The `pipefall: true` line itself is read by the hook at each
-   start, so adding it to a definition already loaded needs no restart.)
+4. Claude Code takes up a new or changed subagent definition within the session.
+   Pipefall's hook runs only for the charges it names, and names a new one at the
+   next session's start, or when `"${PIPEFALL}" next <charge>` runs. So run `next`
+   after making a charge, and before each new agent of it, as below. Its first
+   agent has nothing to receive either way.
 
 ## Working with one
 
@@ -73,8 +74,9 @@ PowerShell, start each with `& `.
 - **Before starting a new agent of a charge,** see what it will be given:
   `"${PIPEFALL}" next <charge>`
   It names the previous agent, the budget and where it comes from, the sessions,
-  how many parts go in (at most 40) and the last lines. A wrong or missing
-  handover is seen here, before an agent starts on it.
+  how many parts go in (at most 64) and the last lines. A wrong or missing
+  handover is seen here, before an agent starts on it. It also brings the hook's
+  list of charges up to date, and says so if it didn't name this one.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
   (With no id, it checks the newest agent of a charge to start in the project.)
@@ -85,7 +87,8 @@ PowerShell, start each with `& `.
   the part after it, and the rest still go in, in order.
 - **If an agent of a charge seems to have started without its handover,**
   `"${PIPEFALL}" status` says whether pipefall does the work in this project, and
-  if not, why: turned off, locked by the organisation, or not installed.
+  if not, why: turned off, locked by the organisation, or not installed. It also
+  says which charges the hook names.
 - **A small next step** goes to the running agent by message: it keeps its whole
   context. **A large step** goes to a new agent once the running one is past about
   300K tokens of context: it starts with the handover, and runs out later.

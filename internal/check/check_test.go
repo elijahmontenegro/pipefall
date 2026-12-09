@@ -110,10 +110,10 @@ func TestCheckFindsTheProjectThroughALink(t *testing.T) {
 }
 
 func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
-	p := fixture.New(t, 5000)
+	p := fixture.New(t, 8000)
 	p.Setenv()
 	p.Define("builder", "", "")
-	old := p.Agent("old", "builder", true, nil, time.Hour)
+	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(800000))
 	inserted, rendering := handedOver(t, p, old, parts.Count)
 	p.Agent("new", "builder", true, nil, 0, given(inserted))
 	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
@@ -121,8 +121,8 @@ func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
 	if n <= parts.Count {
 		t.Fatalf("the document should need more than %d parts, it needs %d", parts.Count, n)
 	}
-	for _, want := range []string{fmt.Sprintf("parts in order: true, whole: true (40 parts, labelled of [%d]); parts 2 to %d, "+
-		"the oldest after the first, did not fit", n, n-parts.Count+1),
+	for _, want := range []string{fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, "+
+		"the oldest after the first, did not fit", parts.Count, n, n-parts.Count+1),
 		"joined parts equal a transcript: " + rendering + " (its first part and its newest)", "ends at the resume line: true"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)

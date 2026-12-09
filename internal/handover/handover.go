@@ -2,9 +2,9 @@
 // charge into the next one's context.
 //
 // Claude Code runs the hook once per part, each hook entry with its own
-// --part, every time any agent starts. It acts only for an agent whose
-// definition takes a charge, and only when the agent is new rather than
-// resumed. Then the latest earlier agent of that charge in the project is
+// --part, when an agent of a charge starts: the entries' matcher names the
+// charges (internal/hooks). It acts only for an agent whose definition takes
+// a charge here, and only when the agent is new rather than resumed. Then the latest earlier agent of that charge in the project is
 // rendered as a transcript, in this process, once however many entries ask,
 // and each entry returns its part as additionalContext, labelled, finishing
 // only after the part before it, so that Claude Code inserts the parts in
@@ -12,11 +12,11 @@
 //
 // What goes in is sized to what the previous agent held when it stopped, as
 // its last reply's usage records it, or to 200,000 tokens (parts.Floor) if it
-// held less: the first piece, which says how to read the rest and where the
-// whole record is, then as many of the newest as fit in a share of it, a
-// quarter unless the definition's pipefall-share says otherwise, and one piece
-// an entry at most. Where its log records no usage, as many go in as there are
-// entries for.
+// held less, or its log records no usage: the first piece, which says how to
+// read the rest and where the whole record is, then as many of the newest as
+// fit in a share of it, a quarter unless the definition's pipefall-share says
+// otherwise, and one piece an entry at most. The rendering has no cap on its
+// lines: the budget is what sizes it.
 //
 // Anything else (another agent, a resumed one, a charge's first agent) returns
 // at once with nothing. When the charge's handover cannot be made, the first
@@ -136,7 +136,8 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	if log == "" {
 		return
 	}
-	// Both registrations run this; the one that claims the start does it.
+	// Every registration that fires runs this; the one that claims the start
+	// does it.
 	works, err := standing.Works(project, "agent-"+h.agentID, 24*time.Hour)
 	if err != nil {
 		h.fail(err)

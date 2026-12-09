@@ -246,7 +246,7 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 func TestTakingTheWaitOutBreaksTheOrder(t *testing.T) {
 	p := fixture.New(t, 4000)
 	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0)
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(800000))
 	reverse := upTo(parts.Count)
 	slices.Reverse(reverse)
 	for try := 1; try <= 3; try++ {
@@ -497,6 +497,31 @@ func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, h
 		t.Error("the parts must finish in order")
 	}
 	return k, n
+}
+
+// TestASixtyFourPartHandoverGoesInInOrder: an agent before that held enough
+// passes on as many parts as there are entries for, 64: the first, then the
+// newest 63, in order, from a transcript rendered with no cap on its lines,
+// so they run past the renderer's default of 3,000.
+func TestASixtyFourPartHandoverGoesInInOrder(t *testing.T) {
+	p := fixture.New(t, 9000)
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, 0, fixture.Usage(900000))
+	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
+	k, n := sized(t, p, "new", done, 900000, charge.Share)
+	if k != parts.Count || parts.Count != 64 || n <= k {
+		t.Errorf("%d of %d parts went in; 64, the most there are entries for, was wanted", k, n)
+	}
+	if !observedInOrder(done, upTo(k)) {
+		t.Error("an outside observer saw the parts end out of order")
+	}
+	lines := 0
+	for _, text := range inserted(t, done) {
+		lines += strings.Count(body(text), "\n")
+	}
+	if lines <= 3000 {
+		t.Errorf("the parts hold %d lines, no more than the renderer's default cap", lines)
+	}
 }
 
 // TestTheHandoverIsSizedToWhatTheAgentBeforeHeld: the parts that go in fit in

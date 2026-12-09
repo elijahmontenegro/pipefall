@@ -1,6 +1,14 @@
 // Package hooks says which hooks run pipefall, from the binary's own
-// constants: the plugin's hooks/hooks.json, and the same entries for any
-// other registration of the binary.
+// constants: the plugin's hooks/hooks.json, the entries pipefall's installed
+// program keeps in the user's settings, and the entries an organisation puts
+// in its managed settings.
+//
+// The plugin's file holds one entry, the upkeep at a session's start, which
+// installs pipefall's program and its entries in the user's settings. Those
+// entries do the work, and fire only where there is work to do: at the start
+// of an agent of a charge, through a SubagentStart matcher that names the
+// charges exactly, and when a session compacts. An agent of any other type
+// starts with no pipefall process at all.
 //
 // Every entry is in exec form, `command` plus `args`: Claude Code spawns the
 // binary with no shell, on every platform. The plugin names
@@ -14,7 +22,10 @@ package hooks
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/restore"
@@ -26,7 +37,8 @@ const PluginCommand = "${CLAUDE_PLUGIN_ROOT}/dist/pipefall"
 // The hooks' timeouts, in seconds, as Claude Code takes them.
 const (
 	// HandoverTimeout is one part of a handover's: it waits up to
-	// charge.Wait for the rendering, then the parts go in one after another.
+	// charge.Wait for the rendering, then the parts go in one after another,
+	// AfterExit apart, about 256 s in all for 64 parts.
 	HandoverTimeout = 300
 
 	// RestoreTimeout is one part of a restore's: it waits up to
@@ -41,7 +53,7 @@ const (
 	PrepareTimeout = 1500
 
 	// UpkeepTimeout is the upkeep's, at a session's start: it installs or
-	// refreshes the own copy, its settings entries and its skills.
+	// refreshes pipefall's program, its settings entries and its skills.
 	UpkeepTimeout = 60
 )
 
@@ -62,25 +74,114 @@ type Group struct {
 
 // Events is pipefall's entries for each event it handles.
 type Events struct {
-	SubagentStart []Group `json:"SubagentStart"`
-	SessionStart  []Group `json:"SessionStart"`
-	PreCompact    []Group `json:"PreCompact"`
+	SubagentStart []Group `json:"SubagentStart,omitempty"`
+	SessionStart  []Group `json:"SessionStart,omitempty"`
+	PreCompact    []Group `json:"PreCompact,omitempty"`
 }
 
-// For gives pipefall's hook entries for a binary run as command:
-//   - SubagentStart, every agent: parts.Count entries, `handover --part K
-//     --parts N`;
+// Matcher is a SubagentStart matcher that fires for these agent types and no
+// other, or "" for none. Claude Code reads a matcher that holds any character
+// besides letters, digits, `_`, `-`, spaces, `,` and `|` as a JavaScript
+// regular expression, and tests it anywhere in the agent's type. This one is
+// anchored at both ends, `^(a|b)$`, so it matches a whole type; each name is
+// written with its own regular-expression characters escaped (QuoteMeta
+// escapes exactly JavaScript's syntax characters, which every mode takes
+// escaped), so a name such as `a.b` matches only itself.
+func Matcher(names []string) string {
+	names = slices.Compact(slices.Sorted(slices.Values(names)))
+	if len(names) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = regexp.QuoteMeta(name)
+	}
+	return "^(" + strings.Join(quoted, "|") + ")$"
+}
+
+// Named is the names a matcher Matcher made fires for, and whether it is one.
+func Named(matcher string) ([]string, bool) {
+	inner, prefixed := strings.CutPrefix(matcher, "^(")
+	inner, suffixed := strings.CutSuffix(inner, ")$")
+	if !prefixed || !suffixed || inner == "" {
+		return nil, false
+	}
+	var names []string
+	var name strings.Builder
+	escaped := false
+	for _, r := range inner {
+		switch {
+		case escaped:
+			name.WriteRune(r)
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case r == '|':
+			names = append(names, name.String())
+			name.Reset()
+		default:
+			name.WriteRune(r)
+		}
+	}
+	names = append(names, name.String())
+	if escaped || Matcher(names) != matcher {
+		return nil, false
+	}
+	return names, true
+}
+
+// For gives the entries pipefall's installed program keeps in the user's
+// settings, for a binary run as command:
+//   - SubagentStart, for these charges only: parts.Count entries, `handover
+//     --part K --parts N`; with no charges, none;
 //   - SessionStart after a compaction: restore.Count entries, `restore --part
 //     K --parts N`;
 //   - PreCompact, every trigger: one async entry, `restore prepare`;
 //   - SessionStart at a session's start: one entry, `upkeep`.
-func For(command string) Events {
+func For(command string, charges []string) Events {
+	e := compaction(command)
+	if matcher := Matcher(charges); matcher != "" {
+		e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover", parts.Count, HandoverTimeout)}}
+	}
+	e.SessionStart = append(e.SessionStart, Group{Matcher: "startup", Hooks: []Hook{upkeep(command)}})
+	return e
+}
+
+// Watched gives the entries of a version on trial, run as command: those of
+// For, except that the upkeep entry runs watcher, the version before, which
+// judges the new one and hands over to it once it has proven itself.
+func Watched(command, watcher string, charges []string) Events {
+	e := For(command, charges)
+	for i, g := range e.SessionStart {
+		if g.Matcher == "startup" {
+			e.SessionStart[i].Hooks[0].Command = watcher
+		}
+	}
+	return e
+}
+
+// Managed gives the entries an organisation puts in its managed settings,
+// which run where the person's own hooks are locked: those of For, for the
+// charges named, or every agent start when none are (managed settings reach
+// every project, and so every project's charges). They hold no upkeep: an
+// update of pipefall's program is judged by the version before it, which
+// only the person's own upkeep entry runs, so where that is locked the
+// organisation's install keeps the version.
+func Managed(command string, charges []string) Events {
+	e := compaction(command)
+	matcher := Matcher(charges)
+	if matcher == "" {
+		matcher = "*"
+	}
+	e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover", parts.Count, HandoverTimeout)}}
+	return e
+}
+
+// compaction is the entries for a compaction: the restore's parts after it,
+// and its preparation before it.
+func compaction(command string) Events {
 	return Events{
-		SubagentStart: []Group{{Matcher: "*", Hooks: numbered(command, "handover", parts.Count, HandoverTimeout)}},
-		SessionStart: []Group{
-			{Matcher: "compact", Hooks: numbered(command, "restore", restore.Count, RestoreTimeout)},
-			{Matcher: "startup", Hooks: []Hook{{Type: "command", Command: command, Args: []string{"upkeep"}, Timeout: UpkeepTimeout}}},
-		},
+		SessionStart: []Group{{Matcher: "compact", Hooks: numbered(command, "restore", restore.Count, RestoreTimeout)}},
 		PreCompact: []Group{{Hooks: []Hook{{
 			Type: "command", Command: command, Args: []string{"restore", "prepare"},
 			Timeout: PrepareTimeout, Async: true,
@@ -88,17 +189,14 @@ func For(command string) Events {
 	}
 }
 
-// Watched gives the entries of a version on trial, run as command: those of
-// For, except that the upkeep entry runs watcher, the version before, which
-// judges the new one and hands over to it once it has proven itself.
-func Watched(command, watcher string) Events {
-	e := For(command)
-	for i, g := range e.SessionStart {
-		if g.Matcher == "startup" {
-			e.SessionStart[i].Hooks[0].Command = watcher
-		}
-	}
-	return e
+// PluginEvents is the plugin's own entries: the upkeep at a session's start,
+// and nothing else.
+func PluginEvents() Events {
+	return Events{SessionStart: []Group{{Matcher: "startup", Hooks: []Hook{upkeep(PluginCommand)}}}}
+}
+
+func upkeep(command string) Hook {
+	return Hook{Type: "command", Command: command, Args: []string{"upkeep"}, Timeout: UpkeepTimeout}
 }
 
 // numbered is n entries running `command name --part K --parts n`.
@@ -114,6 +212,17 @@ func numbered(command, name string, n, timeout int) []Hook {
 	return hooks
 }
 
+// Count is how many entries e holds.
+func (e Events) Count() int {
+	n := 0
+	for _, groups := range [][]Group{e.SubagentStart, e.SessionStart, e.PreCompact} {
+		for _, g := range groups {
+			n += len(g.Hooks)
+		}
+	}
+	return n
+}
+
 // File is a plugin's hooks file.
 type File struct {
 	Description string `json:"description"`
@@ -121,19 +230,42 @@ type File struct {
 }
 
 // Description is what the plugin's hooks file says it does.
-const Description = "Pipefall: a charge's previous agent, put into the next one's context as it starts; " +
-	"and a session's own record, put back after it compacts. Both go in parts, in order."
+const Description = "Pipefall's upkeep at a session's start: it installs pipefall's program, " +
+	"whose own entries in your settings do the rest."
 
 // Plugin is the plugin's hooks/hooks.json, as it is committed: indented like
 // json.MarshalIndent, except that each entry takes one line.
 func Plugin() []byte {
-	events := For(PluginCommand)
-	list := []struct {
+	return layout(compact(Description), PluginEvents())
+}
+
+// Settings is e as the "hooks" of a settings file, laid out as Plugin lays
+// out hooks.json: for `pipefall hooks`.
+func Settings(e Events) []byte {
+	return layout("", e)
+}
+
+// layout writes a JSON object holding a description, unless it is "", and the
+// events of e that have entries as "hooks", one entry a line.
+func layout(description string, e Events) []byte {
+	var list []struct {
 		name   string
 		groups []Group
-	}{{"SubagentStart", events.SubagentStart}, {"SessionStart", events.SessionStart}, {"PreCompact", events.PreCompact}}
+	}
+	for _, x := range []struct {
+		name   string
+		groups []Group
+	}{{"SubagentStart", e.SubagentStart}, {"SessionStart", e.SessionStart}, {"PreCompact", e.PreCompact}} {
+		if len(x.groups) > 0 {
+			list = append(list, x)
+		}
+	}
 	var b bytes.Buffer
-	b.WriteString("{\n  \"description\": " + compact(Description) + ",\n  \"hooks\": {\n")
+	b.WriteString("{\n")
+	if description != "" {
+		b.WriteString("  \"description\": " + description + ",\n")
+	}
+	b.WriteString("  \"hooks\": {\n")
 	for i, e := range list {
 		b.WriteString("    " + compact(e.name) + ": [\n")
 		for j, g := range e.groups {

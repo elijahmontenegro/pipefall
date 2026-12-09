@@ -15,7 +15,7 @@ go run ./tools/build
 latest build: about 16 MB you don't need to build. `go run ./tools/build` writes
 the binaries for macOS, Linux and Windows, on amd64 and arm64, into `dist/`, with
 `SHA256SUMS`; `-targets host` builds this machine's only. `dist/pipefall` is the
-launcher the plugin's hooks run: it starts the binary for the machine.
+launcher the plugin's hook runs: it starts the binary for the machine.
 
 To use a build:
 
@@ -44,6 +44,31 @@ writes only while `PIPEFALL_TEST_ORDERLOG` is set. A test can't take the order
 from when it sees each part end: on a busy machine it learns of the ends out of
 order, and a wall clock can step back. The notes say which part each followed,
 in the order they were written.
+
+## How the hooks are laid out
+
+The plugin's `hooks/hooks.json` holds one entry: the upkeep, at a session's
+start. The upkeep installs pipefall's program, and writes that program's entries
+into the user's `settings.json`, where they do the work:
+
+| Entries | When |
+| --- | --- |
+| 64 `handover` parts | An agent of a charge starts: their matcher names the charges, `^(builder\|reviewer)$` |
+| 64 `restore` parts | A session starts again after it compacts |
+| 1 `restore prepare` | Before a compaction, in the background |
+| 1 `upkeep` | A session starts |
+
+An agent that isn't a charge starts no pipefall process. The upkeep keeps the
+list of charges current: it records each project's at a session's start, and
+writes the entries again only when the list changes. `pipefall next` does the
+same, so a charge made in the middle of a session is named before its next agent
+starts; its first has nothing to receive. An install or an update looks at every
+project Claude Code lists in its `.claude.json`.
+
+More than one registration can fire on an event: an organisation's entries in
+managed settings (`pipefall hooks --managed`) beside the person's, or a plugin
+of an earlier version, whose own file held every hook. The first to claim an
+event does it, and the others stand down.
 
 `hooks/hooks.json` is generated from the binary's constants by
 `go run ./tools/hooksjson`; a test fails until the committed file matches.
@@ -104,7 +129,7 @@ make two releases into a scratch repository.
 | --- | --- |
 | `cmd/pipefall/` | The command, and the tests that run it whole |
 | `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), the hooks (`handover`, `restore`, `parts`, `charge`, `check`), installing and updating (`register`, `settings`, `update`, `own`) |
-| `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its hooks, and the launcher they run |
+| `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its one hook, and the launcher it runs |
 | `skill/`, `templates/`, `docs/` | The skills pipefall installs, and what they carry |
 | `install.sh`, `install.ps1` | The one-line installers |
 | `.github/workflows/` | The tests on every push, and the release on every tag |

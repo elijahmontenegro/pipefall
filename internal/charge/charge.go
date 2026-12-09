@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,10 +81,17 @@ func Frontmatter(path string) map[string]string {
 	return fields
 }
 
+// ProjectDefinitions is a project's folder of agent definitions.
+func ProjectDefinitions(project string) string { return filepath.Join(project, ".claude", "agents") }
+
+// PersonsDefinitions is the person's folder of agent definitions, for every
+// project.
+func PersonsDefinitions() string { return filepath.Join(claude.Home(), "agents") }
+
 // DefinitionFolders are where agent definitions live, the project's before the
 // person's.
 func DefinitionFolders(project string) []string {
-	return []string{filepath.Join(project, ".claude", "agents"), filepath.Join(claude.Home(), "agents")}
+	return []string{ProjectDefinitions(project), PersonsDefinitions()}
 }
 
 // definitions are the Markdown files of a folder, in SortPaths' order.
@@ -102,6 +110,35 @@ func definitions(folder string) []string {
 	return paths
 }
 
+// marks reports whether a definition's frontmatter takes a charge.
+func marks(fields map[string]string) bool {
+	switch strings.ToLower(fields["pipefall"]) {
+	case "true", "yes", "on", "1":
+		return true
+	}
+	return false
+}
+
+// Marked is the names of the charges a folder of definitions declares, sorted:
+// for each name, the first definition that names it decides, as for Find.
+func Marked(folder string) []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, path := range definitions(folder) {
+		fields := Frontmatter(path)
+		name, ok := fields["name"]
+		if !ok || name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		if marks(fields) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Find is the charge an agent type carries, or nil when its definition does
 // not take one (or it has no definition here, as Claude Code's own agents do
 // not). The first definition that names the type decides.
@@ -115,9 +152,7 @@ func Find(agentType, project string) *Charge {
 			if name, ok := fields["name"]; !ok || name != agentType {
 				continue
 			}
-			switch strings.ToLower(fields["pipefall"]) {
-			case "true", "yes", "on", "1":
-			default:
+			if !marks(fields) {
 				return nil
 			}
 			sessions := Sessions
@@ -142,7 +177,8 @@ func Find(agentType, project string) *Charge {
 
 // Budget is how much of the next agent's context a handover may take: a share
 // of what the previous agent held when it stopped, or of parts.Floor if it
-// held less.
+// held less. A log that records no usage counts as holding less: the floor is
+// the smallest context window, so its share fits any agent.
 type Budget struct {
 	Held  int64   // the tokens the previous agent held when it stopped; 0 when its log does not say
 	Share float64 // how much of them the handover may take
@@ -154,32 +190,22 @@ func (c *Charge) Budget(log string, size int64) Budget {
 	return Budget{Held: claude.Held(log, size), Share: c.Share}
 }
 
-// Tokens is the budget in tokens, or 0 when there is none: the share of what
-// the agent held, or of parts.Floor if it held less.
+// Tokens is the budget in tokens: the share of what the agent held, or of
+// parts.Floor if it held less or its log does not say.
 func (b Budget) Tokens() int64 {
-	if b.Held <= 0 {
-		return 0
-	}
 	return int64(float64(max(b.Held, parts.Floor)) * b.Share)
 }
 
 // Count is how many parts of these pieces go in, with count hook entries: the
-// first and as many of the newest as fit in the budget (parts.Fit), or, with no
-// budget, as many as there are entries for. where is the rendering the first
-// part's note names.
+// first and as many of the newest as fit in the budget (parts.Fit). where is
+// the rendering the first part's note names.
 func (b Budget) Count(pieces []string, count int, where string) int {
-	if b.Held <= 0 {
-		return min(len(pieces), count)
-	}
 	return parts.Fit(pieces, count, int(b.Tokens())*parts.CharsPerToken, parts.Label, where)
 }
 
 // Says is the budget in words, and where it comes from: for `pipefall next`
 // and `pipefall check`, log being the previous agent's.
 func (b Budget) Says(c *Charge, log string) string {
-	if b.Held <= 0 {
-		return fmt.Sprintf("none: no reply in %s records its usage, so up to %d parts go in", filepath.Base(log), parts.Count)
-	}
 	share := "a quarter"
 	if b.Share != Share {
 		share = strconv.FormatFloat(b.Share, 'f', -1, 64)
@@ -190,11 +216,17 @@ func (b Budget) Says(c *Charge, log string) string {
 	case c.ShareSet:
 		share += " (pipefall-share in " + c.Definition + ")"
 	}
-	of := fmt.Sprintf("the %s tokens %s held when it stopped", text.Commas(b.Held), filepath.Base(log))
-	if b.Held < parts.Floor {
-		of = fmt.Sprintf("%s tokens, since %s held %s when it stopped", text.Commas(parts.Floor), filepath.Base(log), text.Commas(b.Held))
+	floor := text.Commas(parts.Floor)
+	switch {
+	case b.Held <= 0:
+		return fmt.Sprintf("about %s tokens, %s of %s tokens, since no reply in %s records its usage",
+			text.Commas(b.Tokens()), share, floor, filepath.Base(log))
+	case b.Held < parts.Floor:
+		return fmt.Sprintf("about %s tokens, %s of %s tokens, since %s held %s when it stopped, as its last reply's usage says",
+			text.Commas(b.Tokens()), share, floor, filepath.Base(log), text.Commas(b.Held))
 	}
-	return fmt.Sprintf("about %s tokens, %s of %s, as its last reply's usage says", text.Commas(b.Tokens()), share, of)
+	return fmt.Sprintf("about %s tokens, %s of the %s tokens %s held when it stopped, as its last reply's usage says",
+		text.Commas(b.Tokens()), share, text.Commas(b.Held), filepath.Base(log))
 }
 
 // MemoryIndex is the index of the memory Claude Code keeps for the charge,
@@ -279,9 +311,8 @@ func PreviousLogBefore(projectFolder, agentType, startingID string, before time.
 var Transcript = transcript.Render
 
 // DataRoot is pipefall's state folder: the one given (a tool's --data), else
-// the own copy's, which the plugin's hooks and the settings hooks share
-// whatever CLAUDE_PLUGIN_DATA says, so that they can agree on who claimed an
-// event.
+// the own copy's, which every registration shares whatever
+// CLAUDE_PLUGIN_DATA says, so that they can agree on who claimed an event.
 func DataRoot(given string) string {
 	if given != "" {
 		return filepath.Clean(given)
@@ -396,9 +427,11 @@ func ReadPlaced(path string) (string, error) {
 }
 
 // renderInto renders the log, and puts the rendering in place once it is
-// whole.
+// whole. It renders with no cap on its lines: the budget sizes what goes in
+// (Budget.Count), so a large window with a large share can take more than the
+// renderer's default would leave.
 func renderInto(log string, sessions int, rendering, done string) error {
-	if _, err := Transcript(log, "--last", fmt.Sprint(sessions), "-o", rendering); err != nil {
+	if _, err := Transcript(log, "--last", fmt.Sprint(sessions), "--cap", "0", "-o", rendering); err != nil {
 		return err
 	}
 	return os.Rename(rendering, done)
