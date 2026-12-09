@@ -83,7 +83,9 @@ var (
 	Stale = 10 * time.Minute
 
 	// Together is how close the parts of one compaction start, as Claude
-	// Code starts them all at once.
+	// Code starts them all at once: the window of their claim and of the
+	// first part's late mark. Whether a part belongs to a compaction whose
+	// restore is done is decided by the log's boundaries (look), not by it.
 	Together = 30 * time.Second
 
 	// Poll is how often a part looks for the rendering.

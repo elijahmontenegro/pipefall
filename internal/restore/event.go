@@ -45,6 +45,10 @@ type Consumed struct {
 	Tokens int64     `json:"tokens"`
 	Source string    `json:"source"`
 	Said   string    `json:"said,omitempty"` // "late" or "failed" when no part was inserted
+	// Boundaries is how many compactions the session's log recorded after
+	// the event, then: none, or this one's, if Claude Code wrote it before
+	// its SessionStart hooks. A part that finds more is a later compaction's.
+	Boundaries int `json:"boundaries,omitempty"`
 }
 
 // place is where one session's restores keep their files.
@@ -135,8 +139,16 @@ func together(recorded int64, started time.Time) bool {
 }
 
 // look reads the session's latest event and where it stands. An event already
-// consumed by another compaction's parts, or over Stale old with its owner
+// consumed by an earlier compaction's parts, or over Stale old with its owner
 // gone, does not count.
+//
+// A consumed event is this compaction's, however late a part comes, while the
+// session's log records no more compactions after it than when it was
+// consumed. Claude Code writes a compaction's boundary once, after its
+// SessionStart hooks have all returned (or, were it to change, before them:
+// the count at consumption holds it), so a part of this compaction finds the
+// count unchanged, and a part of the next one, which has no event of its own,
+// finds the boundary this one left.
 func (r *run) look() (*Event, state) {
 	var ev Event
 	if err := readJSON(r.place.event(), &ev); err != nil || !safeName(ev.ID) {
@@ -151,7 +163,7 @@ func (r *run) look() (*Event, state) {
 	}
 	var c Consumed
 	if readJSON(r.place.of(ev.ID, "consumed.json"), &c) == nil {
-		if together(c.Start, r.started) {
+		if n, over := boundariesSince(r.sessionLog, ev.Size); !over && n == c.Boundaries {
 			return &ev, done
 		}
 		return &ev, none
@@ -180,6 +192,7 @@ func (r *run) consume(ev *Event, c Consumed) {
 	}
 	c.At = time.Now().UTC()
 	c.Start = r.started.UnixNano()
+	c.Boundaries, _ = boundariesSince(r.sessionLog, ev.Size)
 	if err := writeJSON(r.place.of(ev.ID, "consumed.json"), c); err != nil {
 		r.note(err)
 	}

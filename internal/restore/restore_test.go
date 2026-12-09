@@ -355,6 +355,83 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	}
 }
 
+// compacted appends a compaction's boundary to the session's log, as Claude
+// Code writes it.
+func compacted(t *testing.T, log string) {
+	t.Helper()
+	f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(`{"type":"system","subtype":"compact_boundary","content":"Conversation compacted",` +
+		`"compactMetadata":{"trigger":"auto","preTokens":900000}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestALatePartIsThisCompactionsHoweverLate: a part that starts more than
+// Together after the others, once their restore is done, inserts nothing and
+// renders nothing: until Claude Code writes this compaction's boundary, which
+// it does once every SessionStart hook has returned, no part is a later
+// compaction's. Once the boundary is there, a compaction with no event of its
+// own is a new one, and renders and inserts.
+func TestALatePartIsThisCompactionsHoweverLate(t *testing.T) {
+	p := fixture.New(t, 400)
+	log := sessionLog(t, p, "cli", 900000)
+	prepare(t, p, log)
+	began := time.Now()
+	if texts := inserted(t, start(t, p, sessionStart(log, "compact"), 8)); len(texts) == 0 {
+		t.Fatal("the restore inserted nothing")
+	}
+	time.Sleep(time.Until(began.Add(Together + time.Second)))
+	if texts := inserted(t, start(t, p, sessionStart(log, "compact"), 8)); len(texts) > 0 {
+		t.Errorf("parts started %s after the others inserted %v", time.Since(began).Round(time.Second), keys(texts))
+	}
+	if got := renders(t, p); len(got) != 1 {
+		t.Errorf("renders: %v", got)
+	}
+
+	compacted(t, log)
+	done := start(t, p, sessionStart(log, "compact"), 8)
+	settle(t, p)
+	if texts := inserted(t, done); len(texts) == 0 {
+		t.Error("the next compaction, with no event of its own, inserted nothing")
+	}
+	if got, ev := renders(t, p), eventOf(t, p); len(got) != 2 || ev.Trigger != "session-start" {
+		t.Errorf("renders: %v, the event's trigger %q", got, ev.Trigger)
+	}
+}
+
+// TestABoundaryWrittenBeforeTheHooksIsThisCompactions: were Claude Code to
+// write a compaction's boundary before its SessionStart hooks, the parts
+// would count it when they consume the event, and a late part would find the
+// same count; the next compaction's boundary is one more.
+func TestABoundaryWrittenBeforeTheHooksIsThisCompactions(t *testing.T) {
+	p := fixture.New(t, 400)
+	log := sessionLog(t, p, "cli", 900000)
+	prepare(t, p, log)
+	compacted(t, log)
+	if texts := inserted(t, start(t, p, sessionStart(log, "compact"), 8)); len(texts) == 0 {
+		t.Fatal("the restore inserted nothing")
+	}
+	if c := consumedOf(t, p, eventOf(t, p)); c.Boundaries != 1 {
+		t.Errorf("consumed counts %d boundaries after the event, not 1", c.Boundaries)
+	}
+	if texts := inserted(t, start(t, p, sessionStart(log, "compact"), 8)); len(texts) > 0 {
+		t.Errorf("a late part inserted %v", keys(texts))
+	}
+	compacted(t, log)
+	done := start(t, p, sessionStart(log, "compact"), 8)
+	settle(t, p)
+	if texts := inserted(t, done); len(texts) == 0 {
+		t.Error("the next compaction inserted nothing")
+	}
+	if got := renders(t, p); len(got) != 2 {
+		t.Errorf("renders: %v", got)
+	}
+}
+
 // TestWithNoEventOnePartStartsTheRender: when PreCompact did not run, one part
 // starts a render, which the others wait for. The record's lines hold
 // characters beyond ASCII, which the parts escape.
@@ -637,6 +714,7 @@ func TestAStaleEventIsIgnored(t *testing.T) {
 			if c.consumed > 0 {
 				writeJSON(filepath.Join(folder, sessionID+"-"+ev.ID+".consumed.json"),
 					Consumed{Start: time.Now().Add(-c.consumed).UnixNano()})
+				compacted(t, log) // the earlier compaction's boundary, after its hooks
 			}
 			texts := inserted(t, start(t, p, sessionStart(log, "compact"), 64))
 			settle(t, p)

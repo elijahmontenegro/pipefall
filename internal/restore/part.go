@@ -283,6 +283,37 @@ func boundaryAfter(log string, offset int64) int64 {
 	}
 }
 
+// boundariesSince is how many compactions the log records after offset, and
+// whether it holds more than one compaction's hooks could see written: over
+// 64 MiB since, or a log shorter than offset.
+func boundariesSince(log string, offset int64) (n int, over bool) {
+	f, err := os.Open(log)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, false
+	}
+	if info.Size() < offset || info.Size()-offset > 64<<20 {
+		return 0, true
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return 0, false
+	}
+	reader := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if bytes.Contains(line, boundaryMark) {
+			n++
+		}
+		if err != nil {
+			return n, false
+		}
+	}
+}
+
 // Parts are a restore's parts among an added context's texts, as Claude Code
 // records them: those that open with a restore's label, or with the line said
 // instead of the record, as the transcript tool reads them.
