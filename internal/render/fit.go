@@ -32,27 +32,34 @@ func FitSize(head, body string, fits func(doc string) bool) (string, int, bool) 
 	}
 	lines := strings.Split(body, "\n")
 	keep, newest := kept(lines)
-	// The places a cut may fall: the start of a turn not kept. Everything not
-	// kept before the cut goes.
-	var cuts []int
-	for i, l := range lines {
-		if !keep[i] && turnStart(l) {
-			cuts = append(cuts, i)
+	// The places a cut may fall: a prompt not kept, so that what stays starts
+	// with what was asked; where no such cut fits, the start of any turn not
+	// kept. Everything not kept before the cut goes, and from the newest
+	// turn's start nothing does, so the last cut is there.
+	search := func(at func(string) bool, last bool) (string, int, bool) {
+		var cuts []int
+		for i, l := range lines {
+			if !keep[i] && at(l) {
+				cuts = append(cuts, i)
+			}
 		}
+		if last {
+			cuts = append(cuts, newest)
+		}
+		if len(cuts) == 0 {
+			return body, 0, false
+		}
+		j := sort.Search(len(cuts), func(j int) bool {
+			b, _ := leaveOut(lines, keep, cuts[j])
+			return fits(whole(b))
+		})
+		b, n := leaveOut(lines, keep, cuts[min(j, len(cuts)-1)])
+		return b, n, j < len(cuts)
 	}
-	// From the newest turn's start nothing goes, so the last cut is there.
-	cuts = append(cuts, newest)
-	cutAt := func(j int) (string, int) { return leaveOut(lines, keep, cuts[j]) }
-	j := sort.Search(len(cuts), func(j int) bool {
-		b, _ := cutAt(j)
-		return fits(whole(b))
-	})
-	if j == len(cuts) {
-		b, n := cutAt(len(cuts) - 1)
-		return b, n, false
+	if b, n, ok := search(func(l string) bool { return strings.HasPrefix(l, userGlyph) }, false); ok {
+		return b, n, true
 	}
-	b, n := cutAt(j)
-	return b, n, true
+	return search(turnStart, true)
 }
 
 // kept marks the lines that never go: inside a summaries' ladder (its marks

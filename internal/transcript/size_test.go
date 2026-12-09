@@ -179,3 +179,32 @@ func TestTheSummariesStayWhenTheOldestTurnsGo(t *testing.T) {
 		t.Errorf("the mark is at %d, the last summary at %d", mark, last)
 	}
 }
+
+// TestAStretchWithOnePromptIsCutAtAReply: an agent asked once and working on
+// for hours has no prompt to cut at after its first; its oldest replies go
+// instead, and what stays starts with one.
+func TestAStretchWithOnePromptIsCutAtAReply(t *testing.T) {
+	w := newWorld(t)
+	_, dir := w.sessions("repo")
+	src := filepath.Join(dir, "3e3e3e3e-0000-4000-8000-000000000000.jsonl")
+	records := []string{`{"uuid":"r0","parentUuid":null,"timestamp":"2026-03-01T12:00:00Z","cwd":"/repo","type":"user","message":{"role":"user","content":"Build it all."}}`}
+	parent := "r0"
+	for k := range 2000 {
+		uuid := fmt.Sprintf("r%d", k+1)
+		at := base.Add(time.Duration(k+1) * time.Second).Format("2006-01-02T15:04:05Z")
+		text := fmt.Sprintf("Piece %d is built, %s", k, strings.Repeat("and so on, ", 27))
+		records = append(records, `{"uuid":"`+uuid+`","parentUuid":"`+parent+`","timestamp":"`+at+`","cwd":"/repo","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":`+quote(text)+`}]}}`)
+		parent = uuid
+	}
+	w.log(src, 0, 0, records...)
+	doc, _, _ := rendered(t, w, src, "--parts", "10")
+	pieces := parts.Cut(doc)
+	if len(pieces) > 10 || len(pieces) < 9 || parts.Join(pieces) != doc {
+		t.Fatalf("%d parts, exact %v: more was left out than needed, or too little", len(pieces), parts.Join(pieces) == doc)
+	}
+	_, after, found := strings.Cut(doc, "**Left out for length.**")
+	_, after, _ = strings.Cut(after, "\n\n")
+	if !found || !strings.HasPrefix(after, "\U000025CF Piece ") || strings.Contains(doc, "Piece 0 is built") || !strings.Contains(doc, "Piece 1999 is built") {
+		t.Errorf("after the note: %.60q", after)
+	}
+}
