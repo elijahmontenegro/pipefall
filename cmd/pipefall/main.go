@@ -1,4 +1,6 @@
-// Command pipefall carries an agent's charge across its stops.
+// Command pipefall keeps Claude Code work going when a context window fills:
+// each new agent of a charge starts with its handover, and a compacted session
+// gets its restore.
 //
 //	pipefall handover --part K --parts N   the SubagentStart hook: one part of a handover
 //	pipefall restore prepare               the PreCompact hook: render the session's record

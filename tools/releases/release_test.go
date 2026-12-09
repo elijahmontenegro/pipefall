@@ -212,6 +212,12 @@ func TestAReleaseAsTheWorkflowMakesIt(t *testing.T) {
 	if n := git(t, repo, "rev-list", "--count", branch); n != "1" {
 		t.Errorf("the plugin branch has %s commits, want 1", n)
 	}
+	// The branch's README is a first contact, in plain words: no "charge",
+	// which it has no room to define (the root package's docs tests).
+	if readme := git(t, repo, "show", branch+":README.md"); strings.Contains(strings.ToLower(readme), "charge") ||
+		!strings.Contains(readme, "/plugin install pipefall@pipefall") {
+		t.Errorf("the plugin branch's README:\n%s", readme)
+	}
 	firstBinary := git(t, nowhere, "hash-object", filepath.Join(out1, "plugin", "dist", "pipefall-linux-amd64"))
 
 	// The workflow run again: nothing to do. The same version with other

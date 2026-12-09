@@ -1,6 +1,6 @@
 {
   "name": "pipefall",
-  "description": "Pipefall, the plugin that carries an agent's charge across its stops.",
+  "description": "Claude Code work that carries on when a context runs out.",
   "owner": {
     "name": "elijahmontenegro"
   },
@@ -8,7 +8,7 @@
     {
       "name": "pipefall",
       "source": "./",
-      "description": "An agent's charge, carried across its stops: the next agent of a charge starts with its predecessors' transcript in its context."
+      "description": "Gives each new subagent its predecessor's transcript, and puts a session's full record back after it compacts."
     }
   ]
 }

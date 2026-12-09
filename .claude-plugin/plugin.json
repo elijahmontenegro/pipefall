@@ -4,7 +4,7 @@
   "engines": {
     "claude-code": ">=2.1.337"
   },
-  "description": "An agent's charge, carried across its stops: the next agent of a charge starts with its predecessors' transcript in its context.",
+  "description": "Gives each new subagent its predecessor's transcript, and puts a session's full record back after it compacts.",
   "author": {
     "name": "elijahmontenegro"
   },

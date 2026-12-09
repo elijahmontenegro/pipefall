@@ -109,6 +109,6 @@ brief had to set it straight.
 
 Two things follow, and both are now in the skill:
 
-- A charge is the project's: any session sends it the work it is charged with.
+- A charge is the project's: any session sends it the work of its role.
 - What an agent of a charge does becomes what its next agent continues from. So a
   charge gets only its own work, and whoever is at hand does the rest.

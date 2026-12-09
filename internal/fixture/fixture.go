@@ -220,7 +220,7 @@ func (p *Project) Define(name, extra, where string) {
 		where = filepath.Join(p.Project, ".claude", "agents")
 	}
 	must(p.t, os.MkdirAll(where, 0o755))
-	text := fmt.Sprintf("---\nname: %s\ndescription: test\nmemory: local\n%s\n---\n\nYou carry a charge.\n", name, extra)
+	text := fmt.Sprintf("---\nname: %s\ndescription: test\nmemory: local\n%s\n---\n\nYou are an agent of a charge.\n", name, extra)
 	must(p.t, os.WriteFile(filepath.Join(where, name+".md"), []byte(text), 0o644))
 }
 

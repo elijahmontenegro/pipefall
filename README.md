@@ -4,13 +4,13 @@
 
 Keeps Claude Code work going when a context runs out.
 
-When an agent's context fills, it stops, and the next agent you start knows
-nothing of what it did. When a session compacts, it keeps only a summary.
-Pipefall gives the next agent its predecessors' own words — what they tried,
-found and decided — and gives a compacted session its full record back.
-It does this by itself, in every project.
+When a subagent's context window fills, it stops, and the next one you start
+knows nothing of what it did. When a session's context window fills, Claude Code
+compacts it to a summary. Pipefall gives the next subagent its predecessors' own
+words — what they tried, found and decided — and gives a compacted session its
+full record back. It does this by itself, in every project.
 
-When an agent of a charge stops:
+When a long-running subagent stops:
 
 ```mermaid
 flowchart LR
@@ -22,9 +22,9 @@ When a session compacts:
 
 ```mermaid
 flowchart LR
-    S["A session's<br>context fills"] --> R["pipefall renders the<br>session's own record"]
+    S["A session's<br>context fills"] --> R["pipefall renders the<br>session as a transcript"]
     R --> C["Claude Code compacts<br>it to a summary"]
-    C --> B["pipefall puts the record<br>back after the summary"]
+    C --> B["pipefall puts the transcript<br>back after the summary"]
 ```
 
 ## Quick start
@@ -36,8 +36,10 @@ flowchart LR
    /plugin install pipefall@pipefall
    ```
 
-2. Make an agent a *charge*: a kind of agent whose work outlasts one context.
-   Add one line to its definition, here `.claude/agents/builder.md`:
+2. Make a subagent a **charge**: a long-running agent, one role carried by one
+   agent after another. Each new agent starts where the last stopped, with its
+   predecessors' words, habits and memory. Add one line to the subagent's
+   definition, here a builder's, in `.claude/agents/builder.md`:
 
    ```markdown
    ---
@@ -47,21 +49,33 @@ flowchart LR
    ---
    ```
 
-   Claude Code reads a new definition when a session starts, so start one.
+   Claude Code reads a new subagent when a session starts, so start one.
 
-3. That's all. Next time a builder stops and you start another, it picks up
-   where the last one left off. Claude checks each start for you, as the
-   `/pipefall` skill says, and you can too: `~/.claude/pipefall/pipefall check`
-   shows what the newest one got.
+3. That's all. When a builder's context window fills and you start another
+   builder, it picks up where the last one left off. Claude checks each start for
+   you, as the `/pipefall` skill says, and you can too:
+   `~/.claude/pipefall/pipefall check` shows what the newest one got.
 
 The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 [the case](docs/case-study.md) behind each rule.
 
-## What the next agent sees
+## The words pipefall uses
 
-Before its first word, the new agent is given a *handover*: its predecessors'
-last sessions, rendered as a transcript. It arrives in labelled *parts*, since
-Claude Code takes only so much from a hook at once. The end of a made-up one:
+| Word | What it means |
+| --- | --- |
+| **charge** | A long-running agent: one role, such as a builder, carried by one subagent after another |
+| **handover** | What a new agent of a charge is given before its first word: its predecessors' last sessions, as a transcript |
+| **restore** | What a compacted session is given back after the summary: its own transcript |
+| **whole record** | The full transcript written beside a handover or a restore: every session word for word, for anything they leave out |
+| **part** | One labelled piece of a handover or a restore, since Claude Code takes only so much from a hook at once |
+
+A *transcript* is a session written out to read: prompts, replies, tool calls and
+what failed, in order.
+
+## What does the next agent see?
+
+A new agent of a charge gets its handover before its first word, in parts. The
+end of a made-up one:
 
 ```text
 [The transcript of the agent of your charge before you, part 7 of 7]
@@ -75,11 +89,11 @@ Claude Code takes only so much from a hook at once. The end of a made-up one:
 [Claude Resuming...]
 ```
 
-`❯` is a message to the agent, `●` the agent's words, `⎿` a call and what it
-returned. The first part says how to read the rest, and where the *whole record*
-is: every session word for word, for anything the handover leaves out.
+In a transcript, `❯` is a message to the agent, `●` the agent's words, and `⎿` a
+call and what it returned. The handover's first part says how to read the rest,
+and where its whole record is.
 
-## Why a transcript and not a summary
+## Why a transcript and not a summary?
 
 A summary keeps conclusions and loses patterns. A transcript carries the agent's
 own words, so what it learned in context comes forward with it: how it tests, the
@@ -99,15 +113,16 @@ learned in, not only what it concluded.
 
 A tendency each agent keeps acting out carries itself forward past the sessions it
 began in, but nothing guarantees it. What must last goes in the charge's memory,
-which Claude Code keeps by itself (`memory:` in the definition).
+which Claude Code keeps by itself (`memory:` in the subagent's definition).
 
 [brown]: https://arxiv.org/abs/2005.14165
 [smith]: https://doi.org/10.3758/BF03196157
 [tulving]: https://doi.org/10.1037/h0020071
 
-## Commands
+## Running a command
 
-Where pipefall came as a plugin, run a command through its own copy:
+Where pipefall came as a plugin, run a command through pipefall's installed
+program:
 
 ```
 ~/.claude/pipefall/pipefall <command>
@@ -119,19 +134,19 @@ The first is for macOS and Linux, the second for Windows. A direct install puts
 
 | Command | What it does |
 | --- | --- |
-| `pipefall next CHARGE` | Before you start an agent of a charge: what it will be given, and why |
+| `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, and why |
 | `pipefall check [AGENT_ID]` | After: whether it started with its handover, whole and in order. With no id, the newest agent of a charge to start in this project |
-| `pipefall check --restore [SESSION_ID]` | Whether a session's last restore went in as it should. With no id, the session pipefall restored last here |
+| `pipefall check --restore [SESSION_ID]` | After a session compacts: whether its restore went in as it should. With no id, the session pipefall restored last here |
 | `pipefall status` | Whether pipefall does the work in this project, and if not, why |
-| `pipefall transcript [SESSION]` | Renders a session as a readable document: [its options](docs/transcript.md) |
-| `pipefall update` | Updates now |
-| `pipefall install`, `pipefall uninstall` | Puts pipefall's own copy in, or takes out everything it put in |
+| `pipefall transcript [SESSION]` | Writes a session out as a transcript: [its options](docs/transcript.md) |
+| `pipefall update` | Updates pipefall now |
+| `pipefall install`, `pipefall uninstall` | Installs pipefall's program from this binary, or takes out everything pipefall put in |
 | `pipefall version` | Says which version this is |
 
 ### How do I know it worked?
 
-Run `pipefall check` in the project after the agent starts. A made-up start, its
-long lines cut:
+After a new agent of a charge starts, run `pipefall check` in the project. A
+made-up start, its long lines cut:
 
 ```
 $ pipefall check
@@ -148,32 +163,32 @@ memory index lines: 9; found in what the agent was given: 9
 Every line should hold. If one doesn't, stop that agent before it works on a
 handover in doubt.
 
-## The restore
+## What happens when a session compacts?
 
-When a session's context fills, or you run `/compact`, Claude Code replaces the
-conversation with a summary. Pipefall puts the session's own record back right
-after.
+When a session's context window fills, or you run `/compact`, Claude Code replaces
+the conversation with a summary. Pipefall's restore puts the session's own
+transcript back right after.
 
-1. **Before the compaction,** it starts rendering the session in the background:
-   its earlier summaries, then its recent stretch word for word. Compacting takes
-   a minute or two, so the rendering is usually ready when it ends.
-2. **After the compaction,** it inserts the document in labelled parts, in order.
+1. **Before the compaction,** pipefall starts writing the session out in the
+   background: its earlier summaries, then its recent stretch word for word.
+   Compacting takes a minute or two, so the transcript is usually ready when it
+   ends.
+2. **After the compaction,** pipefall inserts the transcript in parts, in order.
    If it's larger than about a quarter of what the session held (or of 200,000
    tokens), the first part and the newest parts that fit go in, and the first
    part says where the rest is.
-3. **If the rendering isn't ready 2 minutes after the compaction,** pipefall
-   doesn't hold your session up. It inserts one line saying where the record will
-   be, and the session carries on while the rendering finishes.
+3. **If the transcript isn't ready 2 minutes after the compaction,** pipefall
+   doesn't hold your session up. It inserts one line saying where the transcript
+   will be, and the session carries on while it finishes.
 
-Beside the document it writes the *whole record*: every session word for word,
-for anything the document leaves out. Both stay in `~/.claude/pipefall/state/`
-for 30 days, then pipefall deletes them.
+Beside the transcript, pipefall writes its whole record. Both stay in
+`~/.claude/pipefall/state/` for 30 days, then pipefall deletes them.
 
-Agents are skipped (a charge's agents get their handover instead), and so are
+Subagents are skipped (a charge's agents get their handover instead), and so are
 `claude -p` and the Agent SDK. To turn the restore off, see
 [Turning it off](#turning-it-off).
 
-## Sizes and knobs
+## How big is a handover?
 
 | Knob | Where | Default | What it sets |
 | --- | --- | --- | --- |
@@ -184,14 +199,13 @@ Agents are skipped (a charge's agents get their handover instead), and so are
 
 What an agent held is what its last reply was given, by the usage Claude Code
 records. Where an agent or a session held less than 200,000 tokens, the smallest
-window of current Claude models, the share is of 200,000: one that finished early
-held little, though the next has room. A part is about 2,250 tokens: a handover
-has room for 40, a restore for 64.
-Where no usage is recorded, a handover takes as many parts as it has room for. An
-invalid share (not above 0 and at most 1) counts as the default, with a line in
-pipefall's `errors.log`.
+context window of current Claude models, the share is of 200,000: one that
+finished early held little, though the next has room. A part is about 2,250
+tokens: a handover has room for 40, a restore for 64. Where no usage is recorded,
+a handover takes as many parts as it has room for. An invalid share (not above 0
+and at most 1) counts as the default, with a line in pipefall's `errors.log`.
 
-## Updating
+## How does pipefall update?
 
 Pipefall checks for a new release at most once a day, when a session starts,
 without making the session wait. Most days there's nothing new, and it does
@@ -224,7 +238,7 @@ themselves if you turn on auto-update for its marketplace.
 | One charge's handover | Take `pipefall: true` out of its definition |
 | The restore | `"env": { "PIPEFALL_RESTORE": "off" }` in a settings file |
 | Pipefall for everyone in an organisation | `"enabledPlugins": { "pipefall@pipefall": false }` in managed settings |
-| Pipefall altogether | `claude plugin uninstall pipefall@pipefall`; its own copy removes itself at the next session start. A direct install: `pipefall uninstall` |
+| Pipefall altogether | `claude plugin uninstall pipefall@pipefall`; pipefall's installed program removes itself at the next session start. A direct install: `pipefall uninstall` |
 
 Uninstalling takes out exactly what pipefall put in, and leaves a copy of
 `settings.json` from before in `~/.claude/backups/`.
@@ -243,10 +257,11 @@ irm https://github.com/elijahmontenegro/pipefall/releases/latest/download/instal
 ```
 
 Each checks the signed list of releases and the binary's checksum, then runs
-`pipefall install`. The first needs `curl` or `wget`, and `openssl` or `perl`. `PIPEFALL_VERSION` picks the release: `latest`, `stable`, or a
-version such as `0.3.0`.
+`pipefall install`. The first needs `curl` or `wget`, and `openssl` or `perl`.
+`PIPEFALL_VERSION` picks the release: `latest`, `stable`, or a version such as
+`0.3.0`.
 
-The plugin's first start installs that same copy, with hook entries in your
+The plugin's first start installs that same program, with hook entries in your
 `settings.json`, so pipefall works wherever your own settings' hooks run. Both
 fire on every event; the first to claim it does the work, and off means off for
 both.
@@ -294,11 +309,11 @@ wherever `CLAUDE_CONFIG_DIR` points.
 
 | What | Where |
 | --- | --- |
-| Its own folder | `~/.claude/pipefall/`: its binaries, the renderings it hands over, its working files, and a copy of `settings.json` before each change |
+| Its own folder | `~/.claude/pipefall/`: its program, the handovers and restores it writes, its working files, and a copy of `settings.json` before each change |
 | Its hooks | 106 entries in `~/.claude/settings.json` |
 | Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` if no skill of yours has that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
-| What it reads | Claude Code's session logs, agent definitions and memory indexes, plugin records, and settings at every scope |
+| What it reads | Claude Code's session logs, subagent definitions and memory indexes, plugin records, and settings at every scope |
 | `pipefall transcript` | Writes where you tell it, `~/Documents` by default |
 
 It never writes in a project: a charge's definition and memory are the project's own.
@@ -312,14 +327,15 @@ the network.
 
 **What does it cost in context?** About a quarter of what the agent before held,
 or of 200,000 tokens if it held less, and at most 40 parts, about 90,000 tokens.
-An agent that stopped at 600,000 tokens in a 1M window passes on up to 90,000;
-one that stopped at 160,000 in a 200K window, or finished its task at 40,000,
-passes on up to 50,000. A restore takes about a quarter of what the session held,
-or of 200,000. `pipefall-share` changes the handover's share.
+An agent that stopped at 600,000 tokens in a 1M context window passes on up to
+90,000; one that stopped at 160,000 in a 200K window, or finished its task at
+40,000, passes on up to 50,000. A restore takes about a quarter of what the
+session held, or of 200,000. `pipefall-share` in a charge's definition changes
+the quarter.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts, `pipefall
-check` after, and the rendering itself in `~/.claude/pipefall/state/`, one folder
-per project. `pipefall transcript` renders any session the same way.
+check` after, and the handover itself in `~/.claude/pipefall/state/`, one folder
+per project. `pipefall transcript` writes out any session the same way.
 
 ## Licence
 

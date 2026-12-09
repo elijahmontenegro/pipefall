@@ -35,7 +35,7 @@ go test ./...
 
 The tests run the hooks as Claude Code does, every part at once, on made-up
 projects and logs, in scratch folders only. They use pipefall's own renderer, or
-a stand-in where a test needs a document of a known size, a slow render or a
+a stand-in where a test needs a transcript of a known size, a slow render or a
 failing one. A few use `sh`, `perl` or `git` where the machine has them, and skip
 where it doesn't.
 
@@ -62,13 +62,13 @@ go run ./tools/compare restore -a HEAD -pick 3
   the repository, which it builds. `-b` names the other, the working tree unless
   given.
 - `render` runs `pipefall transcript` on each log with both builds, the flags
-  after `--` included. It compares the documents, the whole records beside them,
+  after `--` included. It compares the transcripts, the whole records beside them,
   their names and the notes.
 - `restore` does the same for what pipefall puts back after a compaction, then
-  starts the parts as Claude Code does, and checks that they insert the document
+  starts the parts as Claude Code does, and checks that they insert the transcript
   whole and in order.
 - Each difference is reported by kind (a block missing, extra, moved or reworded,
-  spacing, an elision, the document's structure) and by position, never by what a
+  spacing, an elision, the transcript's structure) and by position, never by what a
   log says, so a run can be shared.
 - With no log named, `-pick`, `-agents` and `-exports` choose logs of every size,
   and `-all` takes every one.
@@ -82,7 +82,7 @@ Windows, and goes on only if all three built the same bytes. Then it:
 1. adds the release to the index, `RELEASES`, and signs it with the release key;
 2. replaces the `plugin` branch with one commit: the plugin with its binaries, the
    launcher and the macOS and Linux binaries recorded as programs. It keeps no
-   older build: the plugin's binaries only start pipefall's own copy, which
+   older build: the plugin's binaries only start pipefall's installed program, which
    updates itself from the releases;
 3. publishes the GitHub release, with the binaries, `SHA256SUMS`, `RELEASES` and
    its signature, the installers and `LICENSE`, as the updater and the one-line

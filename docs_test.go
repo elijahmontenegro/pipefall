@@ -151,3 +151,48 @@ func TestTheDocsLinksAreThere(t *testing.T) {
 		}
 	}
 }
+
+// TestChargeHasOneSenseDefinedBeforeUse: the one-liners a person meets first,
+// where nothing can be defined, never say "charge"; the README's first
+// "charge" is where it defines one, a long-running agent.
+func TestChargeHasOneSenseDefinedBeforeUse(t *testing.T) {
+	var lines []string
+	for _, path := range []string{".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`"description":\s*"([^"]*)"`).FindAllStringSubmatch(string(data), -1) {
+			lines = append(lines, path+": "+m[1])
+		}
+	}
+	workflow, err := os.ReadFile(".github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, notes, _ := strings.Cut(string(workflow), "name: Publish the GitHub release")
+	notes, _, _ = strings.Cut(notes, "} > notes.md")
+	for _, line := range strings.Split(notes, "\n") {
+		if strings.Contains(line, "echo \"") {
+			lines = append(lines, "release notes: "+strings.TrimSpace(line))
+		}
+	}
+	if len(lines) < 5 {
+		t.Fatalf("found %d one-liners: %q", len(lines), lines)
+	}
+	for _, line := range lines {
+		if strings.Contains(strings.ToLower(line), "charge") {
+			t.Errorf("a one-liner says charge, which it can't define: %s", line)
+		}
+	}
+	data, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := strings.ReplaceAll(string(data), "\r\n", "\n")
+	first := strings.Index(strings.ToLower(readme), "charge")
+	if definition := "a **charge**: a long-running agent, one role carried by one\n   agent after another."; first < 4 ||
+		!strings.HasPrefix(readme[first-4:], definition) {
+		t.Errorf("the README's first \"charge\" isn't its definition: %q", readme[max(0, first-40):min(len(readme), first+80)])
+	}
+}

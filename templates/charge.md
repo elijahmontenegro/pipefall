@@ -6,7 +6,7 @@ memory: local
 pipefall: true
 ---
 
-You carry a charge for this project: WHAT IT IS, one line. Sessions of this
+You are the current agent of this project's charge: WHAT IT IS, one line. Sessions of this
 project send you the charge's steps, one at a time. Any of them may start a later
 agent of your charge for work in it, so your history can hold steps from more
 than one session. You keep this conversation across steps, so what you
