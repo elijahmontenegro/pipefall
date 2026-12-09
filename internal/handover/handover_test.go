@@ -496,6 +496,15 @@ func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, h
 	if !inOrder(t, p, id, upTo(k)) {
 		t.Error("the parts must finish in order")
 	}
+	// A part with nothing to insert doesn't wait its turn: it ends long
+	// before the last part that inserts, which waits for k-1 others.
+	if k >= 4 {
+		for entry, f := range done {
+			if entry > k && !f.ended.Before(done[k].ended) {
+				t.Errorf("part %d, with nothing to insert, ended after the last part that inserts", entry)
+			}
+		}
+	}
 	return k, n
 }
 

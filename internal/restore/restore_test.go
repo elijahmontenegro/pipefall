@@ -385,7 +385,11 @@ func TestWithNoEventOnePartStartsTheRender(t *testing.T) {
 }
 
 // TestPastTheDeadlineTheFirstPartSaysWhereTheWholeRecordWillBe: the first part
-// inserts one line, the others nothing, and the render goes on.
+// inserts one line, the others nothing, and the render goes on. The first part
+// gives up at its deadline, and every part ends at once after it: none waits
+// its turn, nor starts a render of its own. Times are taken from the first
+// part's own start, as the consumed record has it, since how long the system
+// takes to start sixteen processes on a busy machine is not the hook's.
 func TestPastTheDeadlineTheFirstPartSaysWhereTheWholeRecordWillBe(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Set("PIPEFALL_TEST_SLEEP", "6s")
@@ -401,6 +405,7 @@ func TestPastTheDeadlineTheFirstPartSaysWhereTheWholeRecordWillBe(t *testing.T) 
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	first := eventOf(t, p)
 	began := time.Now()
 	done := start(t, p, sessionStart(log, "compact"), 16, "PIPEFALL_TEST_DEADLINE=2s")
 	texts := inserted(t, done)
@@ -412,10 +417,19 @@ func TestPastTheDeadlineTheFirstPartSaysWhereTheWholeRecordWillBe(t *testing.T) 
 		!strings.Contains(texts[1], "_transcript_all.md") {
 		t.Errorf("the first part: %q", texts[1])
 	}
+	c := consumedOf(t, p, first)
+	started := time.Unix(0, c.Start)
+	late := fmt.Sprintf("(the system started part 1 %s after the parts were launched)", started.Sub(began).Round(time.Millisecond))
+	if held := c.At.Sub(started); held > 2*time.Second+1500*time.Millisecond {
+		t.Errorf("part 1 gave up %s after it started, with a deadline of 2 s %s; errors.log:\n%s", held, late, errorsOf(p))
+	}
 	for part, f := range done {
-		if took := f.ended.Sub(began); took > 5*time.Second {
-			t.Errorf("part %d took %s", part, took)
+		if took := f.ended.Sub(started); took > 5*time.Second {
+			t.Errorf("part %d ended %s after part 1 started %s", part, took, late)
 		}
+	}
+	if now := eventOf(t, p); now.ID != first.ID {
+		t.Errorf("a part started a render of its own, %s (%s), beside %s; errors.log:\n%s", now.ID, now.Trigger, first.ID, errorsOf(p))
 	}
 	if err := preparing.Wait(); err != nil {
 		t.Fatal(err)
@@ -427,6 +441,17 @@ func TestPastTheDeadlineTheFirstPartSaysWhereTheWholeRecordWillBe(t *testing.T) 
 	if c := consumedOf(t, p, ev); c.Said != "late" {
 		t.Errorf("consumed: %+v", c)
 	}
+}
+
+// errorsOf is what pipefall wrote to its errors.log files in the project.
+func errorsOf(p *fixture.Project) string {
+	logs, _ := filepath.Glob(filepath.Join(p.Data, "*", "errors.log"))
+	var all []byte
+	for _, l := range logs {
+		data, _ := os.ReadFile(l)
+		all = append(all, data...)
+	}
+	return string(all)
 }
 
 func fileExists(path string) bool {

@@ -140,6 +140,13 @@ func together(recorded int64, started time.Time) bool {
 func (r *run) look() (*Event, state) {
 	var ev Event
 	if err := readJSON(r.place.event(), &ev); err != nil || !safeName(ev.ID) {
+		// An event that is there but can't be read now (Windows refuses a
+		// file a scanner holds, for as long as it holds it) is a render under
+		// way, never none: none would start a second one.
+		var opening *fs.PathError
+		if errors.As(err, &opening) && !errors.Is(err, fs.ErrNotExist) {
+			return nil, waiting
+		}
 		return nil, none
 	}
 	var c Consumed
