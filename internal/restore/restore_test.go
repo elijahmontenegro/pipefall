@@ -199,16 +199,16 @@ func inOrder(t *testing.T, p *fixture.Project, last int) bool {
 	return err == nil
 }
 
-// observedInOrder reports whether parts 1 to last ended one after another as
-// this test learned of their ends: an outside process, as Claude Code is.
-// It holds when the parts go in AfterExit apart.
-func observedInOrder(done map[int]finished, last int) bool {
-	for part := 2; part <= last; part++ {
-		if !done[part].ended.After(done[part-1].ended) {
-			return false
-		}
+// observe reports, without failing, where this test, an outside process as
+// Claude Code is, learned of parts 1 to last ending out of order, and how late
+// (fixture.Observe): the parts' own notes are what show the order.
+func observe(t *testing.T, p *fixture.Project, done map[int]finished, last int) {
+	t.Helper()
+	ended := map[int]time.Time{}
+	for part, f := range done {
+		ended[part] = f.ended
 	}
-	return true
+	p.Observe(func(key string) bool { return strings.HasPrefix(key, sessionID+"-") }, ended, upTo(last))
 }
 
 func folderOf(p *fixture.Project) string {
@@ -334,9 +334,10 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	if joined.String() != document || !endsAtTheResumeLine(joined.String()) {
 		t.Error("the joined parts are not the document, ending at the resume line")
 	}
-	if !inOrder(t, p, len(pieces)) || !observedInOrder(done, len(pieces)) {
+	if !inOrder(t, p, len(pieces)) {
 		t.Error("each part must finish after the one before it")
 	}
+	observe(t, p, done, len(pieces))
 	c := consumedOf(t, p, ev)
 	if c.Parts != len(pieces) || c.Pieces != len(pieces) || c.Tokens != 900000 || c.Source != "the last reply before it" {
 		t.Errorf("consumed: %+v", c)
@@ -453,9 +454,10 @@ func TestWithNoEventOnePartStartsTheRender(t *testing.T) {
 			t.Errorf("part %d differs", part)
 		}
 	}
-	if !inOrder(t, p, len(pieces)) || !observedInOrder(done, len(pieces)) {
+	if !inOrder(t, p, len(pieces)) {
 		t.Error("each part must finish after the one before it")
 	}
+	observe(t, p, done, len(pieces))
 	if got := renders(t, p); len(got) != 1 || ev.Trigger != "session-start" {
 		t.Errorf("renders: %v, trigger %q", got, ev.Trigger)
 	}

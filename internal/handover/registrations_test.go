@@ -146,10 +146,11 @@ func oneOrTheOther(t *testing.T, p *fixture.Project, plugin, ownCopy registratio
 			winner = done[ownCopy.name]
 		}
 		pieces := parts.Cut(p.Rendering())
-		if got := keys(inserted(t, winner)); len(got) != len(pieces) || !inOrder(t, p, id, upTo(len(pieces))) || !observedInOrder(winner, upTo(len(pieces))) {
+		if got := keys(inserted(t, winner)); len(got) != len(pieces) || !inOrder(t, p, id, upTo(len(pieces))) {
 			t.Errorf("round %d: the handover went in as parts %v, in order: %v; errors.log:\n%s",
-				round, got, inOrder(t, p, id, upTo(len(pieces))) && observedInOrder(winner, upTo(len(pieces))), errorsLogged(p))
+				round, got, inOrder(t, p, id, upTo(len(pieces))), errorsLogged(p))
 		}
+		observe(t, p, id, winner, upTo(len(pieces)))
 	}
 	if got := p.Renders(); len(got) != 1 {
 		t.Errorf("rendered %d times for three starts of two registrations", len(got))

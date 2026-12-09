@@ -158,6 +158,49 @@ func (p *Project) Noted(match func(key string) bool, part int, did string) bool 
 	return found
 }
 
+// Says is when each part of a start match picks said its piece, by its own
+// note: from it, a test measures how late an outside observer learned of each
+// part's end.
+func (p *Project) Says(match func(key string) bool) map[int]time.Time {
+	says := map[int]time.Time{}
+	filepath.WalkDir(p.Data, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != parts.OrderLog {
+			return nil
+		}
+		data, _ := os.ReadFile(path)
+		for _, line := range strings.Split(string(data), "\n") {
+			var n parts.OrderNote
+			if json.Unmarshal([]byte(line), &n) == nil && match(n.Key) && n.Did == "says" {
+				says[n.Part] = n.Time
+			}
+		}
+		return nil
+	})
+	return says
+}
+
+// Observe reports, without failing, where a test, an outside process as Claude
+// Code is, learned of the parts listed ending out of order, with how late it
+// learned of each: its end stamp after the part's own note of saying its
+// piece. The parts' own notes are what show the order (FollowedInOrder). When
+// they show it, a reversal in the stamps is the observer's own lag: on a busy
+// runner that reaches seconds (5.1 s on an Intel Mac in CI), against the
+// AfterExit between two parts' ends, so no bound on it would both hold there
+// and still see a misorder at that scale.
+func (p *Project) Observe(match func(key string) bool, ended map[int]time.Time, list []int) {
+	p.t.Helper()
+	says := p.Says(match)
+	for i := 1; i < len(list); i++ {
+		a, b := list[i-1], list[i]
+		if ended[b].After(ended[a]) {
+			continue
+		}
+		p.t.Logf("the observer learned of part %d's end %s before part %d's: of part %d's %s after its note of saying its piece, of part %d's %s after",
+			b, ended[a].Sub(ended[b]).Round(time.Millisecond), a,
+			a, ended[a].Sub(says[a]).Round(time.Millisecond), b, ended[b].Sub(says[b]).Round(time.Millisecond))
+	}
+}
+
 // followed checks one start's notes.
 func followed(notes []note, went []int) error {
 	says := map[int]note{}

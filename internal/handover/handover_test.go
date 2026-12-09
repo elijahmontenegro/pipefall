@@ -180,16 +180,16 @@ func inOrder(t *testing.T, p *fixture.Project, id string, list []int) bool {
 	return err == nil
 }
 
-// observedInOrder reports whether the parts listed ended one after another
-// as this test learned of their ends: an outside process, as Claude Code is.
-// It holds when the parts go in AfterExit apart.
-func observedInOrder(done map[int]finished, list []int) bool {
-	for i := 1; i < len(list); i++ {
-		if !done[list[i]].ended.After(done[list[i-1]].ended) {
-			return false
-		}
+// observe reports, without failing, where this test, an outside process as
+// Claude Code is, learned of the parts listed ending out of order, and how
+// late (fixture.Observe): the parts' own notes are what show the order.
+func observe(t *testing.T, p *fixture.Project, id string, done map[int]finished, list []int) {
+	t.Helper()
+	ended := map[int]time.Time{}
+	for part, f := range done {
+		ended[part] = f.ended
 	}
-	return true
+	p.Observe(func(key string) bool { return strings.HasSuffix(key, "-"+id) }, ended, list)
 }
 
 // body is a part's text after its label line.
@@ -226,9 +226,10 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 		}
 		joined.WriteString(body(texts[part]))
 	}
-	if !inOrder(t, p, "new", upTo(len(pieces))) || !observedInOrder(done, upTo(len(pieces))) {
+	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("each part must finish after the one before it")
 	}
+	observe(t, p, "new", done, upTo(len(pieces)))
 	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
 		t.Errorf("rendered once for every part: %v", got)
 	}
@@ -523,9 +524,7 @@ func TestASixtyFourPartHandoverGoesInInOrder(t *testing.T) {
 	if k != parts.Count || parts.Count != 64 || n <= k {
 		t.Errorf("%d of %d parts went in; 64, the most there are entries for, was wanted", k, n)
 	}
-	if !observedInOrder(done, upTo(k)) {
-		t.Error("an outside observer saw the parts end out of order")
-	}
+	observe(t, p, "new", done, upTo(k))
 	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
 		t.Errorf("renders: %v", got)
 	}
