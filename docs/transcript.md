@@ -77,7 +77,6 @@ The person asked for a plan of the orchard: five rows, pears on the north side �
 ● Row 3 is a metre further east now; the plan and the map agree.
 ⎿ Bash(go test ./...)
   ⎿ ok  	example.com/orchard	0.21s
-[Claude Resuming...]
 ```
 
 ## Who reads it
@@ -92,7 +91,8 @@ things:
   What was tried, found, decided and refused carries forward only as it was said;
 - **what failed,** since a failure is a fact the next reader needs, and a
   success's output rarely is;
-- **where the transcript stops,** so the reader resumes there and nowhere else;
+- **where the record stops.** The transcript ends on the last thing that
+  happened, with nothing added, so the reader carries on from there;
 - **a way to everything else.** What the transcript leaves out is in the whole
   record beside it, and the transcript says where.
 

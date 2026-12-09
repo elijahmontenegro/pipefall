@@ -18,7 +18,7 @@ const leftNote = "**Left out for length.**"
 // turns of the sessions' verbatim stretches, as few as it can, each run of
 // them marked with a line saying how many lines it held and where they are.
 // What stays: every session's header, the summaries the cap kept, and the
-// newest turn, which ends where the agent resumes.
+// newest turn, with which the document ends.
 //
 // head is what comes before the body (the preamble and its note); body is the
 // sessions with their summaries' ladder marks still in, which it keeps. fits

@@ -69,8 +69,8 @@ summaries stand in, when, the tools used and the files changed.
 
 Calls are one line each. A call that failed shows its output; the last few calls
 show what they returned. Calls the assistant reported on afterwards are left out:
-its words say what they found. `[Claude Resuming...]` ends the transcript, where
-whoever reads it picks up.
+its words say what they found. The transcript ends on the last thing the log
+records, with nothing added after it: whoever reads it picks up there.
 
 ## Modes
 

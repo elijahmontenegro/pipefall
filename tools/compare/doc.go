@@ -15,8 +15,8 @@ import (
 // A document is read as a list of blocks, each a part a reader would point
 // at: a session's header, a summary, a heading, a prompt, what the
 // assistant said, a tool call and what it returned, an event such as an
-// interruption or a compaction, a gap of days, the resume line, a line of the
-// log that could not be read. A line that opens none of these, blank lines
+// interruption or a compaction, a gap of days, the resume line an older
+// build ended a document with, a line of the log that could not be read. A line that opens none of these, blank lines
 // included, goes on with the block before it.
 //
 // Two documents are compared block by block, their text exactly, and what

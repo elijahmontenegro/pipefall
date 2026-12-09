@@ -16,7 +16,6 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/restore"
-	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 func restoreMode(args []string) error {
@@ -134,8 +133,7 @@ func restoreOne(o *options, a, b *side, log, dir string) (string, bool) {
 
 // checkParts starts a build's parts at once, as Claude Code starts a hook's
 // entries, after a compaction of the session in log, and checks that what
-// they insert, joined as Claude Code joins them, is the document exactly,
-// ending at the resume line.
+// they insert, joined as Claude Code joins them, is the document exactly.
 func checkParts(o *options, s *side, data, log, session, document string) (string, bool) {
 	doc, err := os.ReadFile(document)
 	if err != nil {
@@ -160,9 +158,8 @@ func checkParts(o *options, s *side, data, log, session, document string) (strin
 	}
 	joined := parts.Join(got)
 	equal := joined == string(doc)
-	resumes := strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine)
-	return fmt.Sprintf("%d went in of %d parts, joined the document exactly %v, in order %v, ending at the resume line %v, in %.1fs",
-		len(texts), len(pieces), equal, inOrder, resumes, took.Seconds()), equal && inOrder && resumes && len(texts) > 0
+	return fmt.Sprintf("%d went in of %d parts, joined the document exactly %v, in order %v, in %.1fs",
+		len(texts), len(pieces), equal, inOrder, took.Seconds()), equal && inOrder && len(texts) > 0
 }
 
 // parts starts every part at once and gives what each inserted, and

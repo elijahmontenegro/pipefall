@@ -73,12 +73,48 @@ func TestCheckSeesAWholeHandoverInOrder(t *testing.T) {
 	}
 	n := len(pieces)
 	for _, want := range []string{"agent new: builder\n", fmt.Sprintf("parts in order: true, whole: true (%d of %d parts)\n", n, n),
-		"joined parts equal a transcript: " + rendering + "\n", "lines: 402; ends at the resume line: true",
+		"joined parts equal a transcript: " + rendering + "\n", "\nlines: 401\n",
 		"model: ['test-model']; hook errors in its log: 0; pipefall errors for it: 0", "memory: no index yet at "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
 	}
+	if strings.Contains(out, "resume") {
+		t.Errorf("check looks for a resume line:\n%s", out)
+	}
+}
+
+// TestCheckSeesAnOlderHandoverEndingWithTheResumeLineWhole: transcripts once
+// ended with a resume line, and a handover that went in so is checked as any
+// is: by its parts, its order and its bytes, the line among them.
+func TestCheckSeesAnOlderHandoverEndingWithTheResumeLineWhole(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	_, rendering := handedOver(t, p, old)
+	folder, err := charge.Renderings(p.Folder, charge.DataRoot(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(folder, rendering)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := string(data) + "\r\n[Claude Resuming...]\r\n"
+	if err := os.WriteFile(path, []byte(older), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pieces := parts.Cut(older)
+	p.Agent("new", "builder", true, nil, 0, handed(pieces)...)
+	code, out, errs := run(t, "new", "--project", p.Project, "--wait", "0")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	n := len(pieces)
+	wants(t, out, fmt.Sprintf("parts in order: true, whole: true (%d of %d parts)\n", n, n),
+		"joined parts equal a transcript: "+rendering+"\n", "\nlines: 403\n")
 }
 
 // TestCheckFindsTheProjectThroughALink: a project named through a link (a

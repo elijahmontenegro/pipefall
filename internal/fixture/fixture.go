@@ -461,7 +461,6 @@ func standInFile(log, last, cap, room, out string) (transcript.Written, error) {
 	for n := first; n < lines; n++ {
 		all = append(all, Line(shape, logName, n))
 	}
-	all = append(all, "[Claude Resuming...]")
 	if err := os.WriteFile(out, []byte(within(all, "\r\n", room)), 0o644); err != nil {
 		return transcript.Written{}, err
 	}
@@ -500,8 +499,9 @@ func count(path, line string) error {
 // the renderer does, it needs CLAUDE_CONFIG_DIR's projects folder, and writes
 // two files into the folder, a document and the whole record, each naming the
 // log. Each has a line for every record of the log as far as it is read,
-// marking an earlier restore, then PIPEFALL_TEST_LINES lines and the resume
-// line. PIPEFALL_TEST_SLEEP makes it slow. It counts its runs in runs.txt
+// marking an earlier restore, then PIPEFALL_TEST_LINES lines, and nothing
+// after them, as the renderer adds nothing after the last thing a log records.
+// PIPEFALL_TEST_SLEEP makes it slow. It counts its runs in runs.txt
 // beside the folder.
 func standInFolder(log, room, folder string) (transcript.Written, error) {
 	projects := filepath.Join(Home(), "projects")
@@ -531,7 +531,6 @@ func standInFolder(log, room, folder string) (transcript.Written, error) {
 	for n := range lines {
 		body = append(body, Line(os.Getenv("PIPEFALL_TEST_LINE"), filepath.Base(log), n))
 	}
-	body = append(body, "[Claude Resuming...]")
 	stem := strings.TrimSuffix(filepath.Base(log), ".jsonl")
 	id8 := stem[:min(8, len(stem))]
 	w := transcript.Written{

@@ -281,10 +281,6 @@ func leftBehind(t *testing.T, p *fixture.Project, patterns ...string) []string {
 	return found
 }
 
-func endsAtTheResumeLine(s string) bool {
-	return strings.HasSuffix(strings.TrimRightFunc(s, text.IsSpace), parts.ResumeLine)
-}
-
 func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	p := fixture.New(t, 1200)
 	log := sessionLog(t, p, "cli", 900000)
@@ -327,8 +323,8 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 		}
 		in = append(in, texts[part])
 	}
-	if parts.Join(in) != document || !endsAtTheResumeLine(parts.Join(in)) {
-		t.Error("joined as Claude Code joins them, the parts are not the document byte for byte, ending at the resume line")
+	if parts.Join(in) != document {
+		t.Error("joined as Claude Code joins them, the parts are not the document byte for byte")
 	}
 	if !inOrder(t, p, len(pieces)) {
 		t.Error("each part must finish after the one before it")

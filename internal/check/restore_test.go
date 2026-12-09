@@ -119,8 +119,11 @@ func TestCheckRestoreSeesAWholeRestoreInOrder(t *testing.T) {
 	out := checkRestoreOf(t, p, append(talk(), compacted(restoredAs(pieces))...)...)
 	wants(t, out, "session "+session+": compactions in its log: 1\n", "restore inserted at 2026-01-02T11:00:00Z\n",
 		fmt.Sprintf("parts in order: true, whole: true (%d of %d parts); other hooks' texts in the same block: 1, 0 of them between its parts\n", n, n),
-		"joined parts equal the restore's transcript: "+filepath.Base(document)+"\n", "ends at the resume line: true",
+		"joined parts equal the restore's transcript: "+filepath.Base(document)+"\n", "\nlines: ",
 		"hook errors around it: 0; pipefall errors for its restores: 0 (")
+	if strings.Contains(out, "resume") {
+		t.Errorf("check looks for a resume line:\n%s", out)
+	}
 
 	// Out of order, it is not as it should be.
 	order := []int{1, 3, 2}

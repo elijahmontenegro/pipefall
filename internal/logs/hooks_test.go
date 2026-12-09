@@ -64,11 +64,33 @@ func readAll(t *testing.T, records []string) []Insertion {
 	return found
 }
 
-// handedDoc is a transcript as a handover holds it, cut in three.
+// handedDoc is a transcript as a handover holds it, cut in three, ending on
+// the last thing that happened.
 var handedDoc = []string{
 	"# Context for continuing this work\n\nmade up\n\n# Session: count fruit\n- session: `sess-1`",
 	"\n\U0000276F count the apples\n\U000025CF Seven apples.\n",
-	"[Claude Resuming...]\n",
+	"\U0000276F and the pears?\n\U000025CF Three pears.\n",
+}
+
+// TestAnInsertionEndingWithTheResumeLineIsKnownAsBefore: transcripts once
+// ended with a resume line, and the handovers and restores that went in
+// unlabelled before it was dropped still hold it. They are known by their
+// hooks as any is, and make the transcript, the line and all.
+func TestAnInsertionEndingWithTheResumeLineIsKnownAsBefore(t *testing.T) {
+	older := []string{handedDoc[0], handedDoc[1], "[Claude Resuming...]\n"}
+	joined := parts.Join(older)
+	for _, c := range []struct {
+		event, command, kind string
+	}{
+		{"SubagentStart", settingsHandover, HandoverKind},
+		{"SessionStart", restoreCommand, RestoreKind},
+	} {
+		found := readAll(t, added(c.event, pieceOf(c.command, older...)...))
+		if len(found) != 1 || found[0].Kind != c.kind || fmt.Sprint(found[0].Parts) != "[1 2 3]" ||
+			found[0].Text() != joined || found[0].Lines() != strings.Count(joined, "\n") {
+			t.Errorf("%s: %+v", c.kind, found)
+		}
+	}
 }
 
 func TestPipefallsInsertionIsKnownByTheHookThatMadeIt(t *testing.T) {

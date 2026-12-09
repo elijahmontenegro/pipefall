@@ -264,8 +264,8 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
 		t.Errorf("rendered once for every part, with the cap and within the parts: %v", got)
 	}
-	if !strings.HasSuffix(strings.TrimRightFunc(texts[len(pieces)], text.IsSpace), parts.ResumeLine) {
-		t.Error("the last part must end at the resume line")
+	if !strings.HasSuffix(p.Rendering(), texts[len(pieces)]) {
+		t.Error("the last part must end where the transcript does")
 	}
 	if left := append(leftBehind(t, p, "*.pid"), leftBehind(t, p, "*.lock")...); len(left) > 0 {
 		t.Errorf("markers left behind: %v", left)
@@ -681,8 +681,10 @@ func TestPipefallsOwnRendererHandsOver(t *testing.T) {
 	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("the parts did not end in order")
 	}
-	if !strings.Contains(rendering, "Weigh crate 59 of quinces.") || !strings.HasSuffix(rendering, parts.ResumeLine+"\n") {
-		t.Errorf("the rendering is not the previous agent's, ending where the next resumes: %q", rendering[max(0, len(rendering)-600):])
+	body := strings.TrimSuffix(rendering, "\n")
+	if last := body[strings.LastIndex(body, "\n")+1:]; !strings.Contains(rendering, "Weigh crate 59 of quinces.") ||
+		!strings.HasPrefix(last, "\U000025CF Crate 59: eleven quinces") || strings.Contains(rendering, "Resuming") {
+		t.Errorf("the rendering is not the previous agent's, ending on its last words: %q", rendering[max(0, len(rendering)-600):])
 	}
 }
 

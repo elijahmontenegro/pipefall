@@ -30,8 +30,7 @@
 // part runs it when PreCompact did not, and compares the documents and
 // whole records they made, and their names, the same way. Then it starts
 // NEW's parts as Claude Code starts a hook's entries, all at once, and checks
-// that what they insert is NEW's document's pieces, in order, ending at the
-// resume line.
+// that what they insert is NEW's document's pieces, in order.
 //
 // With no LOG named, -pick, -agents and -exports choose logs of every size
 // from this machine's sessions and claude.ai exports, and -all takes every

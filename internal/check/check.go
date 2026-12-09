@@ -387,8 +387,7 @@ match:
 		}
 		fmt.Fprintln(stdout, line)
 		fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, matched)
-		fmt.Fprintf(stdout, "lines: %d; ends at the resume line: %v\n", len(text.SplitLines(joined, false)),
-			strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine))
+		fmt.Fprintf(stdout, "lines: %d\n", len(text.SplitLines(joined, false)))
 	}
 	modelSaw(stdout, log, in, path, joined, joiner)
 }

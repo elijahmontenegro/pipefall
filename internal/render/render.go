@@ -92,8 +92,6 @@ type Options struct {
 	// Resuming marks the session the document resumes: the last of it. It
 	// alone keeps the calls in flight after the assistant's last words.
 	Resuming bool
-	// ResumeMarker ends the text with the resume line.
-	ResumeMarker bool
 	// KeepBranches keeps what a rewind or a regenerated answer left behind.
 	KeepBranches bool
 	// SinceGap, in days, makes a gap of that length or more a boundary.
@@ -114,8 +112,8 @@ type Session struct {
 	Meta logs.Session
 	// ID is the log's stem.
 	ID string
-	// Text is the header, the body and, with Options.ResumeMarker, the
-	// resume line.
+	// Text is the header and the body, which ends on the last thing the
+	// log records.
 	Text string
 	// Notes say what the render left out or changed, a line each.
 	Notes []string

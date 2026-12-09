@@ -72,10 +72,6 @@ const Joiner = "\n"
 // end. Tests shorten it.
 var Wait = 240 * time.Second
 
-// ResumeLine is the line the transcript tool ends a rendering with, where the
-// agent resumes.
-const ResumeLine = "[Claude Resuming...]"
-
 // Units is the length of s in UTF-16 units.
 func Units(s string) int {
 	n := 0

@@ -141,6 +141,10 @@ func (r *renderer) finish() *Session {
 			kept = append(kept, l)
 		}
 	}
+	// A block that is only the line older transcripts ended with goes, as it
+	// always did; inside a message, such as a transcript pasted into a prompt,
+	// it is that message's words and stays. The transcript adds none of its
+	// own: it ends on the last thing the log records.
 	lines := kept[:0]
 	for _, l := range collapseBlanks(kept) {
 		if text.TrimSpace(l) != paste.Resuming {
@@ -149,9 +153,6 @@ func (r *renderer) finish() *Session {
 	}
 	for len(lines) > 0 && text.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
-	}
-	if o.ResumeMarker {
-		lines = append(lines, "", paste.Resuming)
 	}
 	s.Text = strings.Join(lines, "\n") + "\n"
 	if !o.LadderMarks {

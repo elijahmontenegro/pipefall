@@ -119,7 +119,6 @@ func document(paths []string, tails []bool, extras []int, note string, around, r
 			SinceGap:     f.sinceGap,
 			RungLimit:    max(0, f.rungs),
 			Resuming:     last,
-			ResumeMarker: last,
 			LadderMarks:  true,
 			Rendering:    rendering,
 			Corpus:       corpus,

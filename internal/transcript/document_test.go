@@ -141,9 +141,14 @@ func TestTheWholeRecordGoesBesideTheDocument(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	// The transcript ends on the last thing the log records, with nothing
+	// added after it.
+	if !strings.HasSuffix(string(text), "\U000025CF Sigma done.\n") || strings.Contains(string(text), "Resuming") {
+		t.Errorf("the document ends %q", text[max(0, len(text)-30):])
+	}
 	// To the standard output, as print writes it: a line end after.
 	code, stdout, _ := run(src, "-o", "-")
-	if code != 0 || !strings.HasSuffix(stdout, "[Claude Resuming...]\n\n") {
+	if code != 0 || !strings.HasSuffix(stdout, "\U000025CF Sigma done.\n\n") {
 		t.Errorf("exit %d, ends %q", code, stdout[max(0, len(stdout)-30):])
 	}
 	if _, err := os.Stat(filepath.Join(home, "Documents", "repo_0f0f0f0f_transcript_all.md")); err != nil {
@@ -152,35 +157,51 @@ func TestTheWholeRecordGoesBesideTheDocument(t *testing.T) {
 }
 
 // --last walks back from an agent to the one whose transcript it was
-// handed, which the document then holds first.
+// handed, which the document then holds first. The handover went in as the
+// transcript alone, known by the hook that printed it: as one is now, ending
+// on the last thing that happened, and as one was before the resume line was
+// dropped, ending with it. Either stands in as one line, and neither leaves
+// anything of itself in the transcript.
 func TestLastWalksBackThroughAHandover(t *testing.T) {
-	w := newWorld(t)
-	_, dir := w.sessions("repo")
-	sub := filepath.Join(dir, "s0", "subagents")
-	os.MkdirAll(sub, 0o755)
-	first := filepath.Join(sub, "agent-aaaa1111.jsonl")
-	w.log(first, 0, 0, `{"type":"user","uuid":"p1","isSidechain":true,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"build zeta"}}`,
-		`{"type":"assistant","uuid":"p2","parentUuid":"p1","isSidechain":true,"timestamp":"2026-01-01T00:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Zeta built."}]}}`)
-	doc := "# Context for continuing this work\n\nmade up\n\n# Session: build zeta\n- session: `agent-aaaa1111`\n\n[Claude Resuming...]"
-	second := filepath.Join(sub, "agent-bbbb2222.jsonl")
-	stdout := `{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": ` + quote(doc) + `}}`
-	w.log(second, 1, 0, `{"type":"attachment","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_success","hookName":"SubagentStart:builder","hookEvent":"SubagentStart","stdout":`+quote(stdout)+`,"command":"C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe handover --part 1 --parts 40"}}`,
-		`{"type":"attachment","uuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_additional_context","hookEvent":"SubagentStart","content":[`+quote(doc)+`]}}`,
-		`{"type":"user","uuid":"q1","parentUuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:01:00Z","message":{"role":"user","content":"Carry on."}}`,
-		`{"type":"assistant","uuid":"q2","parentUuid":"q1","isSidechain":true,"timestamp":"2026-01-02T00:02:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Continuing theta."}]}}`)
-	out := filepath.Join(w.root, "out") + string(filepath.Separator)
-	for _, last := range []string{"1", "2"} {
-		if code, _, notes := run(second, "--last", last, "-o", out); code != 0 {
-			t.Fatalf("--last %s: exit %d: %s", last, code, notes)
-		}
-	}
-	one, _ := os.ReadFile(filepath.Join(out, "carry-on_agent-bbbb2222_transcript.md"))
-	two, _ := os.ReadFile(filepath.Join(out, "build-zeta_agent-aaaa1111+1_transcript_last-2.md"))
-	if strings.Contains(string(one), "(agent-aaaa1111)") || !strings.Contains(string(one), "Continuing theta.") {
-		t.Errorf("--last 1:\n%s", one)
-	}
-	if !strings.Contains(string(two), "(agent-aaaa1111)") || !strings.Contains(string(two), "(agent-bbbb2222)") {
-		t.Errorf("--last 2 did not walk back:\n%s", two)
+	for name, doc := range map[string]string{
+		"now":    "# Context for continuing this work\n\nmade up\n\n# Session: build zeta\n- session: `agent-aaaa1111`\n\n\U000025CF Zeta built.",
+		"before": "# Context for continuing this work\n\nmade up\n\n# Session: build zeta\n- session: `agent-aaaa1111`\n\n\U000025CF Zeta built.\n\n[Claude Resuming...]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			_, dir := w.sessions("repo")
+			sub := filepath.Join(dir, "s0", "subagents")
+			os.MkdirAll(sub, 0o755)
+			first := filepath.Join(sub, "agent-aaaa1111.jsonl")
+			w.log(first, 0, 0, `{"type":"user","uuid":"p1","isSidechain":true,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"build zeta"}}`,
+				`{"type":"assistant","uuid":"p2","parentUuid":"p1","isSidechain":true,"timestamp":"2026-01-01T00:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Zeta built."}]}}`)
+			second := filepath.Join(sub, "agent-bbbb2222.jsonl")
+			stdout := `{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": ` + quote(doc) + `}}`
+			w.log(second, 1, 0, `{"type":"attachment","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_success","hookName":"SubagentStart:builder","hookEvent":"SubagentStart","stdout":`+quote(stdout)+`,"command":"C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe handover --part 1 --parts 40"}}`,
+				`{"type":"attachment","uuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_additional_context","hookEvent":"SubagentStart","content":[`+quote(doc)+`]}}`,
+				`{"type":"user","uuid":"q1","parentUuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:01:00Z","message":{"role":"user","content":"Carry on."}}`,
+				`{"type":"assistant","uuid":"q2","parentUuid":"q1","isSidechain":true,"timestamp":"2026-01-02T00:02:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Continuing theta."}]}}`)
+			out := filepath.Join(w.root, "out") + string(filepath.Separator)
+			for _, last := range []string{"1", "2"} {
+				if code, _, notes := run(second, "--last", last, "-o", out); code != 0 {
+					t.Fatalf("--last %s: exit %d: %s", last, code, notes)
+				}
+			}
+			one, _ := os.ReadFile(filepath.Join(out, "carry-on_agent-bbbb2222_transcript.md"))
+			two, _ := os.ReadFile(filepath.Join(out, "build-zeta_agent-aaaa1111+1_transcript_last-2.md"))
+			if strings.Contains(string(one), "(agent-aaaa1111)") || !strings.Contains(string(one), "Continuing theta.") ||
+				!strings.Contains(string(one), "[the transcript of 1 session it was handed, ") || strings.Contains(string(one), "made up") {
+				t.Errorf("--last 1:\n%s", one)
+			}
+			if !strings.Contains(string(two), "(agent-aaaa1111)") || !strings.Contains(string(two), "(agent-bbbb2222)") {
+				t.Errorf("--last 2 did not walk back:\n%s", two)
+			}
+			for _, d := range [][]byte{one, two} {
+				if strings.Contains(string(d), "Resuming") || !strings.HasSuffix(string(d), "\U000025CF Continuing theta.\n") {
+					t.Errorf("a transcript does not end on the last thing that happened:\n%s", d)
+				}
+			}
+		})
 	}
 }
 

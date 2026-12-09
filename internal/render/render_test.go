@@ -82,7 +82,7 @@ func write(t *testing.T, path string, rows ...row) string {
 }
 
 // defaults are the command's: tools shown, the reported calls left out.
-var defaults = Options{ShowTools: true, DropReported: true, GistCommands: true, Summarize: true, Ladder: true, Resuming: true, ResumeMarker: true}
+var defaults = Options{ShowTools: true, DropReported: true, GistCommands: true, Summarize: true, Ladder: true, Resuming: true}
 
 func renderWith(t *testing.T, o Options, rows ...row) string {
 	t.Helper()
@@ -101,19 +101,46 @@ func renderPath(t *testing.T, path string, o Options) string {
 
 func render(t *testing.T, rows ...row) string { return renderWith(t, defaults, rows...) }
 
+// TestAResumeMarkerInAPromptDoesNotDeleteIt: the line older transcripts ended
+// with, in a prompt such as a pasted transcript, is the prompt's words and
+// stays there, as it always did; the transcript adds no such line of its own,
+// and ends on the prompt.
 func TestAResumeMarkerInAPromptDoesNotDeleteIt(t *testing.T) {
 	out := render(t, rec("user", "u1", "", words(marked("[Claude Resuming...]"))))
 	if !strings.Contains(out, "word500") {
 		t.Fatal("the marker's containment ate the block")
 	}
-	n := 0
+	inPrompt, own := 0, 0
 	for _, l := range strings.Split(out, nl) {
-		if l == "[Claude Resuming...]" {
-			n++
+		switch l {
+		case "  [Claude Resuming...]":
+			inPrompt++
+		case "[Claude Resuming...]":
+			own++
 		}
 	}
-	if n != 1 || !strings.HasSuffix(out, "[Claude Resuming...]\n") {
-		t.Errorf("%d resume lines in column 0, and the document ends %q", n, out[len(out)-30:])
+	if inPrompt != 1 || own != 0 {
+		t.Errorf("%d resume lines in the prompt, %d of the transcript's own", inPrompt, own)
+	}
+	fields := strings.Fields(prose)
+	if last := fields[len(fields)-1]; !strings.HasSuffix(out, last+"\n") {
+		t.Errorf("the transcript does not end on the prompt's last word %q: %q", last, out[len(out)-30:])
+	}
+}
+
+// TestATranscriptEndsOnTheLastThingThatHappened: nothing follows the last
+// thing the log records, in the session the transcript resumes or not.
+func TestATranscriptEndsOnTheLastThingThatHappened(t *testing.T) {
+	rows := []row{
+		rec("user", "u1", "", words("Weigh the pears.")),
+		rec("assistant", "a1", "u1", words("Eleven pears, three kilos.")),
+	}
+	for _, resuming := range []bool{true, false} {
+		o := defaults
+		o.Resuming = resuming
+		if out := renderWith(t, o, rows...); !strings.HasSuffix(out, "Eleven pears, three kilos.\n") || strings.Contains(out, "Resuming") {
+			t.Errorf("resuming %v: the transcript ends %q", resuming, out[max(0, len(out)-60):])
+		}
 	}
 }
 
@@ -317,30 +344,35 @@ func pasted() string {
 	return b.String()
 }
 
+// TestATranscriptShapedPasteIsCutUnlessNothingElseAccountsForIt, for a
+// pasted transcript as they once ended, with the resume line, and as they end
+// now, on the last thing that happened.
 func TestATranscriptShapedPasteIsCutUnlessNothingElseAccountsForIt(t *testing.T) {
-	rows := []row{
-		rec("user", "u1", "", words(pasted())),
-		rec("assistant", "a1", "u1", words("picking that up")),
-	}
-	o := defaults
-	o.Ladder = false
-	out := renderWith(t, o, rows...)
-	if strings.Contains(out, "prompt 12\n") || !strings.Contains(out, "[pasted transcript elided") {
-		t.Fatalf("not cut:\n%s", out)
-	}
-	note := ""
-	for _, l := range strings.Split(out, nl) {
-		if strings.Contains(l, "[pasted transcript elided") {
-			note = l
+	for name, paste := range map[string]string{"older": pasted(), "now": strings.TrimSuffix(pasted(), "\n\n[Claude Resuming...]")} {
+		rows := []row{
+			rec("user", "u1", "", words(paste)),
+			rec("assistant", "a1", "u1", words("picking that up")),
 		}
-	}
-	if !strings.Contains(note, "lines") || !strings.Contains(note, "turns") || regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}`).MatchString(note) {
-		t.Errorf("the note: %q", note)
-	}
-	// With nothing summarised, the document has no ladder to account for
-	// the paste, so it is put back whole.
-	if out := render(t, rows...); !strings.Contains(out, "prompt 12\n") {
-		t.Error("a paste nothing else accounts for stayed cut")
+		o := defaults
+		o.Ladder = false
+		out := renderWith(t, o, rows...)
+		if strings.Contains(out, "prompt 12\n") || !strings.Contains(out, "[pasted transcript elided") || strings.Contains(out, "Resuming") {
+			t.Fatalf("%s: not cut:\n%s", name, out)
+		}
+		note := ""
+		for _, l := range strings.Split(out, nl) {
+			if strings.Contains(l, "[pasted transcript elided") {
+				note = l
+			}
+		}
+		if !strings.Contains(note, "lines") || !strings.Contains(note, "turns") || regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}`).MatchString(note) {
+			t.Errorf("%s: the note: %q", name, note)
+		}
+		// With nothing summarised, the document has no ladder to account for
+		// the paste, so it is put back whole.
+		if out := render(t, rows...); !strings.Contains(out, "prompt 12\n") {
+			t.Errorf("%s: a paste nothing else accounts for stayed cut", name)
+		}
 	}
 }
 
@@ -412,7 +444,7 @@ func TestABlockThatIsAllSystemReminderDoesNotKillTheRender(t *testing.T) {
 const summary = "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. Work:\n   - the kappa finding, said once"
 
 func TestAnAPIRequestBlobIsALogOfWhatWasSent(t *testing.T) {
-	out := renderWith(t, Options{ShowTools: true, Ladder: true, Resuming: true, ResumeMarker: true},
+	out := renderWith(t, Options{ShowTools: true, Ladder: true, Resuming: true},
 		rec("user", "u0", "", words("open")),
 		rec("assistant", "a0", "u0", words("ack "+prose[:200])),
 		rec("user", "s1", "a0", words(summary)),
@@ -767,7 +799,7 @@ func TestVerboseKeepsEveryToolCall(t *testing.T) {
 
 func TestAnEarlierSessionInAChainKeepsNoToolCalls(t *testing.T) {
 	o := defaults
-	o.Resuming, o.ResumeMarker = false, false
+	o.Resuming = false
 	if out := renderWith(t, o, turnWithCalls()...); strings.Contains(out, "Rerun the nu tests") || strings.Contains(out, "[Claude Resuming...]") {
 		t.Errorf("%s", out)
 	}

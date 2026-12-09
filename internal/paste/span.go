@@ -11,7 +11,8 @@ import (
 // ElidedNote opens the line that stands in for a pasted conversation.
 const ElidedNote = "[pasted transcript elided"
 
-// Resuming is the line a transcript document ends with.
+// Resuming is the line older transcripts ended with, which a pasted one, or
+// one an older hook inserted, still holds. Transcripts no longer have it.
 const Resuming = "[Claude Resuming...]"
 
 // QuotedMinMarkers is how many turn markers and header lines a paste must

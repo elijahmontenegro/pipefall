@@ -144,8 +144,10 @@ func joinTexts(content ordered.Value, sep string, onlyText bool) string {
 // standIn replaces the transcript document a hook inserted with a line
 // saying where the sessions it renders are: those this document renders
 // are here, the others a command away. The document stays whole when a log
-// it names is gone, as the one account of that session left. What the hook
-// put after the document is its own, and stays, between appendix marks.
+// it names is gone, as the one account of that session left. An older
+// document ends at its resume line, and what the hook put after it is its
+// own, and stays, between appendix marks; a document without one runs to
+// the end.
 func (r *renderer) standIn(s string) (string, bool) {
 	lines := strings.Split(s, "\n")
 	start := -1

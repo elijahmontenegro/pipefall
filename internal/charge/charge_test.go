@@ -128,7 +128,7 @@ func TestRenderOnceForEveryoneWhoAsks(t *testing.T) {
 	// Read exactly as written: the stand-in writes Windows line ends.
 	written, _ := os.ReadFile(filepath.Join(folder, func() string { s, _ := RenderingStem(log, 3, parts.Count); return s }()+".md"))
 	for _, text := range texts {
-		if text != texts[0] || text != string(written) || !strings.HasSuffix(text, "[Claude Resuming...]\r\n") {
+		if text != texts[0] || text != string(written) || !strings.HasSuffix(text, "\r\n") {
 			t.Fatal("the renderings differ, or were not read exactly as written")
 		}
 	}
@@ -182,8 +182,8 @@ func TestALockFreedAsItIsTakenRendersNothingAgain(t *testing.T) {
 
 // TestTheRendererIsPipefallsOwn renders an agent's log with nothing on the
 // path to run: no interpreter, no outside tool. The document holds what the
-// agent was asked and said, ends where the next agent resumes, and has the
-// whole record beside it.
+// agent was asked and said, ends on its last words with nothing after them,
+// and has the whole record beside it.
 func TestTheRendererIsPipefallsOwn(t *testing.T) {
 	p := fixture.New(t, 0)
 	p.Set("PIPEFALL_TEST_STANDIN", "")
@@ -204,7 +204,7 @@ func TestTheRendererIsPipefallsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(text, "# Context for continuing this work") || !strings.Contains(text, "Weigh the quinces.") ||
-		!strings.Contains(text, "Eleven quinces, four kilos.") || !strings.HasSuffix(text, "[Claude Resuming...]\n") {
+		!strings.HasSuffix(text, "\U000025CF Eleven quinces, four kilos.\n") || strings.Contains(text, "Resuming") {
 		t.Errorf("the rendering:\n%s", text)
 	}
 	if whole, _ := filepath.Glob(filepath.Join(folder, "*_transcript_all.md")); len(whole) != 1 {

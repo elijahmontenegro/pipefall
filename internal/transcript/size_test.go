@@ -109,8 +109,9 @@ func TestPartsKeepsAWordForWordStretchWithinThem(t *testing.T) {
 	if !strings.Contains(doc, "# Session: ") || strings.Contains(doc, "\U0000276F Step 0, please.") || strings.Contains(doc, "Step 0 is") {
 		t.Error("the header went, or the oldest turn stayed")
 	}
-	if !strings.Contains(doc, "Step 2999 is done") || !strings.HasSuffix(strings.TrimSpace(doc), parts.ResumeLine) {
-		t.Error("the newest turn or the resume line went")
+	body := strings.TrimSuffix(doc, "\n")
+	if last := body[strings.LastIndex(body, "\n")+1:]; !strings.Contains(last, "Step 2999 is done") {
+		t.Errorf("the transcript does not end on the newest turn: %q", last)
 	}
 	// The oldest turn kept comes right after the note, a turn whole.
 	_, after, _ := strings.Cut(doc, "**Left out for length.**")

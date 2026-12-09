@@ -110,13 +110,12 @@ one:
   Windows run. Failing: nothing.
 ⎿ Bash(go test ./web/...)
   ⎿ ok  	example.com/recipes/web	0.41s
-[Claude Resuming...]
 ```
 
 In a transcript, `❯` is a message to the agent, `●` the agent's words, and `⎿` a
-call and what it returned. `[Claude Resuming...]` is the transcript's last line:
-where the record ends and the new agent takes over. The transcript opens by
-saying how to read the rest, and where its whole record is.
+call and what it returned. The transcript opens by saying how to read the rest,
+and where its whole record is. It ends where the record does, on the last thing
+that happened, with nothing added after it.
 
 ## Why a transcript and not a summary?
 
@@ -180,7 +179,7 @@ the newest agent of a charge to start here: a3c9e1f2b7d04e65a
 agent a3c9e1f2b7d04e65a: builder
 parts in order: true, whole: true (17 of 17 parts)
 joined parts equal a transcript: agent-a71b…-last3.md
-lines: 1612; ends at the resume line: true
+lines: 1612
 Claude Code's heading: "SubagentStart hook additional context: "
 the model's text after the heading equals the transcript: true
 model: ['claude-opus-5-5']; hook errors in its log: 0; pipefall errors for…

@@ -81,7 +81,7 @@ func restoredParts(total int) []string {
 // TestARestoreIsOneLine: what a restore held is the session's own record, so
 // one line stands for it, in every mode, and nothing of it is rendered.
 func TestARestoreIsOneLine(t *testing.T) {
-	verbose := Options{ShowTools: true, Ladder: true, Resuming: true, ResumeMarker: true}
+	verbose := Options{ShowTools: true, Ladder: true, Resuming: true}
 	for _, o := range []Options{defaults, verbose} {
 		out := renderWith(t, o, restoredSession(true, restoredParts(2)...)...)
 		line := "\U000023BF [inserted by the SessionStart hook] [the session's own record up to this compaction, " +
@@ -118,7 +118,7 @@ func TestEachKindOfRestoreHasItsLine(t *testing.T) {
 // the restore, its one line aside, also where the model carried on after the
 // compaction with no one asking.
 func TestARestoreLeavesTheRestAsItWas(t *testing.T) {
-	verbose := Options{ShowTools: true, Ladder: true, Resuming: true, ResumeMarker: true}
+	verbose := Options{ShowTools: true, Ladder: true, Resuming: true}
 	for _, o := range []Options{defaults, verbose} {
 		for _, prompted := range []bool{true, false} {
 			without := renderWith(t, o, restoredSession(prompted)...)
