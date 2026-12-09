@@ -1,6 +1,6 @@
 ---
 name: CHARGE-NAME
-description: WHAT THIS CHARGE DOES, one sentence. Any session sends it work in its charge; when one agent of it fills its context and stops, the next starts with its predecessors' transcript.
+description: WHAT THIS CHARGE DOES, one sentence. Any session sends it the work of its role; when one agent of it fills its context and stops, the next starts with its predecessors' transcript.
 model: inherit
 memory: local
 pipefall: true

@@ -86,7 +86,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "previous agent: %s (session %s)\n", filepath.Base(log), filepath.Base(filepath.Dir(filepath.Dir(log))))
 	fmt.Fprintf(stdout, "budget: %s\n", budget.Says(c, log))
-	fmt.Fprintf(stdout, "parts: %d of %d go in%s, lines: %d, sessions: %d, rendering: %s.md\n",
+	fmt.Fprintf(stdout, "parts: %d of %d go in%s, lines: %d, sessions: %d, transcript: %s.md\n",
 		fits, len(pieces), left, len(lines), c.Sessions, stem)
 	for number, line := range lines {
 		if strings.HasPrefix(line, "# Session:") {

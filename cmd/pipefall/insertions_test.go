@@ -238,7 +238,7 @@ func TestASessionCompactedTwiceEachTimeRestored(t *testing.T) {
 	s.inserted("SessionStart", "SessionStart:compact", second)
 	// The check finds what went in to be the rendering pipefall made.
 	checked := string(pipefall(t, p, nil, "check", "--restore", id, "--project", p.Project))
-	if !strings.Contains(checked, "joined parts equal the restore rendering: ") || strings.Contains(checked, "rendering: NONE") {
+	if !strings.Contains(checked, "joined parts equal the restore's transcript: ") || strings.Contains(checked, "transcript: NONE") {
 		t.Errorf("check --restore:\n%s", checked)
 	}
 	s.turn("And the plums?", "Five plums in the bowl.")
@@ -294,7 +294,7 @@ func TestAHandoverChainThenARestore(t *testing.T) {
 		a.answer("Nine medlars by the wall.")
 	})
 	checked := string(pipefall(t, p, nil, "check", "0000a2", "--project", p.Project, "--wait", "0"))
-	if !strings.Contains(checked, "joined parts equal a rendering: ") || strings.Contains(checked, "rendering: NONE") {
+	if !strings.Contains(checked, "joined parts equal a transcript: ") || strings.Contains(checked, "transcript: NONE") {
 		t.Errorf("check:\n%s", checked)
 	}
 	document := joined(handover("0000a3"))

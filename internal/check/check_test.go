@@ -76,7 +76,7 @@ func TestCheckSeesAWholeHandoverInOrder(t *testing.T) {
 	}
 	n := len(inserted)
 	for _, want := range []string{"agent new: builder\n", fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d])", n, n),
-		"joined parts equal a rendering: " + rendering + "\n", "lines: 402; ends at the resume line: true",
+		"joined parts equal a transcript: " + rendering + "\n", "lines: 402; ends at the resume line: true",
 		"model: ['test-model']; hook errors in its log: 0; pipefall errors for it: 0", "memory: no index yet at "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
@@ -123,7 +123,7 @@ func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
 	}
 	for _, want := range []string{fmt.Sprintf("parts in order: true, whole: true (40 parts, labelled of [%d]); parts 2 to %d, "+
 		"the oldest after the first, did not fit", n, n-parts.Count+1),
-		"joined parts equal a rendering: " + rendering + " (its first part and its newest)", "ends at the resume line: true"} {
+		"joined parts equal a transcript: " + rendering + " (its first part and its newest)", "ends at the resume line: true"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
@@ -160,7 +160,7 @@ func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
 	for _, want := range []string{
 		"budget: about 55,000 tokens, a quarter of the 220,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
 		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, the oldest after the first, did not fit\n", k, n, n-k+1),
-		"joined parts equal a rendering: " + rendering + " (its first part and its newest)\n", "ends at the resume line: true",
+		"joined parts equal a transcript: " + rendering + " (its first part and its newest)\n", "ends at the resume line: true",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
@@ -173,7 +173,7 @@ func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
 	p.Agent("over", "builder", true, nil, 0, early)
 	_, out, _ = run(t, "over", "--project", p.Project, "--wait", "0")
 	if !strings.Contains(out, fmt.Sprintf("parts in order: true, whole: false (%d parts, labelled of [%d])\n", n, n)) ||
-		!strings.Contains(out, "joined parts equal a rendering: "+rendering+"\n") {
+		!strings.Contains(out, "joined parts equal a transcript: "+rendering+"\n") {
 		t.Errorf("parts over the budget were taken as whole:\n%s", out)
 	}
 }
@@ -231,7 +231,7 @@ func TestCheckSeesAPartMissing(t *testing.T) {
 	p.Agent("new", "builder", true, nil, 0, given(inserted[:len(inserted)-1]))
 	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
 	n := len(inserted)
-	if !strings.Contains(out, fmt.Sprintf("parts in order: true, whole: false (%d parts, labelled of [%d])", n-1, n)) || !strings.Contains(out, "a rendering: NONE") {
+	if !strings.Contains(out, fmt.Sprintf("parts in order: true, whole: false (%d parts, labelled of [%d])", n-1, n)) || !strings.Contains(out, "a transcript: NONE") {
 		t.Errorf("a missing last part was not seen:\n%s", out)
 	}
 }

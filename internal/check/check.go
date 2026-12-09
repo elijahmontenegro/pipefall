@@ -3,7 +3,7 @@
 // project. It waits for the agent's first reply, then checks, from its own
 // log and pipefall's errors.log:
 //   - the handover the hook inserted: its parts whole and in order, and
-//     joined, equal to a rendering the hook made (and which one), ending at the
+//     joined, equal to a transcript the hook rendered (and which one), ending at the
 //     line the transcript tool ends with; or, when none went in, whether one
 //     was due;
 //   - the model it runs on, and what failed;
@@ -157,7 +157,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 		}
-		report(stdout, pieces, renderings(folder), "a rendering", fits)
+		report(stdout, pieces, renderings(folder), "a transcript", fits)
 	}
 
 	var models []string

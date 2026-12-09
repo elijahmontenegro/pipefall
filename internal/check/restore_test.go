@@ -116,13 +116,13 @@ func TestCheckRestoreSeesAWholeRestoreInOrder(t *testing.T) {
 	out := checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...)
 	wants(t, out, "session "+session+": compactions in its log: 1\n", "restore inserted at 2026-01-02T11:00:00Z\n",
 		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d])\n", n, n),
-		"joined parts equal the restore rendering: "+filepath.Base(document)+"\n", "ends at the resume line: true",
+		"joined parts equal the restore's transcript: "+filepath.Base(document)+"\n", "ends at the resume line: true",
 		"hook errors around it: 0; pipefall errors for its restores: 0 (")
 
 	// Out of order, or one missing, it is not as it should be.
 	inserted[1], inserted[2] = inserted[2], inserted[1]
 	wants(t, checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...), "parts in order: false",
-		"the restore rendering: NONE")
+		"the restore's transcript: NONE")
 }
 
 func TestCheckRestoreSeesTheFirstAndTheNewest(t *testing.T) {
@@ -140,7 +140,7 @@ func TestCheckRestoreSeesTheFirstAndTheNewest(t *testing.T) {
 	wants(t, checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...),
 		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, the oldest after the first, did not fit",
 			k, total, total-k+1),
-		"joined parts equal the restore rendering: "+filepath.Base(document)+" (its first part and its newest)")
+		"joined parts equal the restore's transcript: "+filepath.Base(document)+" (its first part and its newest)")
 }
 
 func TestCheckRestoreSaysWhatWentInInstead(t *testing.T) {

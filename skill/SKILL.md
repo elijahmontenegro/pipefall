@@ -71,7 +71,7 @@ PowerShell, start each with `& `.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
   (With no id, it checks the newest agent of a charge to start in the project.)
-  Every line should hold: the parts in order, joined equal to a rendering, ending at
+  Every line should hold: the parts in order, joined equal to a transcript, ending at
   the resume line; the model meant; no hook errors; every line of its memory's
   index given. If one does not, say so and stop that agent before it works on a
   handover in doubt. A part pipefall could not put in is named on the label of

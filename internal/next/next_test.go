@@ -40,7 +40,7 @@ func TestNextSaysWhatTheNextAgentWillBeGiven(t *testing.T) {
 	pieces := len(parts.Cut(p.Rendering()))
 	for _, want := range []string{"previous agent: agent-old.jsonl (session session-1)\n",
 		"budget: none: no reply in agent-old.jsonl records its usage, so up to 40 parts go in\n",
-		fmt.Sprintf("parts: %d of %d go in, lines: 402, sessions: 3, rendering: agent-old-", pieces, pieces),
+		fmt.Sprintf("parts: %d of %d go in, lines: 402, sessions: 3, transcript: agent-old-", pieces, pieces),
 		"last lines:", "  [Claude Resuming...]"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)

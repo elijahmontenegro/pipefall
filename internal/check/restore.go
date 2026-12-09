@@ -66,7 +66,7 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 		if ok && consumed.Parts > 0 {
 			count = consumed.Parts
 		}
-		report(stdout, found.parts, documents(filepath.Join(restores, session)), "the restore rendering",
+		report(stdout, found.parts, documents(filepath.Join(restores, session)), "the restore's transcript",
 			func(string, []string) int { return count })
 		if ok && consumed.Parts > 0 {
 			floor := ""

@@ -154,7 +154,7 @@ the newest agent of a charge to start here: a3c9e1f2b7d04e65a
 agent a3c9e1f2b7d04e65a: builder
 budget: about 150,000 tokens, a quarter of the 600,000 tokens agent-a71b…
 parts in order: true, whole: true (24 parts, labelled of [24])
-joined parts equal a rendering: agent-a71b…-last3.md
+joined parts equal a transcript: agent-a71b…-last3.md
 lines: 1612; ends at the resume line: true
 model: ['claude-opus-5-5']; hook errors in its log: 0; pipefall errors for…
 memory index lines: 9; found in what the agent was given: 9
