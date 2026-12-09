@@ -2,13 +2,14 @@ package targs
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
 
-func defaults() Args { return Args{Limit: 20, Last: 1, Around: 3000} }
+func defaults() Args { return Args{Limit: 20, Last: 1, Around: DefaultAround} }
 
 func TestDocumentedUses(t *testing.T) {
 	with := func(f func(*Args)) Args {
@@ -118,7 +119,7 @@ func TestHelpNamesEveryOption(t *testing.T) {
 	flat := strings.Join(strings.Fields(Help), " ")
 	for _, words := range []string{
 		"rows for --list (default 20)",
-		"(default 3000; 0 turns it off)",
+		fmt.Sprintf("(default %d; 0 turns it off)", DefaultAround),
 		"By default the last 10 exchanges keep theirs and earlier calls show `Bash(\U00002026)`",
 		"The newest few carry every standing constraint \U00002014 those are restated",
 		"--since-gap [DAYS] treat a silence of DAYS or more (default 7) as a session boundary",

@@ -24,7 +24,7 @@ const (
 	DefaultLimit         = 20
 	DefaultLast          = 1
 	DefaultSinceGap      = 7.0
-	DefaultAround        = 3000
+	DefaultAround        = 2000
 	FullCommandExchanges = 10
 )
 

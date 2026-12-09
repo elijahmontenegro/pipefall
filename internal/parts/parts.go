@@ -19,9 +19,9 @@ import (
 
 const (
 	// Count is how many parts a handover has room for: one hook entry each,
-	// as many as a restore's. That is room for a transcript of about 3,000
+	// as many as a restore's. That is room for a transcript of about 2,000
 	// lines (the renderer's cap) to go in whole, its lines averaging up to
-	// about 190 UTF-16 units; real handovers run about 90 to 130. Only a
+	// about 290 UTF-16 units; real handovers run about 90 to 130. Only a
 	// charge's agent starts run them, so the room costs nothing elsewhere.
 	Count = 64
 

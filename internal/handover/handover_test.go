@@ -229,7 +229,7 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 	if !inOrder(t, p, "new", upTo(len(pieces))) || !observedInOrder(done, upTo(len(pieces))) {
 		t.Error("each part must finish after the one before it")
 	}
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=3000"}) {
+	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
 		t.Errorf("rendered once for every part: %v", got)
 	}
 	if !strings.HasSuffix(strings.TrimRightFunc(joined.String(), text.IsSpace), parts.ResumeLine) {
@@ -245,6 +245,7 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 // check above sees it.
 func TestTakingTheWaitOutBreaksTheOrder(t *testing.T) {
 	p := fixture.New(t, 4000)
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more parts than the budget holds, within the cap
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0, fixture.Usage(800000))
 	reverse := upTo(parts.Count)
@@ -510,11 +511,11 @@ func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, h
 
 // TestASixtyFourPartHandoverGoesInInOrder: an agent before that held enough
 // passes on as many parts as there are entries for, 64: the first, then the
-// newest 63, in order. Its transcript has the renderer's cap of about 3,000
-// lines, long ones, as many as 64 parts can't hold whole.
+// newest 63, in order. Its transcript has the renderer's cap on its lines,
+// long ones, as many as 64 parts can't hold whole.
 func TestASixtyFourPartHandoverGoesInInOrder(t *testing.T) {
 	p := fixture.New(t, 9000)
-	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a long line, ", 16))
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a long line, ", 24))
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0, fixture.Usage(900000))
 	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
@@ -525,10 +526,10 @@ func TestASixtyFourPartHandoverGoesInInOrder(t *testing.T) {
 	if !observedInOrder(done, upTo(k)) {
 		t.Error("an outside observer saw the parts end out of order")
 	}
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=3000"}) {
+	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
 		t.Errorf("renders: %v", got)
 	}
-	if lines := linesIn(t, done); lines > 3002 {
+	if lines := linesIn(t, done); lines > charge.Lines+2 {
 		t.Errorf("the parts hold %d lines, past the cap", lines)
 	}
 }
@@ -544,21 +545,21 @@ func linesIn(t *testing.T, done map[int]finished) int {
 	return lines
 }
 
-// TestAHandoverIsAbout3000Lines: the transcript is rendered with the
-// renderer's own cap, then fitted to the budget. An agent before that held
-// 900,000 tokens has room for more, and passes on the newest 3,000 lines or so
-// of a longer record.
-func TestAHandoverIsAbout3000Lines(t *testing.T) {
+// TestAHandoverHasTheRenderersCap: the transcript is rendered with the
+// renderer's own cap, about 2,000 lines, then fitted to the budget. An agent
+// before that held 900,000 tokens has room for more, and passes on the newest
+// lines of a longer record, as many as the cap leaves.
+func TestAHandoverHasTheRenderersCap(t *testing.T) {
 	p := fixture.New(t, 9000)
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0, fixture.Usage(900000))
 	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
 	k, n := sized(t, p, "new", done, 900000, charge.Share)
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=3000"}) {
+	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
 		t.Errorf("renders: %v", got)
 	}
-	if lines := linesIn(t, done); k != n || lines < 2900 || lines > 3002 {
-		t.Errorf("%d of %d parts went in, holding %d lines; all of about 3,000 were wanted", k, n, lines)
+	if lines := linesIn(t, done); k != n || lines < charge.Lines-100 || lines > charge.Lines+2 {
+		t.Errorf("%d of %d parts went in, holding %d lines; all of about %d were wanted", k, n, lines, charge.Lines)
 	}
 }
 
@@ -567,6 +568,7 @@ func TestAHandoverIsAbout3000Lines(t *testing.T) {
 // usage says: the first piece, then the newest.
 func TestTheHandoverIsSizedToWhatTheAgentBeforeHeld(t *testing.T) {
 	p := fixture.New(t, 3000)
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more parts than the budget holds, within the cap
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0, fixture.Usage(220000))
 	if k, n := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 220000, charge.Share); k <= 2 || k >= n {
@@ -633,7 +635,7 @@ func TestAChargeMayAskForMoreSessions(t *testing.T) {
 	p.Define("builder", "pipefall: true\npipefall-sessions: 5", "")
 	p.Agent("old", "builder", true, nil, 0)
 	start(t, p, "new", "builder", parts.Count, "hook", nil)
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=5 cap=3000"}) {
+	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=5 cap=" + strconv.Itoa(charge.Lines)}) {
 		t.Errorf("renders: %v", got)
 	}
 }
@@ -644,7 +646,7 @@ func TestAStartMadeTwiceRendersOnce(t *testing.T) {
 	p.Agent("old", "builder", true, nil, 0)
 	start(t, p, "new", "builder", parts.Count, "hook", nil)
 	start(t, p, "newer", "builder", parts.Count, "hook", nil)
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=3000"}) {
+	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
 		t.Errorf("renders: %v", got)
 	}
 }

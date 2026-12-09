@@ -111,7 +111,7 @@ func TestCheckFindsTheProjectThroughALink(t *testing.T) {
 
 func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
 	p := fixture.New(t, 8000)
-	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a long line, ", 16)) // 3,000 of them need more than 64 parts
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a long line, ", 24)) // as many as the cap leaves need more than 64 parts
 	p.Setenv()
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(800000))
@@ -141,6 +141,7 @@ func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
 // the newest as fit in it; all of them, over the budget, are not.
 func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
 	p := fixture.New(t, 3000)
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more than the budget holds, within the cap
 	p.Setenv()
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(220000))

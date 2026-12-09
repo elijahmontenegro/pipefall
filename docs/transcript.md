@@ -47,7 +47,7 @@ name.
 | `--verbose` | Every session word for word, every command whole | |
 | `--no-summaries` | The default's cut, with no summaries in front of it | |
 | `--rungs N` | Keeps only the newest N summaries | all |
-| `--cap N` | Brings the transcript to around N lines by leaving out older summaries; 0 turns it off. `--around N` is the same option | 3000 |
+| `--cap N` | Brings the transcript to around N lines by leaving out older summaries; 0 turns it off. `--around N` is the same option | 2000 |
 | `--no-tools` | The conversation alone, without calls or their outcomes | |
 | `--full-commands` | Every shell command whole | the last 10 exchanges' |
 | `--since-gap [DAYS]` | Counts a silence of DAYS or more as a boundary too | off; 7 days when given bare |
@@ -132,7 +132,7 @@ reader can ask for more.
 - **`--rungs N`** keeps only the newest N. The newest few carry every standing
   constraint, since those are restated in nearly every summary. What an old one
   holds alone is passing working state.
-- **`--cap N`** (or `--around N`) brings the transcript to around N lines, 3000 by
+- **`--cap N`** (or `--around N`) brings the transcript to around N lines, 2000 by
   default, by leaving out older summaries. It never leaves out the word-for-word
   stretch, the first summary or the newest. It counts the sessions' lines, not the
   fixed preamble in front of them, and says how many summaries went.

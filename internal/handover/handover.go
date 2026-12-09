@@ -16,7 +16,7 @@
 // read the rest and where the whole record is, then as many of the newest as
 // fit in a share of it, a quarter unless the definition's pipefall-share says
 // otherwise, and one piece an entry at most. The rendering has the renderer's
-// own cap of about 3,000 lines (charge.Lines), as a restore's has.
+// own cap of about 2,000 lines (charge.Lines), as a restore's has.
 //
 // Anything else (another agent, a resumed one, a charge's first agent) returns
 // at once with nothing. When the charge's handover cannot be made, the first

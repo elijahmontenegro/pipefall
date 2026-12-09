@@ -80,7 +80,7 @@ whoever reads it picks up.
 | `--verbose` | every session word for word, every call with its full command |
 | `--no-summaries` | the same cut as the default, with nothing in front of it |
 | `--rungs N` | keep only the newest N summaries in front |
-| `--cap N` | bring the transcript to around N lines (default 3000; 0 for no limit) by leaving out older summaries; never the verbatim stretch, the first summary or the newest. `--around N` is the same option |
+| `--cap N` | bring the transcript to around N lines (default 2000; 0 for no limit) by leaving out older summaries; never the verbatim stretch, the first summary or the newest. `--around N` is the same option |
 | `--no-tools` | the conversation alone: no calls or their outcomes |
 | `--full-commands` | every shell command whole; by default only the last 10 exchanges keep theirs |
 | `--since-gap [DAYS]` | count a silence of DAYS or more (default 7) as a boundary too |

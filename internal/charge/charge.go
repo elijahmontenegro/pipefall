@@ -42,7 +42,7 @@ const Sessions = 3
 const Share = 0.25
 
 // Lines is the cap on a handover's lines: the renderer's own default, about
-// 3,000, as a restore has it. Transcripts much longer fill a context window
+// 2,000, as a restore has it. Transcripts much longer fill a context window
 // fast. The budget may then leave out more, never add.
 const Lines = targs.DefaultAround
 

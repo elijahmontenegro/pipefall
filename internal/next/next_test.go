@@ -53,6 +53,7 @@ func TestNextSaysWhatTheNextAgentWillBeGiven(t *testing.T) {
 
 func TestNextSaysWhatWillNotFit(t *testing.T) {
 	p := fixture.New(t, 5000)
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more than the budget holds, within the cap
 	p.Setenv()
 	p.Define("builder", "", "")
 	log := p.Agent("old", "builder", true, nil, 0)
@@ -62,7 +63,7 @@ func TestNextSaysWhatWillNotFit(t *testing.T) {
 	folder, _ := charge.Renderings(p.Folder, charge.DataRoot(""))
 	stem, _ := charge.RenderingStem(log, 3)
 	k := parts.Fit(pieces, parts.Count, parts.Floor/4*parts.CharsPerToken, parts.Label, filepath.Join(folder, stem+".md"))
-	want := fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 3002", k, n, n-k+1)
+	want := fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: %d", k, n, n-k+1, charge.Lines+2)
 	if code != 0 || k >= n || !strings.Contains(out, want) {
 		t.Errorf("exit %d, %d pieces:\n%s", code, n, out)
 	}
@@ -99,6 +100,7 @@ func TestNextNamesAChargeMadeSinceTheSessionStarted(t *testing.T) {
 // agent before held when it stopped, or the definition's share of it.
 func TestNextSaysTheBudgetAndWhatFitsIt(t *testing.T) {
 	p := fixture.New(t, 3000)
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more than the budget holds, within the cap
 	p.Setenv()
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0, fixture.Usage(220000))
@@ -120,7 +122,7 @@ func TestNextSaysTheBudgetAndWhatFitsIt(t *testing.T) {
 		for _, want := range []string{
 			fmt.Sprintf("budget: about %s tokens, %s", text.Commas(int64(c.tokens)), c.share),
 			"of the 220,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
-			fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 3002", k, len(pieces), len(pieces)-k+1),
+			fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: %d", k, len(pieces), len(pieces)-k+1, charge.Lines+2),
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("no %q in:\n%s", want, out)

@@ -193,7 +193,8 @@ the conversation with a summary. Pipefall's restore puts the session's own
 transcript back right after.
 
 1. **Before the compaction,** pipefall starts writing the session out in the
-   background: its earlier summaries, then its recent stretch word for word.
+   background: its earlier summaries, then its recent stretch word for word,
+   about 2,000 lines at most, the oldest summaries left out first.
    Compacting takes a minute or two, so the transcript is usually ready when it
    ends.
 2. **After the compaction,** pipefall inserts the transcript in parts, in order.
@@ -217,13 +218,13 @@ Subagents are skipped (a charge's agents get their handover instead), and so are
 | --- | --- | --- | --- |
 | `pipefall-sessions: N` | a charge's definition | 3 | How many of its last sessions a handover renders |
 | `pipefall-share: 0.4` | a charge's definition | 0.25 | The share, above 0 and at most 1, of what the agent before held that a handover may take |
-| The transcript's length | — | about 3,000 lines | How long a handover's or a restore's transcript runs; fixed |
+| The transcript's length | — | about 2,000 lines | How long a handover's or a restore's transcript runs; fixed |
 | The restore's share | — | 0.25 | The share of what a session held before it compacted that its restore may take; fixed |
 | `PIPEFALL_RESTORE: off` | a settings file's `env` | on | Turns the restore off |
 
-A handover is the smaller of two things: its transcript, about 3,000 lines at
+A handover is the smaller of two things: its transcript, about 2,000 lines at
 most, and its share of what the agent before held. Longer transcripts fill a
-context window fast. The renderer keeps a transcript near 3,000 lines by leaving
+context window fast. The renderer keeps a transcript near 2,000 lines by leaving
 out older compaction summaries; a stretch it can't shorten, such as a session
 that never compacted, is word for word, and the share bounds it.
 
@@ -232,7 +233,7 @@ records. Where an agent or a session held less than 200,000 tokens, the smallest
 context window of current Claude models, the share is of 200,000: one that
 finished early held little, though the next has room. Where no usage is recorded,
 the share is of 200,000 too. A part is about 2,250 tokens, and a handover or a
-restore has room for 64: enough for a 3,000-line transcript of long lines to go
+restore has room for 64: enough for a 2,000-line transcript of long lines to go
 in whole. An invalid share (not above 0 and at most 1) counts as the default,
 with a line in pipefall's `errors.log`.
 
@@ -373,8 +374,8 @@ network use is the daily check for a release, and `pipefall update`: plain
 downloads from this repository's releases. A handover or a restore never touches
 the network.
 
-**What does it cost?** In context, a handover is about 3,000 lines at most, about
-90,000 tokens, and often less: more fills a context window fast. Within that, it
+**What does it cost?** In context, a handover is about 2,000 lines at most, about
+60,000 tokens, and often less: more fills a context window fast. Within that, it
 takes about a quarter of what the agent before held, or of 200,000 tokens if it
 held less. An agent that stopped at 600,000 tokens in a 1M context window passes
 on its whole transcript; one that stopped at 160,000 in a 200K window, or

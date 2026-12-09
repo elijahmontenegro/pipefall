@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -130,7 +131,7 @@ func TestRenderOnceForEveryoneWhoAsks(t *testing.T) {
 			t.Fatal("the renderings differ, or were not read as text")
 		}
 	}
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=3000"}) {
+	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(Lines)}) {
 		t.Errorf("renders: %v", got)
 	}
 	stem, _ := RenderingStem(log, 3)
