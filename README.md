@@ -70,10 +70,10 @@ The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 | Word | What it means |
 | --- | --- |
 | **charge** | A long-running agent: one role, such as a builder, carried by one subagent after another |
-| **handover** | What a new agent of a charge is given before its first word: its predecessors' last sessions, as a transcript |
+| **handover** | What a new agent of a charge is given before its first word: its predecessors' last sessions, as a transcript (3 sessions, or as many as `pipefall-sessions: N` in its definition says) |
 | **restore** | What a compacted session is given back after the summary: its own transcript |
 | **whole record** | The full transcript written beside a handover or a restore: every session word for word, for anything they leave out |
-| **part** | One labelled piece of a handover or a restore, since Claude Code takes only so much from a hook at once |
+| **part** | One piece of a handover or a restore, as one hook gives it: Claude Code takes only so much from a hook at once, and joins the parts back into the transcript |
 
 A *transcript* is a session written out to read: prompts, replies, tool calls and
 what failed, in order.
@@ -96,11 +96,11 @@ subagent is fine.
 
 ## What does the next agent see?
 
-A new agent of a charge gets its handover before its first word, in parts. The
-end of a made-up one:
+A new agent of a charge gets its handover before its first word: the transcript
+itself, nothing added. Claude Code takes it in parts and joins them back into
+one. The end of a made-up one:
 
 ```text
-[The transcript of the agent of your charge before you, part 7 of 7]
 ❯ Next step: the exported file should be named after the recipe.
 ● The name was cut to ASCII before it was escaped, so "Crêpes" became
   "Cr-pes.csv". Escaping alone is enough; the test now uses a title with accents.
@@ -112,7 +112,7 @@ end of a made-up one:
 ```
 
 In a transcript, `❯` is a message to the agent, `●` the agent's words, and `⎿` a
-call and what it returned. The handover's first part says how to read the rest,
+call and what it returned. The transcript opens by saying how to read the rest,
 and where its whole record is.
 
 ## Why a transcript and not a summary?
@@ -175,8 +175,7 @@ made-up start, its long lines cut:
 $ pipefall check
 the newest agent of a charge to start here: a3c9e1f2b7d04e65a
 agent a3c9e1f2b7d04e65a: builder
-budget: about 150,000 tokens, a quarter of the 600,000 tokens agent-a71b…
-parts in order: true, whole: true (24 parts, labelled of [24])
+parts in order: true, whole: true (17 of 17 parts)
 joined parts equal a transcript: agent-a71b…-last3.md
 lines: 1612; ends at the resume line: true
 model: ['claude-opus-5-5']; hook errors in its log: 0; pipefall errors for…
@@ -184,7 +183,8 @@ memory index lines: 9; found in what the agent was given: 9
 ```
 
 Every line should hold. If one doesn't, stop that agent before it works on a
-handover in doubt.
+handover in doubt. A part that didn't go in is named there, and the next
+session's start tells you too.
 
 ## What happens when a session compacts?
 
@@ -197,10 +197,8 @@ transcript back right after.
    about 2,000 lines at most, the oldest summaries left out first.
    Compacting takes a minute or two, so the transcript is usually ready when it
    ends.
-2. **After the compaction,** pipefall inserts the transcript in parts, in order.
-   If it's larger than about a quarter of what the session held (or of 200,000
-   tokens), the first part and the newest parts that fit go in, and the first
-   part says where the rest is.
+2. **After the compaction,** pipefall inserts the transcript in parts, in order,
+   which Claude Code joins back into one.
 3. **If the transcript isn't ready 2 minutes after the compaction,** pipefall
    doesn't hold your session up. It inserts one line saying where the transcript
    will be, and the session carries on while it finishes.
@@ -214,28 +212,7 @@ Subagents are skipped (a charge's agents get their handover instead), and so are
 
 ## How big is a handover?
 
-| Knob | Where | Default | What it sets |
-| --- | --- | --- | --- |
-| `pipefall-sessions: N` | a charge's definition | 3 | How many of its last sessions a handover renders |
-| `pipefall-share: 0.4` | a charge's definition | 0.25 | The share, above 0 and at most 1, of what the agent before held that a handover may take |
-| The transcript's length | — | about 2,000 lines | How long a handover's or a restore's transcript runs; fixed |
-| The restore's share | — | 0.25 | The share of what a session held before it compacted that its restore may take; fixed |
-| `PIPEFALL_RESTORE: off` | a settings file's `env` | on | Turns the restore off |
-
-A handover is the smaller of two things: its transcript, about 2,000 lines at
-most, and its share of what the agent before held. Longer transcripts fill a
-context window fast. The renderer keeps a transcript near 2,000 lines by leaving
-out older compaction summaries; a stretch it can't shorten, such as a session
-that never compacted, is word for word, and the share bounds it.
-
-What an agent held is what its last reply was given, by the usage Claude Code
-records. Where an agent or a session held less than 200,000 tokens, the smallest
-context window of current Claude models, the share is of 200,000: one that
-finished early held little, though the next has room. Where no usage is recorded,
-the share is of 200,000 too. A part is about 2,250 tokens, and a handover or a
-restore has room for 64: enough for a 2,000-line transcript of long lines to go
-in whole. An invalid share (not above 0 and at most 1) counts as the default,
-with a line in pipefall's `errors.log`.
+About 2,000 lines at most, set by the transcript itself: a restore's too.
 
 ## How does pipefall update?
 
@@ -342,7 +319,7 @@ pipefall hooks --managed --charges builder,reviewer
 ```
 
 `--charges` names the charges whose agents' starts run pipefall. Without it, every
-agent's start does, at a cost of 64 short-lived processes each. `--command` names
+agent's start does, at a cost of 40 short-lived processes each. `--command` names
 the program the entries run, if it isn't `pipefall` on the PATH. These entries
 don't update pipefall: install the version you want.
 
@@ -359,7 +336,7 @@ wherever `CLAUDE_CONFIG_DIR` points.
 | What | Where |
 | --- | --- |
 | Its own folder | `~/.claude/pipefall/`: its program, the handovers and restores it writes, its working files, and a copy of `settings.json` before each change |
-| Its hooks | One in the plugin, at a session's start. In `~/.claude/settings.json`: 64 for each start of an agent of a charge, which name the charges (an agent that isn't one starts none), 65 for a compaction and 1 for a session's start |
+| Its hooks | One in the plugin, at a session's start. In `~/.claude/settings.json`: 40 for each start of an agent of a charge, which name the charges (an agent that isn't one starts none), 41 for a compaction and 1 for a session's start |
 | Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` if no skill of yours has that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
 | What it reads | Claude Code's session logs, subagent definitions and memory indexes, plugin records, and settings at every scope; when it installs or updates, the list of projects in Claude Code's `.claude.json`, to find their charges |
@@ -374,18 +351,12 @@ network use is the daily check for a release, and `pipefall update`: plain
 downloads from this repository's releases. A handover or a restore never touches
 the network.
 
-**What does it cost?** In context, a handover is about 2,000 lines at most, about
-60,000 tokens, and often less: more fills a context window fast. Within that, it
-takes about a quarter of what the agent before held, or of 200,000 tokens if it
-held less. An agent that stopped at 600,000 tokens in a 1M context window passes
-on its whole transcript; one that stopped at 160,000 in a 200K window, or
-finished its task at 40,000, passes on up to 50,000 tokens. A restore takes about
-a quarter of what the session held, or of 200,000. `pipefall-share` in a charge's
-definition changes the quarter.
+**What does it cost?** In context, a handover or a restore is about 2,000 lines at
+most, about 60,000 tokens, and often less: more fills a context window fast.
 
 In processes, an agent that isn't a charge starts none. An agent of a charge
-starts 64, which are done in about a quarter of a second when there's nothing to
-hand over. A compaction starts 65, and a session's start one or two.
+starts 40, which are done in about a fifth of a second when there's nothing to
+hand over. A compaction starts 41, and a session's start one or two.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts, `pipefall
 check` after, and the handover itself in `~/.claude/pipefall/state/`, one folder

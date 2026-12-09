@@ -53,8 +53,8 @@ into the user's `settings.json`, where they do the work:
 
 | Entries | When |
 | --- | --- |
-| 64 `handover` parts | An agent of a charge starts: their matcher names the charges, `^(builder\|reviewer)$` |
-| 64 `restore` parts | A session starts again after it compacts |
+| 40 `handover` parts | An agent of a charge starts: their matcher names the charges, `^(builder\|reviewer)$` |
+| 40 `restore` parts | A session starts again after it compacts |
 | 1 `restore prepare` | Before a compaction, in the background |
 | 1 `upkeep` | A session starts |
 
@@ -72,6 +72,34 @@ event does it, and the others stand down.
 
 `hooks/hooks.json` is generated from the binary's constants by
 `go run ./tools/hooksjson`; a test fails until the committed file matches.
+
+## How the parts go in
+
+Claude Code puts the added contexts of one event's hooks into the model's input
+as one block: `SubagentStart hook additional context: ` (or `SessionStart`), then
+each hook's text joined by one line end, then a blank line before whatever comes
+next. That prefix and that blank line are Claude Code's own. It keeps each text
+exactly as printed, white space and line ends included, inserts none for an
+empty one, and inserts a text whole up to 10,000 UTF-16 units. It takes the
+texts in the order their hooks finish, not the order they're registered in: ten
+entries made to finish in reverse went in last first. (Measured on Claude Code
+2.1.340, in a scratch home with no credentials and a local stand-in for the
+API: the request the model was sent, and the records the session's log keeps.)
+
+So the parts are the transcript and nothing else. `parts.Cut` cuts it at line
+ends, each line end left for the join to put back, never leaving an empty part:
+joined as Claude Code joins them, the parts are the transcript file byte for
+byte. Each part finishes only after the one before it. The transcript tool keeps
+a transcript within the parts there are entries for (`--parts`), breaking a
+line too long for one.
+
+A later transcript knows what pipefall put in by Claude Code's record of the
+hook that printed it, never by its words: a `hook_success` record before the
+`hook_additional_context`, with the hook's event, its command and what it
+printed. A handover or a restore stands there as one line. `pipefall check`
+reads the same records to compare the parts with the transcript, and the next
+session's upkeep tells the person, in a `systemMessage` the model never sees,
+of any that went in with parts missing.
 
 ## Checking a change to the renderer
 

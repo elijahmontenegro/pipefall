@@ -14,7 +14,7 @@ learn carries forward. Nothing compacts your context: when it
 fills you stop, and the next agent of your charge starts where you stopped.
 
 If an agent of your charge stopped before you, its transcript is in your context,
-in parts labelled in order. It is your own prior context: carry on from where it
+before your first message. It is your own prior context: carry on from where it
 stops. The index of your memory, which the agents before you kept, is in your
 context too: read the files it points to when a step touches their area.
 

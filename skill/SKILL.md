@@ -55,12 +55,9 @@ window is an ordinary subagent's.
    words: the transcript keeps its words and its failed calls, not what its tools
    printed.
 3. `pipefall-sessions: N` in the definition renders N sessions instead of 3.
-   The transcript is about 2,000 lines at most, as a restore's is. The handover
-   is the smaller of that and about a quarter of what the agent before held when
-   it stopped, as its last reply's usage says, or of 200,000 tokens if it held
-   less: the first part, then as many of the newest as fit.
-   `pipefall-share: 0.4` in the definition takes another share, above 0 and at
-   most 1; anything else is the default, with a line in `errors.log`.
+   The transcript is about 2,000 lines at most, as a restore's is, and the
+   handover is all of it: the transcript itself, nothing added, in parts that
+   Claude Code joins back into one.
 4. Claude Code takes up a new or changed subagent definition within the session.
    Pipefall's hook runs only for the charges it names, and names a new one at the
    next session's start, or when `"${PIPEFALL}" next <charge>` runs. So run `next`
@@ -74,8 +71,8 @@ PowerShell, start each with `& `.
 
 - **Before starting a new agent of a charge,** see what it will be given:
   `"${PIPEFALL}" next <charge>`
-  It names the previous agent, the budget and where it comes from, the sessions,
-  how many parts go in (at most 64) and the last lines. A wrong or missing
+  It names the previous agent, the sessions, how many parts its transcript takes
+  (at most 40) and the last lines. A wrong or missing
   handover is seen here, before an agent starts on it. It also brings the hook's
   list of charges up to date, and says so if it didn't name this one.
 - **After starting one,** check its start with the agent's id from the result:
@@ -84,8 +81,10 @@ PowerShell, start each with `& `.
   Every line should hold: the parts in order, joined equal to a transcript, ending at
   the resume line; the model meant; no hook errors; every line of its memory's
   index given. If one does not, say so and stop that agent before it works on a
-  handover in doubt. A part pipefall could not put in is named on the label of
-  the part after it, and the rest still go in, in order.
+  handover in doubt. A part that did not go in (its process crashed or was
+  killed) is named here as missing, and the rest still go in, in order; the
+  next session's start tells the person too. Nothing in the agent's context
+  says so.
 - **If an agent of a charge seems to have started without its handover,**
   `"${PIPEFALL}" status` says whether pipefall does the work in this project, and
   if not, why: turned off, locked by the organisation, or not installed. It also
