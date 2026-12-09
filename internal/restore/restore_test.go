@@ -296,9 +296,6 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 		t.Errorf("event: %+v", ev)
 	}
 	rendered := renderedOf(t, p, ev)
-	if rendered.Tokens != 900000 {
-		t.Errorf("the session held %d tokens, not 900000", rendered.Tokens)
-	}
 	document := string(must(os.ReadFile(rendered.Document)))
 	if !strings.Contains(document, "It is the session log `"+log+"` rendered.") || strings.Contains(document, ".work-") {
 		t.Error("the document does not name the session's own log")
@@ -314,7 +311,7 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 		t.Errorf("renders: %v", got)
 	}
 
-	done := start(t, p, sessionStart(log, "compact"), 64)
+	done := start(t, p, sessionStart(log, "compact"), Count)
 	texts := inserted(t, done)
 	pieces := parts.Cut(document)
 	if len(pieces) < 10 {
@@ -323,23 +320,22 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	if got := keys(texts); !slices.Equal(got, upTo(len(pieces))) {
 		t.Fatalf("parts inserted: %v of %d", got, len(pieces))
 	}
-	var joined strings.Builder
+	var in []string
 	for _, part := range keys(texts) {
-		if texts[part] != Label(part, len(pieces))+"\n"+pieces[part-1] {
-			t.Errorf("part %d is not the document's piece %d under its label", part, part)
+		if texts[part] != pieces[part-1] {
+			t.Errorf("part %d is not the document's piece %d, with nothing added", part, part)
 		}
-		_, body, _ := strings.Cut(texts[part], "\n")
-		joined.WriteString(body)
+		in = append(in, texts[part])
 	}
-	if joined.String() != document || !endsAtTheResumeLine(joined.String()) {
-		t.Error("the joined parts are not the document, ending at the resume line")
+	if parts.Join(in) != document || !endsAtTheResumeLine(parts.Join(in)) {
+		t.Error("joined as Claude Code joins them, the parts are not the document byte for byte, ending at the resume line")
 	}
 	if !inOrder(t, p, len(pieces)) {
 		t.Error("each part must finish after the one before it")
 	}
 	observe(t, p, done, len(pieces))
 	c := consumedOf(t, p, ev)
-	if c.Parts != len(pieces) || c.Pieces != len(pieces) || c.Tokens != 900000 || c.Source != "the last reply before it" {
+	if c.Parts != len(pieces) {
 		t.Errorf("consumed: %+v", c)
 	}
 	if left := leftBehind(t, p, "*.pid", "*.lock", "*.late", "*.tmp"); len(left) > 0 {
@@ -440,7 +436,7 @@ func TestWithNoEventOnePartStartsTheRender(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("\U0001F600", 30)+" said, with \U000000E9 and \U00006F22\U00005B57")
 	log := sessionLog(t, p, "cli", 900000)
-	done := start(t, p, sessionStart(log, "compact"), 64)
+	done := start(t, p, sessionStart(log, "compact"), Count)
 	settle(t, p)
 	texts := inserted(t, done)
 	ev := eventOf(t, p)
@@ -450,7 +446,7 @@ func TestWithNoEventOnePartStartsTheRender(t *testing.T) {
 		t.Fatalf("parts inserted: %v of %d", got, len(pieces))
 	}
 	for _, part := range keys(texts) {
-		if texts[part] != Label(part, len(pieces))+"\n"+pieces[part-1] {
+		if texts[part] != pieces[part-1] {
 			t.Errorf("part %d differs", part)
 		}
 	}
@@ -492,7 +488,7 @@ func TestPastTheDeadlineTheFirstPartSaysWhereTheWholeRecordWillBe(t *testing.T) 
 		t.Fatalf("parts inserted: %v", got)
 	}
 	output := filepath.Join(folderOf(p), sessionID)
-	if !strings.HasPrefix(texts[1], Prefix+": not ready in time.]") || !strings.Contains(texts[1], output+": ") ||
+	if !strings.HasPrefix(texts[1], parts.RestoreLate) || !strings.Contains(texts[1], output+": ") ||
 		!strings.Contains(texts[1], "_transcript_all.md") {
 		t.Errorf("the first part: %q", texts[1])
 	}
@@ -573,120 +569,6 @@ func TestWhatIsNotForTheRestoreIsLeftAlone(t *testing.T) {
 	}
 }
 
-// TestTheBudgetIsAQuarterOfWhatTheSessionHeld: the first piece and the newest
-// go in, as many as fit in a quarter of the tokens the session held, at four
-// characters a token, or of 200,000 tokens if it held less: a session
-// compacted by hand at 80,000 has room for more than a quarter of that.
-func TestTheBudgetIsAQuarterOfWhatTheSessionHeld(t *testing.T) {
-	p := fixture.New(t, 4000)
-	const held = 80000
-	log := sessionLog(t, p, "cli", held)
-	prepare(t, p, log)
-	ev := eventOf(t, p)
-	rendered := renderedOf(t, p, ev)
-	pieces := parts.Cut(string(must(os.ReadFile(rendered.Document))))
-	total := len(pieces)
-	tokens := parts.Floor * CharsPerToken / Share
-	k := Fit(pieces, 64, tokens, rendered.Document)
-	if k <= 2 || k >= total {
-		t.Fatalf("the budget should leave out some of %d pieces, it takes %d", total, k)
-	}
-	if without := Fit(pieces, 64, held*CharsPerToken/Share, rendered.Document); without >= k {
-		t.Fatalf("a quarter of %d tokens should fit fewer than %d pieces: %d", held, k, without)
-	}
-	done := start(t, p, sessionStart(log, "compact"), 64)
-	texts := inserted(t, done)
-	if got := keys(texts); !slices.Equal(got, upTo(k)) {
-		t.Fatalf("parts inserted: %v, not 1 to %d", got, k)
-	}
-	if want := Label(1, total) + Note(total, k, rendered.Document) + "\n" + pieces[0]; texts[1] != want {
-		t.Errorf("the first part: %q", texts[1][:min(300, len(texts[1]))])
-	}
-	if !strings.Contains(texts[1], fmt.Sprintf("Parts 2 to %d, the oldest after this one, did not fit: %d of %d left out. They are in %s.",
-		total-k+1, total-k, total, rendered.Document)) {
-		t.Error("the first part does not say what was left out")
-	}
-	units := 0
-	for entry := 1; entry <= k; entry++ {
-		units += parts.Units(texts[entry])
-		if entry > 1 {
-			if number := total - k + entry; texts[entry] != Label(number, total)+"\n"+pieces[number-1] {
-				t.Errorf("part %d is not piece %d", entry, number)
-			}
-		}
-	}
-	if units > tokens || units+parts.Units(pieces[total-k])+100 < tokens {
-		t.Errorf("the parts take %d units of a budget of %d", units, tokens)
-	}
-	if !endsAtTheResumeLine(texts[k]) || !inOrder(t, p, k) {
-		t.Error("the last part must end at the resume line, and the parts finish in order")
-	}
-}
-
-// TestRoomIsAQuarterOfWhatTheSessionHeldOr200K: in UTF-16 units, at four a
-// token, a quarter of what the session held, or of 200,000 if it held less.
-func TestRoomIsAQuarterOfWhatTheSessionHeldOr200K(t *testing.T) {
-	for held, room := range map[int64]int{1000: 200000, 80000: 200000, 199999: 200000, 200000: 200000, 300000: 300000, 900000: 900000} {
-		if got := Room(held); got != room {
-			t.Errorf("Room(%d) = %d, want %d", held, got, room)
-		}
-	}
-}
-
-// TestTheBudgetPrefersThisCompactionsOwnRecord: Claude Code records the
-// compaction after SessionStart's hooks run; should it ever record it before,
-// its figure counts first.
-func TestTheBudgetPrefersThisCompactionsOwnRecord(t *testing.T) {
-	p := fixture.New(t, 10)
-	log := sessionLog(t, p, "cli", 1000)
-	size := int64(len(must(os.ReadFile(log))))
-	r := &run{sessionLog: log}
-	for _, c := range []struct {
-		rendered Rendered
-		tokens   int64
-		source   string
-	}{
-		{Rendered{Tokens: 5000, Boundary: 7000}, 5000, "the last reply before it"},
-		{Rendered{Boundary: 7000}, 7000, "the compaction before it"},
-		{Rendered{}, DefaultTokens, "the default"},
-	} {
-		if tokens, source := r.budget(Event{Size: size}, c.rendered); tokens != c.tokens || source != c.source {
-			t.Errorf("budget: %d from %s, not %d from %s", tokens, source, c.tokens, c.source)
-		}
-	}
-	f, _ := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":123456}}` + "\n")
-	f.Close()
-	if tokens, source := r.budget(Event{Size: size}, Rendered{Tokens: 5000}); tokens != 123456 || source != "this compaction's record" {
-		t.Errorf("budget: %d from %s", tokens, source)
-	}
-}
-
-func TestFitTakesTheFirstAndTheNewest(t *testing.T) {
-	pieces := make([]string, 30)
-	for i := range pieces {
-		pieces[i] = strings.Repeat("x", 1000) + "\n"
-	}
-	// Five parts: piece 1 under its label and the note, and pieces 27 to 30
-	// under theirs.
-	five := parts.Units(Label(1, 30)+Note(30, 5, "doc")) + 4*parts.Units(Label(30, 30)) + 5*(1+1001)
-	for _, c := range []struct{ count, budget, want int }{
-		{64, 1000000, 30}, // everything fits
-		{20, 1000000, 20}, // the parts are fewer than the pieces
-		{64, five, 5},
-		{64, five - 1, 4},
-		{64, 10, 2}, // never fewer than the first and the newest
-		{1, 10, 1},
-	} {
-		if got := Fit(pieces, c.count, c.budget, "doc"); got != c.want {
-			t.Errorf("Fit(%d parts, %d units) = %d, not %d", c.count, c.budget, got, c.want)
-		}
-	}
-	if got := Fit(pieces[:1], 64, 10, "doc"); got != 1 {
-		t.Errorf("one piece: %d", got)
-	}
-}
-
 // TestAStaleEventIsIgnored: an event over Stale old whose render has ended,
 // or one an earlier compaction's parts consumed, is not waited for: the parts
 // render anew.
@@ -718,7 +600,7 @@ func TestAStaleEventIsIgnored(t *testing.T) {
 					Consumed{Start: time.Now().Add(-c.consumed).UnixNano()})
 				compacted(t, log) // the earlier compaction's boundary, after its hooks
 			}
-			texts := inserted(t, start(t, p, sessionStart(log, "compact"), 64))
+			texts := inserted(t, start(t, p, sessionStart(log, "compact"), Count))
 			settle(t, p)
 			if got := renders(t, p); len(got) != 1 {
 				t.Errorf("renders: %v", got)
@@ -750,7 +632,7 @@ func deadProcess(t *testing.T) proc.Process {
 // SessionStart hooks' output, and the context they added, with another hook's
 // context beside it, and as the model was given it.
 func restoreRecords(words string) []map[string]any {
-	part := Label(1, 1) + "\n" + words + "\n"
+	part := words + "\n"
 	stdout, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName": "SessionStart", "additionalContext": part}})
 	other := "another hook's context"
@@ -767,16 +649,16 @@ func restoreRecords(words string) []map[string]any {
 	}
 }
 
-// TestMeasureReadsWhatTheSessionHeld: the newest reply's usage, the newest
-// compaction's figure and the earlier restores, as far as the event's size;
-// a message that quotes a restore's label is not one, and a last line cut
-// short is passed over.
-func TestMeasureReadsWhatTheSessionHeld(t *testing.T) {
+// TestMeasureCountsTheEarlierRestores: the earlier restores, known by their
+// hooks, as far as the event's size; a message that quotes what an earlier
+// pipefall labelled a restore with is not one, and a last line cut short is
+// passed over.
+func TestMeasureCountsTheEarlierRestores(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "session.jsonl")
 	records := append(conversation("cli", 2, 5000),
 		map[string]any{"type": "system", "subtype": "compact_boundary", "compactMetadata": map[string]any{"preTokens": 7000}},
-		map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "it said " + Prefix + ": part 1 of 1]"}})
+		map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "it said " + parts.RestorePrefix + ": part 1 of 1]"}})
 	records = append(records, restoreRecords("words from before")...)
 	var all bytes.Buffer
 	for _, r := range records {
@@ -790,11 +672,11 @@ func TestMeasureReadsWhatTheSessionHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := Measure(log, int64(all.Len()))
-	if err != nil || st.Tokens != 5000 || st.Boundary != 7000 || st.Restores != 1 {
+	if err != nil || st.Restores != 1 {
 		t.Errorf("the whole log: %+v, %v", st, err)
 	}
 	last := must(json.Marshal(records[len(records)-1]))
-	if st, err = Measure(log, whole-int64(len(last))-1); err != nil || st.Restores != 0 || st.Boundary != 7000 {
+	if st, err = Measure(log, whole-int64(len(last))-1); err != nil || st.Restores != 0 {
 		t.Errorf("up to the restore: %+v, %v", st, err)
 	}
 }
@@ -822,7 +704,7 @@ func TestTheRenderReadsTheLogAsFarAsTheEvent(t *testing.T) {
 		strings.Contains(document, fmt.Sprintf("record %d of the log", records+1)) {
 		t.Error("the render did not read the log as it stood, an earlier restore among its records")
 	}
-	if rendered.Restores != 1 || rendered.Tokens != 900000 {
+	if rendered.Restores != 1 {
 		t.Errorf("rendered: %+v", rendered)
 	}
 }
@@ -844,7 +726,7 @@ func TestPipefallsOwnRendererNeverNestsARestore(t *testing.T) {
 	}
 	for _, path := range []string{rendered.Document, rendered.Whole} {
 		text := string(must(os.ReadFile(path)))
-		if strings.Contains(text, Prefix) || strings.Contains(text, words) {
+		if strings.Contains(text, words) {
 			t.Errorf("%s holds the earlier restore", filepath.Base(path))
 		}
 		if n := strings.Count(text, "[inserted by the SessionStart hook] [the session's own record up to this compaction, "+

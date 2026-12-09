@@ -2,10 +2,11 @@
 // it should: the agent named, or the newest agent of a charge to start in the
 // project. It waits for the agent's first reply, then checks, from its own
 // log and pipefall's errors.log:
-//   - the handover the hook inserted: its parts whole and in order, and
-//     joined, equal to a transcript the hook rendered (and which one), ending at the
-//     line the transcript tool ends with; or, when none went in, whether one
-//     was due;
+//   - the handover the hook inserted, known by the hooks Claude Code records
+//     as having printed it: its parts in order and none missing, and joined
+//     as Claude Code joins them, equal byte for byte to a transcript the hook
+//     rendered (and which one), ending at the line the transcript tool ends
+//     with; or, when none went in, whether one was due;
 //   - the model it runs on, and what failed;
 //   - its memory: every line of its memory's index among what it was given.
 //
@@ -33,6 +34,8 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
@@ -53,8 +56,6 @@ should? With no SESSION_ID, the session pipefall restored last in the project.
 
 // Poll is how often the check looks for the agent's first reply.
 var Poll = 2 * time.Second
-
-var labelled = regexp.MustCompile(`part (\d+) of (\d+)`)
 
 // Main runs `pipefall check` and returns its exit status.
 func Main(args []string, stdout, stderr io.Writer) int {
@@ -127,7 +128,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	started := start(records, log)
 	folder := filepath.Join(charge.DataRoot(a.Options["data"]), filepath.Base(projectFolder))
 
-	if pieces := handover(given); pieces == nil {
+	if in, ok := insertion(raw, logs.HandoverKind); !ok {
 		line := "handover: NONE was inserted"
 		if c != nil {
 			if earlier := charge.PreviousLogBefore(projectFolder, agentType, id, started); earlier != "" {
@@ -139,25 +140,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, line)
 	} else {
-		// The hook fitted the parts to the budget the agent before this one
-		// set; with no charge or no such agent here, the parts are taken as
-		// all that was meant to go in.
-		fits := func(string, []string) int { return len(pieces) }
-		if c != nil {
-			if earlier := charge.PreviousLogBefore(projectFolder, agentType, id, started); earlier != "" {
-				if info, err := os.Stat(earlier); err == nil {
-					budget := c.Budget(earlier, info.Size())
-					fmt.Fprintf(stdout, "budget: %s\n", budget.Says(c, earlier))
-					fits = func(rendering string, cut []string) int {
-						if rendering == "" {
-							return len(pieces)
-						}
-						return budget.Count(cut, parts.Count, rendering)
-					}
-				}
-			}
-		}
-		report(stdout, pieces, renderings(folder), "a transcript", fits)
+		report(stdout, in, renderings(folder), "a transcript")
 	}
 
 	var models []string
@@ -317,132 +300,101 @@ func attachments(records []map[string]any) []map[string]any {
 	return given
 }
 
-// handover is the parts the hook inserted, or nil.
-func handover(given []map[string]any) []string {
-	for _, a := range given {
-		if a["type"] != "hook_additional_context" {
+// insertion is the first of a log's insertions of pipefall's of this kind, as
+// the hooks Claude Code records say: the handover, or a restore.
+func insertion(raw []byte, kind string) (logs.Insertion, bool) {
+	var hooks logs.Hooks
+	for line := range bytes.SplitSeq(raw, []byte("\n")) {
+		if !bytes.Contains(line, []byte(`"hook_success"`)) && !bytes.Contains(line, []byte(`"hook_additional_context"`)) {
 			continue
 		}
-		switch content := a["content"].(type) {
-		case string:
-			if content != "" {
-				return []string{content}
-			}
-		case []any:
-			var pieces []string
-			for _, piece := range content {
-				if s, ok := piece.(string); ok {
-					pieces = append(pieces, s)
-				}
-			}
-			if len(pieces) > 0 {
-				return pieces
-			}
-		}
-		return nil
-	}
-	return nil
-}
-
-// report says whether the parts are whole and in order, and which of the
-// renderings (noun) they make. Whole: they are the parts a hook gives for a
-// rendering of this many pieces when count of them go in: count is asked of
-// the rendering they make and its pieces, or of "" and nil when they make
-// none.
-func report(stdout io.Writer, pieces []string, candidates []string, noun string, count func(rendering string, pieces []string) int) {
-	var numbers []int
-	totals := map[int]bool{}
-	var body strings.Builder
-	for _, piece := range pieces {
-		first, rest, _ := strings.Cut(piece, "\n")
-		number, total := -1, -1
-		if m := labelled.FindStringSubmatch(first); m != nil {
-			fmt.Sscan(m[1], &number)
-			fmt.Sscan(m[2], &total)
-		}
-		numbers = append(numbers, number)
-		totals[total] = true
-		body.WriteString(rest)
-	}
-	joined := body.String()
-	var listed []int
-	for total := range totals {
-		listed = append(listed, total)
-	}
-	sort.Ints(listed)
-
-	inOrder := true
-	for i, number := range numbers {
-		if number < 1 || (i > 0 && number <= numbers[i-1]) {
-			inOrder = false
-		}
-	}
-	total := listed[0]
-	// The rendering they make: all of it, or its first piece and its newest.
-	rendering, matched, cut := "NONE", "", []string(nil)
-	for _, candidate := range candidates {
-		content, err := text.ReadFile(candidate)
+		d, err := ordered.Decode(bytes.TrimSpace(line))
 		if err != nil {
 			continue
 		}
+		if in, ok := hooks.Read(d); ok && in.Kind == kind {
+			return in, true
+		}
+	}
+	return logs.Insertion{}, false
+}
+
+// report says how what pipefall put in compares with the transcript it
+// rendered (noun): the parts in order, by the hooks that printed them, none
+// missing, and joined as Claude Code joins them, equal byte for byte to which
+// of the candidates. A part that went missing (its process crashed or was
+// killed, or it could not say its piece) leaves a gap in the transcript's
+// parts, which this names.
+func report(stdout io.Writer, in logs.Insertion, candidates []string, noun string) {
+	inOrder := true
+	for i, part := range in.Parts {
+		if part < 1 || (i > 0 && part <= in.Parts[i-1]) {
+			inOrder = false
+		}
+	}
+	joined := parts.Join(in.Items)
+	matched, total := "NONE", 0
+	var missing []int
+	for _, candidate := range candidates {
+		data, err := os.ReadFile(candidate)
+		if err != nil {
+			continue
+		}
+		content := string(data)
 		if content == joined {
-			rendering, matched, cut = filepath.Base(candidate), candidate, parts.Cut(content)
+			matched, total = filepath.Base(candidate), len(parts.Cut(content))
 			break
 		}
-		if len(listed) == 1 && firstAndNewest(numbers, total) {
-			if c := parts.Cut(content); chosen(c, numbers, total) == joined {
-				rendering, matched, cut = filepath.Base(candidate)+" (its first part and its newest)", candidate, c
-				break
+		// The parts that did go in, at their places among the transcript's.
+		cut := parts.Cut(content)
+		if gaps, ok := among(in, cut); ok {
+			how := " (some of its parts)"
+			if len(gaps) == 0 {
+				how = " (its parts, out of order)"
 			}
+			matched, total, missing = filepath.Base(candidate)+how, len(cut), gaps
+			break
 		}
 	}
-	// Whole: the parts are the ones the hook gives for a rendering of this
-	// many pieces, all of them or, when not all go in, the first and the
-	// newest.
-	k := count(matched, cut)
-	var expected []int
-	for entry := 1; entry <= k; entry++ {
-		if n := parts.Piece(entry, total, k); n > 0 {
-			expected = append(expected, n)
+	whole := inOrder && len(missing) == 0 && matched != "NONE" && in.Between == 0 && len(in.Items) == total
+	line := fmt.Sprintf("parts in order: %v, whole: %v (%d of %d parts)", inOrder, whole, len(in.Items), max(total, len(in.Items)))
+	if len(missing) > 0 {
+		var names []string
+		for _, n := range missing {
+			names = append(names, fmt.Sprint(n))
 		}
+		line += "; missing: parts " + strings.Join(names, ", ") + ": their hooks printed nothing Claude Code took in"
 	}
-	whole := len(listed) == 1 && slices.Equal(numbers, expected)
-	line := fmt.Sprintf("parts in order: %v, whole: %v (%d parts, labelled of %v)", inOrder, whole, len(numbers), listed)
-	from, to := parts.Left(total, k)
-	if whole && from > 0 {
-		line += fmt.Sprintf("; parts %d to %d, the oldest after the first, did not fit", from, to)
+	if in.Others > 0 {
+		line += fmt.Sprintf("; other hooks' texts in the same block: %d, %d of them between its parts", in.Others, in.Between)
 	}
 	fmt.Fprintln(stdout, line)
-	fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, rendering)
+	fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, matched)
 	fmt.Fprintf(stdout, "lines: %d; ends at the resume line: %v\n", len(text.SplitLines(joined, false)),
 		strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine))
 }
 
-// firstAndNewest reports whether numbers are a rendering's first piece and its
-// newest, of total, with some left out between.
-func firstAndNewest(numbers []int, total int) bool {
-	if len(numbers) < 2 || len(numbers) >= total || numbers[0] != 1 {
-		return false
+// among finds the items among a transcript's parts at the places their hooks'
+// commands name, and gives the parts missing between and around them.
+func among(in logs.Insertion, cut []string) ([]int, bool) {
+	if len(in.Items) == 0 || len(in.Items) > len(cut) {
+		return nil, false
 	}
-	for i, n := range numbers[1:] {
-		if n != total-len(numbers)+2+i {
-			return false
+	at := map[int]bool{}
+	for i, item := range in.Items {
+		part := in.Parts[i]
+		if part < 1 || part > len(cut) || cut[part-1] != item {
+			return nil, false
+		}
+		at[part] = true
+	}
+	var missing []int
+	for part := 1; part <= len(cut); part++ {
+		if !at[part] {
+			missing = append(missing, part)
 		}
 	}
-	return true
-}
-
-// chosen is the pieces of a rendering cut into total, numbered as given,
-// joined; or "" when it is not cut into total.
-func chosen(pieces []string, numbers []int, total int) string {
-	if len(pieces) != total {
-		return ""
-	}
-	var b strings.Builder
-	for _, n := range numbers {
-		b.WriteString(pieces[n-1])
-	}
-	return b.String()
+	return missing, true
 }
 
 // renderings are the hook's renderings in a project's folder, newest first.

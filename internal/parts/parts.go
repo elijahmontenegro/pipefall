@@ -1,6 +1,19 @@
-// Package parts cuts a handover into the parts its hook entries insert, labels
-// them, and orders them: Claude Code inserts the parts in the order their
-// hooks finish, so each part finishes only after the one before it.
+// Package parts cuts a transcript into the parts its hook entries insert, and
+// orders them.
+//
+// Claude Code puts the added contexts of one event's hooks into the model's
+// input as one block: "<Event> hook additional context: ", then each hook's
+// text, joined by one line end (Joiner), then a blank line and whatever comes
+// next. It takes the texts in the order their hooks finish, so each part
+// finishes only after the one before it. Measured on Claude Code 2.1.340 with
+// ten entries made to finish in reverse, for SessionStart and SubagentStart:
+// the texts went in last entry first, each exactly as printed (a lone line
+// end, a lone space, white space at either end, CRLF and non-ASCII all kept),
+// and an empty one not at all.
+//
+// So the parts are the transcript and nothing else: cut where it has a line
+// end, that line end left for the join to put back, they make it again
+// exactly, in the model's input and in Claude Code's record of it.
 package parts
 
 import (
@@ -14,30 +27,25 @@ import (
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/proc"
-	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 const (
-	// Count is how many parts a handover has room for: one hook entry each,
-	// as many as a restore's. That is room for a transcript of about 2,000
-	// lines (the renderer's cap) to go in whole, its lines averaging up to
-	// about 290 UTF-16 units; real handovers run about 90 to 130. Only a
-	// charge's agent starts run them, so the room costs nothing elsewhere.
-	Count = 64
+	// Count is how many parts a handover and a restore have room for: one
+	// hook entry each. The transcript tool keeps a transcript within them
+	// (its --parts). A transcript of about 2,000 lines, the renderer's cap,
+	// takes about 20 to 26 at the widths real ones have.
+	Count = 40
 
 	// Cap is how much of one hook's additionalContext Claude Code inserts
-	// whole, in UTF-16 units, as JavaScript counts a string's length. Beyond
-	// it, Claude Code saves the output to a file and inserts a preview.
+	// whole, in UTF-16 units, as JavaScript counts a string's length: 10,000
+	// went in whole, 10,001 did not (Claude Code 2.1.340). Beyond it, Claude
+	// Code saves the text to a file and inserts a preview.
 	Cap = 10000
 
-	// Size is the most a piece holds, in UTF-16 units: with its label, a part
-	// stays under Cap.
-	Size = 9000
-
 	// Longest is the longest line a transcript may hold for its parts to
-	// make it again exactly (CutExact): one shorter than Cap, so that even
-	// after an empty line a part ends at a line end. The transcript tool
-	// breaks a longer line in two.
+	// make it again exactly: one shorter than Cap, so that even after an
+	// empty line a part ends at a line end. The transcript tool breaks a
+	// longer line in two.
 	Longest = Cap - 1
 
 	// AfterExit is the pause after the part before has ended, so that Claude
@@ -51,26 +59,12 @@ const (
 	// earlier hook's 250 ms ran for weeks with no part out of order. A
 	// handover's or a restore's parts go in about one AfterExit apart once
 	// their text is ready, so it sets their floor: (parts - 1) x AfterExit,
-	// 3 s for 13 parts, about 16 s for 64. The hooks' timeouts allow for it
+	// 3 s for 13 parts, about 10 s for 40. The hooks' timeouts allow for it
 	// (internal/hooks).
 	AfterExit = 250 * time.Millisecond
-
-	// CharsPerToken is how many UTF-16 units a token is taken to be, when a
-	// handover's or a restore's budget in tokens becomes room for parts.
-	CharsPerToken = 4
-
-	// Floor is the fewest tokens a handover's or a restore's budget takes its
-	// share of: 200,000, the smallest context window of current Claude
-	// models. What an agent held stands for its window only when it stopped at
-	// its limit; one that finished early held little, though the agent after
-	// it has room.
-	Floor = 200000
 )
 
-// Joiner is what Claude Code puts between two hooks' added contexts when it
-// puts them into the model's input as one block, measured on Claude Code
-// 2.1.340: one line end, each text kept exactly as the hook printed it, an
-// empty one left out.
+// Joiner is what Claude Code puts between two hooks' added contexts.
 const Joiner = "\n"
 
 // Wait is how long a part waits for the parts before it to enter the order;
@@ -112,113 +106,7 @@ func head(s string, limit int) string {
 	return s
 }
 
-// Cut is the text in pieces of at most Size UTF-16 units, cut between lines
-// where it can be. A line longer than a piece is cut between characters.
-func Cut(s string) []string {
-	var pieces []string
-	piece, units := "", 0
-	flush := func() {
-		if piece != "" {
-			pieces = append(pieces, piece)
-			piece, units = "", 0
-		}
-	}
-	for _, line := range text.SplitLines(s, true) {
-		size := Units(line)
-		for size > Size {
-			flush()
-			first := head(line, Size)
-			pieces = append(pieces, first)
-			line = line[len(first):]
-			size = Units(line)
-		}
-		if units+size > Size {
-			flush()
-		}
-		piece += line
-		units += size
-	}
-	flush()
-	return pieces
-}
-
-// Label is the line a part starts with. The transcript tool takes it as a cut
-// mark, whatever its words, when it follows a chain of agents.
-func Label(part, total int) string {
-	return fmt.Sprintf("[The transcript of the agent of your charge before you, part %d of %d]", part, total)
-}
-
-// Piece is the number of the piece hook entry carries, or 0 for none, when a
-// handover of total pieces has room for count. When they all fit, entry k
-// carries piece k. When they do not, the first piece goes in, as it holds the
-// rendering's preamble (how to read what follows, and where the whole record
-// is), then the newest, with the line the agent resumes at: the oldest after
-// the first are left out, which is also what the transcript tool gives up
-// first when it trims.
-func Piece(entry, total, count int) int {
-	switch {
-	case entry < 1 || entry > min(total, count):
-		return 0
-	case total <= count || entry == 1:
-		return entry
-	default:
-		return total - count + entry
-	}
-}
-
-// Left is the pieces left out, first to last, or 0, 0 when they all fit.
-func Left(total, count int) (int, int) {
-	if total <= count {
-		return 0, 0
-	}
-	return 2, total - count + 1
-}
-
-// Note is what the first part's label adds when k parts of total pieces go in
-// and the rest are left out, or "" when they all go in: which, how many, and
-// where they are.
-func Note(total, k int, where string) string {
-	from, to := Left(total, k)
-	if from == 0 {
-		return ""
-	}
-	return fmt.Sprintf(" [Parts %d to %d, the oldest after this one, did not fit: %d of %d left out. They are in %s.]",
-		from, to, to-from+1, total, where)
-}
-
-// Fit is how many parts of these pieces go in within budget UTF-16 units, their
-// labels and the first part's note counted: the first piece, which holds the
-// preamble and where the whole record is, then as many of the newest as fit, at
-// most count. It is never fewer than the first piece and the newest, which ends
-// where the agent resumes. label is the parts' label, and where is the file the
-// note names.
-func Fit(pieces []string, count, budget int, label func(part, total int) string, where string) int {
-	total := len(pieces)
-	most := min(total, count)
-	units := make([]int, total)
-	for i, piece := range pieces {
-		units[i] = Units(piece)
-	}
-	for k := most; k > 2; k-- {
-		if cost(units, k, label, where) <= budget {
-			return k
-		}
-	}
-	return min(2, most)
-}
-
-// cost is the UTF-16 units k parts of the pieces take, labels and note too.
-func cost(units []int, k int, label func(part, total int) string, where string) int {
-	total := len(units)
-	n := Units(Note(total, k, where))
-	for entry := 1; entry <= k; entry++ {
-		number := Piece(entry, total, k)
-		n += Units(label(number, total)) + 1 + units[number-1]
-	}
-	return n
-}
-
-// CutExact is s in the parts that, joined as Claude Code joins them (Join), are s
+// Cut is s in the parts that, joined as Claude Code joins them (Join), are s
 // again exactly. Each is s between two of its line ends, the line end between
 // them left out for the join to put back; each holds at most Cap UTF-16 units,
 // as many as fit, and none is empty, since Claude Code inserts nothing for an
@@ -226,7 +114,7 @@ func cost(units []int, k int, label func(part, total int) string, where string) 
 // Longest there is always such a cut. A longer line is cut between characters,
 // and there the join adds a line end: the transcript tool never writes one
 // for a hook.
-func CutExact(s string) []string {
+func Cut(s string) []string {
 	var pieces []string
 	for s != "" {
 		if Units(s) <= Cap {

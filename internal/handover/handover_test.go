@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 	// has the claim, as a part's own read of the rendering could.
 	if fails := os.Getenv("PIPEFALL_TEST_FAIL_PART"); fails != "" && slices.Contains(os.Args, fails) &&
 		slices.Index(os.Args, fails) == slices.Index(os.Args, "--part")+1 {
-		render = func(string, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
+		render = func(string, int, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
 	}
 	switch os.Getenv("PIPEFALL_TEST_ROLE") {
 	case "hook":
@@ -192,10 +192,41 @@ func observe(t *testing.T, p *fixture.Project, id string, done map[int]finished,
 	p.Observe(func(key string) bool { return strings.HasSuffix(key, "-"+id) }, ended, list)
 }
 
-// body is a part's text after its label line.
-func body(text string) string {
-	_, rest, _ := strings.Cut(text, "\n")
-	return rest
+// exactly checks the parts that went in, listed: each is the rendering's
+// piece of the same number, with nothing added, and joined as Claude Code
+// joins them they are the rendering byte for byte. It gives the pieces.
+func exactly(t *testing.T, p *fixture.Project, texts map[int]string, list []int) []string {
+	t.Helper()
+	rendering := p.Rendering()
+	pieces := parts.Cut(rendering)
+	var in []string
+	for _, part := range list {
+		if part > len(pieces) || texts[part] != pieces[part-1] {
+			t.Errorf("part %d is not the rendering's piece %d, with nothing added", part, part)
+		}
+		if strings.Contains(texts[part], "[The transcript of the agent") || strings.Contains(texts[part], "before this one, is missing") {
+			t.Errorf("part %d holds a label or a note", part)
+		}
+		in = append(in, texts[part])
+	}
+	if len(list) == len(pieces) && parts.Join(in) != rendering {
+		t.Error("joined as Claude Code joins them, the parts are not the rendering byte for byte")
+	}
+	return pieces
+}
+
+// emptyEndFirst checks that a part with nothing to insert doesn't wait its
+// turn: it ends before the last part that inserts, which waits for the others.
+func emptyEndFirst(t *testing.T, done map[int]finished, last int) {
+	t.Helper()
+	if last < 4 {
+		return
+	}
+	for part, f := range done {
+		if part > last && !f.ended.Before(done[last].ended) {
+			t.Errorf("part %d, with nothing to insert, ended after the last part that inserts", part)
+		}
+	}
 }
 
 func leftBehind(t *testing.T, p *fixture.Project, pattern string) []string {
@@ -204,6 +235,11 @@ func leftBehind(t *testing.T, p *fixture.Project, pattern string) []string {
 		t.Fatal(err)
 	}
 	return found
+}
+
+// rendered is what the stand-in renderer was asked, as it records it.
+func rendered(last int) string {
+	return fmt.Sprintf("agent-old.jsonl last=%d cap=%d parts=%d", last, charge.Lines, parts.Count)
 }
 
 func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
@@ -219,22 +255,17 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 	if got := keys(texts); !slices.Equal(got, upTo(len(pieces))) {
 		t.Fatalf("parts inserted: %v; errors.log:\n%s", got, errorsLogged(p))
 	}
-	var joined strings.Builder
-	for _, part := range keys(texts) {
-		if want := parts.Label(part, len(pieces)) + "\n" + pieces[part-1]; texts[part] != want {
-			t.Errorf("part %d is not the document's piece %d under its label", part, part)
-		}
-		joined.WriteString(body(texts[part]))
-	}
+	exactly(t, p, texts, upTo(len(pieces)))
 	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("each part must finish after the one before it")
 	}
 	observe(t, p, "new", done, upTo(len(pieces)))
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
-		t.Errorf("rendered once for every part: %v", got)
+	emptyEndFirst(t, done, len(pieces))
+	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
+		t.Errorf("rendered once for every part, with the cap and within the parts: %v", got)
 	}
-	if !strings.HasSuffix(strings.TrimRightFunc(joined.String(), text.IsSpace), parts.ResumeLine) {
-		t.Error("the joined parts must end at the resume line")
+	if !strings.HasSuffix(strings.TrimRightFunc(texts[len(pieces)], text.IsSpace), parts.ResumeLine) {
+		t.Error("the last part must end at the resume line")
 	}
 	if left := append(leftBehind(t, p, "*.pid"), leftBehind(t, p, "*.lock")...); len(left) > 0 {
 		t.Errorf("markers left behind: %v", left)
@@ -246,9 +277,9 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 // check above sees it.
 func TestTakingTheWaitOutBreaksTheOrder(t *testing.T) {
 	p := fixture.New(t, 4000)
-	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more parts than the budget holds, within the cap
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // as many parts as there are entries
 	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(800000))
+	p.Agent("old", "builder", true, nil, 0)
 	reverse := upTo(parts.Count)
 	slices.Reverse(reverse)
 	for try := 1; try <= 3; try++ {
@@ -269,18 +300,25 @@ func without(list []int, n int) []int {
 	return slices.DeleteFunc(slices.Clone(list), func(v int) bool { return v == n })
 }
 
-// TestAPartThatNeverComesIsShutOutAndSaid: a part that never starts, as one
+// missingLogged reports whether errors.log says, for the agent, that part is
+// missing before the part after it.
+func missingLogged(p *fixture.Project, id string, part int) bool {
+	return strings.Contains(errorsLogged(p), fmt.Sprintf("%s part %d, ", id, part+1)) &&
+		strings.Contains(errorsLogged(p), fmt.Sprintf("parts before this one are missing: [%d]", part))
+}
+
+// TestAPartThatNeverComesIsShutOutAndLogged: a part that never starts, as one
 // Claude Code didn't run or that died first, is waited for until Wait has
-// passed. Then the part after it shuts it out and goes in with a note on its
-// label that it is missing, and the rest follow in order; the part, starting
-// late, says nothing. The part after it once gave up too, silently, and the
-// next waited out Wait again: on Windows runners a handover went in as parts
-// 1 to 10 and 13.
+// passed. Then the part after it shuts it out and goes in, the rest follow in
+// order, and the gap goes to errors.log, never into the agent's context; the
+// part, starting late, says nothing. The part after it once gave up too,
+// silently, and the next waited out Wait again: on Windows runners a
+// handover went in as parts 1 to 10 and 13.
 //
 // Only part 4 waits less than Wait, and it starts once part 2 has said its
 // piece: so its short wait is only ever for part 3. With a short wait for
 // every part, a slow runner's start-up shut out parts that were only late.
-func TestAPartThatNeverComesIsShutOutAndSaid(t *testing.T) {
+func TestAPartThatNeverComesIsShutOutAndLogged(t *testing.T) {
 	p := fixture.New(t, 1200)
 	p.Set("PIPEFALL_TEST_WAIT_PART", "4=2s")
 	p.Define("builder", "", "")
@@ -308,8 +346,9 @@ func TestAPartThatNeverComesIsShutOutAndSaid(t *testing.T) {
 	if got := keys(texts); !slices.Equal(got, want) {
 		t.Fatalf("parts inserted: %v, want %v; errors.log:\n%s", got, want, errorsLogged(p))
 	}
-	if label, _, _ := strings.Cut(texts[4], "\n"); !strings.Contains(label, "[Part 3, before this one, is missing") {
-		t.Errorf("part 4's label doesn't say part 3 is missing: %s", label)
+	exactly(t, p, texts, want)
+	if !missingLogged(p, "new", 3) {
+		t.Errorf("errors.log doesn't say part 3 is missing:\n%s", errorsLogged(p))
 	}
 	if !inOrder(t, p, "new", want) {
 		t.Error("the parts that went in did not end in order")
@@ -320,9 +359,9 @@ func TestAPartThatNeverComesIsShutOutAndSaid(t *testing.T) {
 }
 
 // TestAPartThatFailsKeepsTheOrder: a part that fails once its registration
-// has the claim gives up its place, so the part after it goes on at once,
-// with a note on its label that the part is missing, and the rest follow in
-// order. The part after it once waited out Wait and gave up too.
+// has the claim gives up its place, so the part after it goes on at once, the
+// rest follow in order, and the gap goes to errors.log. The part after it
+// once waited out Wait and gave up too.
 func TestAPartThatFailsKeepsTheOrder(t *testing.T) {
 	p := fixture.New(t, 1200)
 	p.Set("PIPEFALL_TEST_FAIL_PART", "5")
@@ -336,8 +375,9 @@ func TestAPartThatFailsKeepsTheOrder(t *testing.T) {
 	if got := keys(texts); !slices.Equal(got, want) {
 		t.Fatalf("parts inserted: %v, want %v; errors.log:\n%s", got, want, errorsLogged(p))
 	}
-	if label, _, _ := strings.Cut(texts[6], "\n"); !strings.Contains(label, "[Part 5, before this one, is missing") {
-		t.Errorf("part 6's label doesn't say part 5 is missing: %s", label)
+	exactly(t, p, texts, want)
+	if !missingLogged(p, "new", 5) {
+		t.Errorf("errors.log doesn't say part 5 is missing:\n%s", errorsLogged(p))
 	}
 	if !inOrder(t, p, "new", want) {
 		t.Error("the parts that went in did not end in order")
@@ -409,215 +449,49 @@ func TestAMetaFileOfNullBytesDoesNotHideAnAgent(t *testing.T) {
 	}
 }
 
-// TestWhatDoesNotFitIsSaidAndTheFirstAndNewestGoIn: when the handover has
-// more pieces than parts, the first piece goes in, as its preamble says how to
-// read the rest and where the whole record is, then the newest, ending where
-// the agent resumes. The oldest after the first are left out, and the first
-// part says how many and where the whole handover is.
-func TestWhatDoesNotFitIsSaidAndTheFirstAndNewestGoIn(t *testing.T) {
-	p := fixture.New(t, 400)
-	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0)
-	done := start(t, p, "new", "builder", 2, "hook", nil)
-	texts := inserted(t, done)
-	pieces := parts.Cut(p.Rendering())
-	n := len(pieces)
-	if n < 4 {
-		t.Fatalf("the document should need more than three parts, it needs %d", n)
-	}
-	if got := keys(texts); !slices.Equal(got, []int{1, 2}) {
-		t.Fatalf("inserted %v", got)
-	}
-	rendering := leftBehind(t, p, "*-last3.md")
-	if len(rendering) != 1 {
-		t.Fatalf("renderings: %v", rendering)
-	}
-	label, rest, _ := strings.Cut(texts[1], "\n")
-	note := fmt.Sprintf(" [Parts 2 to %d, the oldest after this one, did not fit: %d of %d left out. They are in %s.]",
-		n-1, n-2, n, rendering[0])
-	if label != parts.Label(1, n)+note {
-		t.Errorf("the first part's label: %q", label)
-	}
-	if rest != pieces[0] {
-		t.Error("the first part is not the first piece")
-	}
-	if texts[2] != parts.Label(n, n)+"\n"+pieces[n-1] {
-		t.Error("the second part is not the newest piece")
-	}
-	if !strings.HasSuffix(strings.TrimRightFunc(texts[2], text.IsSpace), parts.ResumeLine) {
-		t.Error("the last part must end at the resume line")
-	}
-	if !inOrder(t, p, "new", []int{1, 2}) {
-		t.Error("the parts must finish in order")
-	}
-	written, err := os.ReadFile(filepath.Join(p.Data, filepath.Base(p.Folder), "did-not-fit.txt"))
-	if want := "agent-old.jsonl: " + strconv.Itoa(n) + " parts, 2 fit\n"; err != nil || string(written) != want {
-		t.Errorf("did-not-fit.txt: %q, %v", written, err)
-	}
-}
-
-// sized checks a start's parts against a budget of share of what the agent
-// before held, or of 200,000 tokens if it held less: the first piece with its
-// note, then the newest, as many as fit, ending at the resume line, in order.
-// It gives how many went in, and of how many pieces.
-func sized(t *testing.T, p *fixture.Project, id string, done map[int]finished, held int64, share float64) (int, int) {
-	t.Helper()
-	texts := inserted(t, done)
-	pieces := parts.Cut(p.Rendering())
-	n := len(pieces)
-	rendering := leftBehind(t, p, "*-last3.md")
-	if len(rendering) != 1 {
-		t.Fatalf("renderings: %v", rendering)
-	}
-	budget := int(float64(max(held, parts.Floor))*share) * parts.CharsPerToken
-	k := len(texts)
-	if want := parts.Fit(pieces, parts.Count, budget, parts.Label, rendering[0]); k != want || k < 2 {
-		t.Fatalf("%d of %d parts went in, the budget gives %d; errors.log:\n%s", k, n, want, errorsLogged(p))
-	}
-	if got := keys(texts); !slices.Equal(got, upTo(k)) {
-		t.Fatalf("parts inserted: %v", got)
-	}
-	units := 0
-	for entry := 1; entry <= k; entry++ {
-		number := parts.Piece(entry, n, k)
-		want := parts.Label(number, n) + "\n" + pieces[number-1]
-		if entry == 1 {
-			want = parts.Label(1, n) + parts.Note(n, k, rendering[0]) + "\n" + pieces[0]
-		}
-		if texts[entry] != want {
-			t.Errorf("part %d is not piece %d under its label", entry, number)
-		}
-		units += parts.Units(texts[entry])
-	}
-	if units > budget {
-		t.Errorf("the parts take %d UTF-16 units, over the budget of %d", units, budget)
-	}
-	if !strings.HasSuffix(strings.TrimRightFunc(texts[k], text.IsSpace), parts.ResumeLine) {
-		t.Error("the last part must end at the resume line")
-	}
-	if !inOrder(t, p, id, upTo(k)) {
-		t.Error("the parts must finish in order")
-	}
-	// A part with nothing to insert doesn't wait its turn: it ends long
-	// before the last part that inserts, which waits for k-1 others.
-	if k >= 4 {
-		for entry, f := range done {
-			if entry > k && !f.ended.Before(done[k].ended) {
-				t.Errorf("part %d, with nothing to insert, ended after the last part that inserts", entry)
-			}
-		}
-	}
-	return k, n
-}
-
-// TestASixtyFourPartHandoverGoesInInOrder: an agent before that held enough
-// passes on as many parts as there are entries for, 64: the first, then the
-// newest 63, in order. Its transcript has the renderer's cap on its lines,
-// long ones, as many as 64 parts can't hold whole.
-func TestASixtyFourPartHandoverGoesInInOrder(t *testing.T) {
+// TestAFortyPartHandoverGoesInInOrder: a transcript as large as there are
+// entries for goes in whole, 40 parts in order: the renderer keeps it within
+// them, leaving its oldest lines out, marked.
+func TestAFortyPartHandoverGoesInInOrder(t *testing.T) {
 	p := fixture.New(t, 9000)
 	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a long line, ", 24))
 	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(900000))
+	p.Agent("old", "builder", true, nil, 0)
 	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
-	k, n := sized(t, p, "new", done, 900000, charge.Share)
-	if k != parts.Count || parts.Count != 64 || n <= k {
-		t.Errorf("%d of %d parts went in; 64, the most there are entries for, was wanted", k, n)
+	texts := inserted(t, done)
+	if got := keys(texts); !slices.Equal(got, upTo(parts.Count)) || parts.Count != 40 {
+		t.Fatalf("parts inserted: %v; errors.log:\n%s", got, errorsLogged(p))
 	}
-	observe(t, p, "new", done, upTo(k))
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
+	exactly(t, p, texts, upTo(parts.Count))
+	if !strings.Contains(p.Rendering(), "**Left out for length.**") {
+		t.Error("the rendering was not kept within its parts")
+	}
+	if !inOrder(t, p, "new", upTo(parts.Count)) {
+		t.Error("the parts must finish in order")
+	}
+	observe(t, p, "new", done, upTo(parts.Count))
+	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
 		t.Errorf("renders: %v", got)
 	}
-	if lines := linesIn(t, done); lines > charge.Lines+2 {
-		t.Errorf("the parts hold %d lines, past the cap", lines)
-	}
-}
-
-// linesIn is how many lines the parts of a start inserted, their labels left
-// out.
-func linesIn(t *testing.T, done map[int]finished) int {
-	t.Helper()
-	lines := 0
-	for _, text := range inserted(t, done) {
-		lines += strings.Count(body(text), "\n")
-	}
-	return lines
 }
 
 // TestAHandoverHasTheRenderersCap: the transcript is rendered with the
-// renderer's own cap, about 2,000 lines, then fitted to the budget. An agent
-// before that held 900,000 tokens has room for more, and passes on the newest
-// lines of a longer record, as many as the cap leaves.
+// renderer's own cap, about 2,000 lines, and goes in whole.
 func TestAHandoverHasTheRenderersCap(t *testing.T) {
 	p := fixture.New(t, 9000)
 	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(900000))
+	p.Agent("old", "builder", true, nil, 0)
 	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
-	k, n := sized(t, p, "new", done, 900000, charge.Share)
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
+	texts := inserted(t, done)
+	pieces := exactly(t, p, texts, keys(texts))
+	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
 		t.Errorf("renders: %v", got)
 	}
-	if lines := linesIn(t, done); k != n || lines < charge.Lines-100 || lines > charge.Lines+2 {
-		t.Errorf("%d of %d parts went in, holding %d lines; all of about %d were wanted", k, n, lines, charge.Lines)
+	lines := strings.Count(parts.Join(pieces), "\n")
+	if len(texts) != len(pieces) || lines < charge.Lines-100 || lines > charge.Lines+2 {
+		t.Errorf("%d of %d parts went in, holding %d lines; all of about %d were wanted", len(texts), len(pieces), lines, charge.Lines)
 	}
-}
-
-// TestTheHandoverIsSizedToWhatTheAgentBeforeHeld: the parts that go in fit in
-// a quarter of what the agent before held when it stopped, as its last reply's
-// usage says: the first piece, then the newest.
-func TestTheHandoverIsSizedToWhatTheAgentBeforeHeld(t *testing.T) {
-	p := fixture.New(t, 3000)
-	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more parts than the budget holds, within the cap
-	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(220000))
-	if k, n := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 220000, charge.Share); k <= 2 || k >= n {
-		t.Errorf("%d of %d parts went in: some should be left out", k, n)
-	}
-	written, err := os.ReadFile(filepath.Join(p.Data, filepath.Base(p.Folder), "did-not-fit.txt"))
-	if err != nil || !strings.HasPrefix(string(written), "agent-old.jsonl: ") {
-		t.Errorf("did-not-fit.txt: %q, %v", written, err)
-	}
-	if logged := errorsLogged(p); logged != "" {
-		t.Errorf("errors.log:\n%s", logged)
-	}
-}
-
-// TestASmallHandoverGoesInWholeWhenTheAgentBeforeHeldLittle: an agent that
-// finished its task at 43,043 tokens held little, though the one after it has
-// a window of at least 200,000: the budget is a quarter of that, and a small
-// handover goes in whole, where a quarter of 43,043 would leave most out.
-func TestASmallHandoverGoesInWholeWhenTheAgentBeforeHeldLittle(t *testing.T) {
-	p := fixture.New(t, 1200)
-	p.Define("builder", "", "")
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(43043))
-	k, n := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 43043, charge.Share)
-	if k != n {
-		t.Errorf("%d of %d parts went in", k, n)
-	}
-	if without := parts.Fit(parts.Cut(p.Rendering()), parts.Count, 43043/4*parts.CharsPerToken, parts.Label, "a.md"); without >= n {
-		t.Errorf("a quarter of 43,043 tokens should leave some of %d pieces out: %d fit", n, without)
-	}
-}
-
-// TestTheShareIsTheDefinitionsOrAQuarter: pipefall-share takes more or less of
-// what the agent before held, or of 200,000 tokens if it held less; a share
-// that is not one is the default, said once in errors.log.
-func TestTheShareIsTheDefinitionsOrAQuarter(t *testing.T) {
-	p := fixture.New(t, 1200)
-	p.Agent("old", "builder", true, nil, 0, fixture.Usage(43043))
-	p.Define("builder", "pipefall: true\npipefall-share: 1.5", "")
-	byDefault, n := sized(t, p, "new", start(t, p, "new", "builder", parts.Count, "hook", nil), 43043, charge.Share)
-	logged := errorsLogged(p)
-	if strings.Count(logged, "pipefall-share \"1.5\" is not above 0 and at most 1, so the handover takes the default, 0.25") != 1 ||
-		!strings.HasPrefix(logged, "new part 1, ") {
-		t.Errorf("errors.log:\n%s", logged)
-	}
-	// A tenth of 200,000 tokens leaves some out, where a tenth of 43,043
-	// would leave all but the first and the newest.
-	p.Define("builder", "pipefall: true\npipefall-share: 0.1", "")
-	if fewer, _ := sized(t, p, "newer", start(t, p, "newer", "builder", parts.Count, "hook", nil), 43043, 0.1); fewer >= byDefault || fewer <= 2 || byDefault != n {
-		t.Errorf("of %d pieces, a tenth fits %d parts, a quarter %d", n, fewer, byDefault)
-	}
+	emptyEndFirst(t, done, len(pieces))
 }
 
 func TestAChargeDefinedForThePersonCountsEverywhere(t *testing.T) {
@@ -634,7 +508,7 @@ func TestAChargeMayAskForMoreSessions(t *testing.T) {
 	p.Define("builder", "pipefall: true\npipefall-sessions: 5", "")
 	p.Agent("old", "builder", true, nil, 0)
 	start(t, p, "new", "builder", parts.Count, "hook", nil)
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=5 cap=" + strconv.Itoa(charge.Lines)}) {
+	if got := p.Renders(); !slices.Equal(got, []string{rendered(5)}) {
 		t.Errorf("renders: %v", got)
 	}
 }
@@ -645,7 +519,7 @@ func TestAStartMadeTwiceRendersOnce(t *testing.T) {
 	p.Agent("old", "builder", true, nil, 0)
 	start(t, p, "new", "builder", parts.Count, "hook", nil)
 	start(t, p, "newer", "builder", parts.Count, "hook", nil)
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(charge.Lines)}) {
+	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
 		t.Errorf("renders: %v", got)
 	}
 }
@@ -665,22 +539,18 @@ func TestEveryPartStaysUnderTheCapInUTF16(t *testing.T) {
 	if got := keys(texts); !slices.Equal(got, upTo(len(pieces))) {
 		t.Fatalf("parts inserted: %v of %d", got, len(pieces))
 	}
-	var joined strings.Builder
+	exactly(t, p, texts, upTo(len(pieces)))
 	for _, part := range keys(texts) {
-		if units := parts.Units(texts[part]); units >= parts.Cap {
+		if units := parts.Units(texts[part]); units > parts.Cap {
 			t.Errorf("part %d is %d UTF-16 units", part, units)
 		}
-		joined.WriteString(body(texts[part]))
-	}
-	if joined.String() != document {
-		t.Error("the joined parts are not the document")
 	}
 	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("each part must finish after the one before it")
 	}
 	over := false
-	for _, piece := range codePointPieces(document, parts.Size) {
-		if parts.Units(parts.Label(len(pieces), len(pieces))+"\n"+piece) >= parts.Cap {
+	for _, piece := range codePointPieces(document, parts.Cap) {
+		if parts.Units(piece) > parts.Cap {
 			over = true
 		}
 	}
@@ -776,24 +646,30 @@ func TestTheHookNeverExits2(t *testing.T) {
 	}
 }
 
+// crates is a made-up agent's log of n exchanges, each reply long.
+func crates(n int) []map[string]any {
+	var records []map[string]any
+	var parent any
+	for k := range n {
+		records = append(records,
+			map[string]any{"type": "user", "uuid": fmt.Sprintf("u%d", k), "parentUuid": parent, "isSidechain": true,
+				"message": map[string]any{"role": "user", "content": fmt.Sprintf("Weigh crate %d of quinces.", k)}},
+			map[string]any{"type": "assistant", "uuid": fmt.Sprintf("a%d", k), "parentUuid": fmt.Sprintf("u%d", k), "isSidechain": true,
+				"message": map[string]any{"role": "assistant", "model": "test-model", "content": []any{
+					map[string]any{"type": "text", "text": fmt.Sprintf("Crate %d: %s", k, strings.Repeat("eleven quinces, four kilos; ", 20))}}}})
+		parent = fmt.Sprintf("a%d", k)
+	}
+	return records
+}
+
 // TestPipefallsOwnRendererHandsOver: with no stand-in, the previous agent is
-// rendered in the hook's own process, and its parts go in whole and in order.
+// rendered in the hook's own process, and its parts go in whole and in order,
+// the rendering byte for byte.
 func TestPipefallsOwnRendererHandsOver(t *testing.T) {
 	p := fixture.New(t, 0)
 	p.Set("PIPEFALL_TEST_STANDIN", "")
 	p.Define("builder", "", "")
-	var records []map[string]any
-	var parent any
-	for n := range 60 {
-		records = append(records,
-			map[string]any{"type": "user", "uuid": fmt.Sprintf("u%d", n), "parentUuid": parent, "isSidechain": true,
-				"message": map[string]any{"role": "user", "content": fmt.Sprintf("Weigh crate %d of quinces.", n)}},
-			map[string]any{"type": "assistant", "uuid": fmt.Sprintf("a%d", n), "parentUuid": fmt.Sprintf("u%d", n), "isSidechain": true,
-				"message": map[string]any{"role": "assistant", "model": "test-model", "content": []any{
-					map[string]any{"type": "text", "text": fmt.Sprintf("Crate %d: %s", n, strings.Repeat("eleven quinces, four kilos; ", 20))}}}})
-		parent = fmt.Sprintf("a%d", n)
-	}
-	p.Agent("old", "builder", false, nil, 0, records...)
+	p.Agent("old", "builder", false, nil, 0, crates(60)...)
 	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
 	texts := inserted(t, done)
 	rendering := p.Rendering()
@@ -801,15 +677,37 @@ func TestPipefallsOwnRendererHandsOver(t *testing.T) {
 	if got := keys(texts); len(pieces) < 3 || !slices.Equal(got, upTo(len(pieces))) {
 		t.Fatalf("inserted %v of %d", got, len(pieces))
 	}
-	for _, part := range keys(texts) {
-		if texts[part] != parts.Label(part, len(pieces))+"\n"+pieces[part-1] {
-			t.Errorf("part %d differs", part)
-		}
-	}
+	exactly(t, p, texts, upTo(len(pieces)))
 	if !inOrder(t, p, "new", upTo(len(pieces))) {
 		t.Error("the parts did not end in order")
 	}
 	if !strings.Contains(rendering, "Weigh crate 59 of quinces.") || !strings.HasSuffix(rendering, parts.ResumeLine+"\n") {
 		t.Errorf("the rendering is not the previous agent's, ending where the next resumes: %q", rendering[max(0, len(rendering)-600):])
+	}
+}
+
+// TestAWordForWordStretchIsKeptWithinTheEntries: a previous agent that never
+// compacted is word for word, which the cap can't shorten. The renderer keeps
+// it within the hook's entries by leaving out its oldest turns, marked; every
+// part goes in, and the parts are the rendering byte for byte. pipefall drops
+// no part.
+func TestAWordForWordStretchIsKeptWithinTheEntries(t *testing.T) {
+	p := fixture.New(t, 0)
+	p.Set("PIPEFALL_TEST_STANDIN", "")
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", false, nil, 0, crates(400)...)
+	done := start(t, p, "new", "builder", 5, "hook", nil)
+	texts := inserted(t, done)
+	rendering := p.Rendering()
+	if got := keys(texts); !slices.Equal(got, upTo(5)) {
+		t.Fatalf("inserted %v; errors.log:\n%s", got, errorsLogged(p))
+	}
+	exactly(t, p, texts, upTo(5))
+	if !strings.Contains(rendering, "**Left out for length.**") || strings.Contains(rendering, "Crate 0: ") ||
+		!strings.Contains(rendering, "Weigh crate 399 of quinces.") {
+		t.Error("the oldest turns were not left out, marked, or the newest went")
+	}
+	if !inOrder(t, p, "new", upTo(5)) {
+		t.Error("the parts did not end in order")
 	}
 }

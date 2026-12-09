@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -128,14 +127,15 @@ func restoreOne(o *options, a, b *side, log, dir string) (string, bool) {
 	r, ok := checkParts(o, b, dataB, log, session, pb.rendered.Document)
 	same = same && ok
 	report = append(report, "B's parts: "+r)
-	report = append(report, fmt.Sprintf("prepare A %.1fs, B %.1fs (render %.1fs); held %d tokens; %d earlier restores",
-		pa.took.Seconds(), pb.took.Seconds(), pb.rendered.Seconds, pb.rendered.Tokens, pb.rendered.Restores))
+	report = append(report, fmt.Sprintf("prepare A %.1fs, B %.1fs (render %.1fs); %d earlier restores",
+		pa.took.Seconds(), pb.took.Seconds(), pb.rendered.Seconds, pb.rendered.Restores))
 	return strings.Join(report, "; "), same
 }
 
 // checkParts starts a build's parts at once, as Claude Code starts a hook's
 // entries, after a compaction of the session in log, and checks that what
-// they insert is the document's pieces, in order, ending at the resume line.
+// they insert, joined as Claude Code joins them, is the document exactly,
+// ending at the resume line.
 func checkParts(o *options, s *side, data, log, session, document string) (string, bool) {
 	doc, err := os.ReadFile(document)
 	if err != nil {
@@ -149,28 +149,19 @@ func checkParts(o *options, s *side, data, log, session, document string) (strin
 	if err != nil {
 		return err.Error(), false
 	}
-	pieces := parts.Cut(text.Newlines(string(doc)))
-	var joined, chosen strings.Builder
-	label := regexp.MustCompile(`: part (\d+) of (\d+)\]`)
+	pieces := parts.Cut(string(doc))
+	var got []string
 	for entry := 1; entry <= len(texts); entry++ {
 		part, ok := texts[entry]
 		if !ok {
 			return fmt.Sprintf("parts %v went in, not 1 to %d", keysOf(texts), len(texts)), false
 		}
-		head, body, _ := strings.Cut(part, "\n")
-		m := label.FindStringSubmatch(head)
-		if m == nil {
-			return fmt.Sprintf("part %d has no label", entry), false
-		}
-		n, _ := strconv.Atoi(m[1])
-		joined.WriteString(body)
-		if n >= 1 && n <= len(pieces) {
-			chosen.WriteString(pieces[n-1])
-		}
+		got = append(got, part)
 	}
-	equal := joined.String() == chosen.String()
-	resumes := strings.HasSuffix(strings.TrimRightFunc(joined.String(), text.IsSpace), parts.ResumeLine)
-	return fmt.Sprintf("%d went in of %d pieces, its pieces %v, in order %v, ending at the resume line %v, in %.1fs",
+	joined := parts.Join(got)
+	equal := joined == string(doc)
+	resumes := strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine)
+	return fmt.Sprintf("%d went in of %d parts, joined the document exactly %v, in order %v, ending at the resume line %v, in %.1fs",
 		len(texts), len(pieces), equal, inOrder, resumes, took.Seconds()), equal && inOrder && resumes && len(texts) > 0
 }
 

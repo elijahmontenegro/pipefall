@@ -10,10 +10,10 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-// HandedFrom is the log whose transcript a hook inserted into the log at
-// path, and whether it is on disk. The first inserted transcript decides:
-// its last "- session:" line names the newest session it holds. An agent's
-// log sits beside its predecessor's; any other is looked for everywhere.
+// HandedFrom is the log whose transcript pipefall's handover inserted into
+// the log at path, and whether it is on disk. The first handover decides: its
+// last "- session:" line names the newest session it holds. An agent's log
+// sits beside its predecessor's; any other is looked for everywhere.
 func HandedFrom(path string) (string, bool) {
 	f, err := open(path)
 	if err != nil {
@@ -22,11 +22,11 @@ func HandedFrom(path string) (string, bool) {
 	defer f.Close()
 	found, ok := "", false
 	stop := errStop
+	var hooks Hooks
 	text.EachLine(f, func(line []byte, _ int) error {
-		// Only lines that spell the attachment's type out are read, a
-		// cheap test before parsing; a type written with escapes is
-		// passed over.
-		if !bytes.Contains(line, []byte("hook_additional_context")) {
+		// Only lines that spell a hook record's type out are read, a cheap
+		// test before parsing; a type written with escapes is passed over.
+		if !bytes.Contains(line, []byte("hook_additional_context")) && !bytes.Contains(line, []byte("hook_success")) {
 			return nil
 		}
 		line = bytes.TrimFunc(line, text.IsSpace)
@@ -34,11 +34,11 @@ func HandedFrom(path string) (string, bool) {
 		if err != nil || d.Kind != ordered.Object {
 			return nil
 		}
-		doc, is := InsertedTranscript(d)
-		if !is {
+		in, is := hooks.Read(d)
+		if !is || in.Kind != HandoverKind {
 			return nil
 		}
-		ids := sessionLines(doc)
+		ids := sessionLines(in.Text())
 		if len(ids) == 0 {
 			return stop
 		}

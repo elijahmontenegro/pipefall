@@ -420,10 +420,7 @@ func restoreLine(restored logs.Restore) string {
 	switch {
 	case restored.Parts > 0:
 		in := fmt.Sprintf("in %d parts", restored.Parts)
-		switch {
-		case restored.Parts < restored.Total:
-			in = fmt.Sprintf("in %d of its %d parts", restored.Parts, restored.Total)
-		case restored.Parts == 1:
+		if restored.Parts == 1 {
 			in = "in 1 part"
 		}
 		lines := "lines"

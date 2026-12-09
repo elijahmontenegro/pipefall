@@ -24,73 +24,7 @@ func keys(v ordered.Value) string {
 	return strings.Join(k, ",")
 }
 
-// A preamble's opening, as a transcript document inserted by a hook has it.
-const preamble = "# Context for continuing this work\n\nThis is the record of the sessions you are picking up."
-
-func hookInsert(content string) string {
-	return `{"type":"attachment","uuid":"h1","parentUuid":null,"attachment":{"type":"hook_additional_context","hookEvent":"SubagentStart","content":` + content + `}}`
-}
-
 func quote(s string) string { return ordered.Str(s).String() }
-
-func TestAHooksLabelOnEachPartIsDroppedWhenJoined(t *testing.T) {
-	d := decode(t, hookInsert("["+quote("[Handed over, part 1 of 2]\n"+preamble+"\nnu")+", "+quote("[Handed over, part 2 of 2]\nxi")+"]"))
-	got, ok := InsertedTranscript(d)
-	if !ok {
-		t.Fatal("the insertion was not seen as a transcript")
-	}
-	if !strings.HasPrefix(got, "[Handed over, part 1 of 2]") || strings.Contains(got, "part 2 of 2") || !strings.HasSuffix(got, "nu\nxi") {
-		t.Errorf("joined: %q", got)
-	}
-}
-
-func TestAPartThatOnlyOpensLikeTheLabelKeepsItsLine(t *testing.T) {
-	d := decode(t, hookInsert("["+quote("[Handed over, part 1 of 2]\n"+preamble)+", "+quote("[Claude Resuming...]\nxi")+"]"))
-	got, _ := InsertedTranscript(d)
-	if !strings.HasSuffix(got, "[Claude Resuming...]\nxi") {
-		t.Errorf("a line that is not the label went: %q", got)
-	}
-}
-
-func TestAHooksNoticeThatIsNoTranscriptStaysAsItIs(t *testing.T) {
-	raw := hookInsert(quote("The memory index is 24.1KB; compact it."))
-	d := decode(t, raw)
-	if _, ok := InsertedTranscript(d); ok {
-		t.Fatal("a notice was taken for a transcript")
-	}
-	if got := Normalize(d).String(); got != d.String() {
-		t.Errorf("Normalize changed it: %s", got)
-	}
-}
-
-func TestATranscriptAfterTheFirst2000RunesIsNoInsertion(t *testing.T) {
-	d := decode(t, hookInsert(quote(strings.Repeat("\U000000e9", 2000)+preamble)))
-	if _, ok := InsertedTranscript(d); ok {
-		t.Error("a preamble past the first 2,000 runes counted")
-	}
-}
-
-func TestAnInsertedTranscriptBecomesAUserMessage(t *testing.T) {
-	d := decode(t, hookInsert(quote(preamble)))
-	n := Normalize(d)
-	if keys(n) != "type,uuid,parentUuid,attachment,hookContext,message" {
-		t.Errorf("keys: %s", keys(n))
-	}
-	if n.Get("type").Str() != "user" || n.Get("hookContext").Str() != "SubagentStart" {
-		t.Errorf("type %s, hookContext %s", n.Get("type"), n.Get("hookContext"))
-	}
-	want := `{"role": "user", "content": [{"type": "text", "text": ` + quote(preamble) + `}]}`
-	if got := n.Get("message").String(); got != want {
-		t.Errorf("message:\n%s\nwant\n%s", got, want)
-	}
-	if d.Get("type").Str() != "attachment" {
-		t.Error("Normalize changed the record it was given")
-	}
-	noEvent := decode(t, `{"type":"attachment","attachment":{"type":"hook_additional_context","content":`+quote(preamble)+`}}`)
-	if got := Normalize(noEvent).Get("hookContext").Str(); got != "a" {
-		t.Errorf("hookContext with no event: %q", got)
-	}
-}
 
 func TestACompactionSummaryOpensWithThePhrase(t *testing.T) {
 	real := "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. Work"

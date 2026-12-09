@@ -66,7 +66,8 @@ func Scan(path string, deep bool) Session {
 				if IsCompactionSummary(strings.Join(texts(content), "\n")) {
 					s.Compactions++
 				}
-				if s.Prompt == "" {
+				// What a hook put in is no one's prompt.
+				if s.Prompt == "" && !Truthy(d.Get("hookContext")) {
 					s.Prompt = firstWords(content)
 				}
 			}

@@ -15,19 +15,21 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/restore"
-	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 // checkRestore is `pipefall check --restore [SESSION_ID]`: after a session
 // compacted, did its record go back in as it should? With no session, it is
 // the one pipefall restored last in the project. From the session's log and
-// pipefall's files, it checks the newest restore inserted:
-//   - its parts whole and in order, and joined, equal to the restore's
-//     rendering, ending at the line the transcript tool ends with; or the
-//     one line said instead, when the rendering came too late or could not
-//     be made;
+// pipefall's files, it checks the newest restore inserted, known by the hooks
+// Claude Code records as having printed it:
+//   - its parts in order and none missing, and joined as Claude Code joins
+//     them, equal byte for byte to the restore's rendering, ending at the
+//     line the transcript tool ends with; or the one line said instead, when
+//     the rendering came too late or could not be made;
 //   - the hook failures recorded around it, by their records, and pipefall's
 //     own, from its errors.log.
 func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) int {
@@ -54,28 +56,15 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 	}
 	fmt.Fprintf(stdout, "session %s: compactions in its log: %d\n", session, found.compactions)
 	switch {
-	case found.parts == nil:
+	case !found.restored:
 		fmt.Fprintln(stdout, "restore: NONE was inserted")
-	case len(found.parts) == 1 && !labelled.MatchString(firstLine(found.parts[0])):
-		said, _, _ := strings.Cut(found.parts[0], "]")
-		fmt.Fprintf(stdout, "restore inserted at %s: one line instead of the record: %s]\n", found.at, said)
+	case found.in.Late:
+		fmt.Fprintf(stdout, "restore inserted at %s: one line instead of the record: %s\n", found.at, parts.RestoreLate)
+	case found.in.Failed:
+		fmt.Fprintf(stdout, "restore inserted at %s: one line instead of the record: %s\n", found.at, parts.RestoreFailed)
 	default:
 		fmt.Fprintf(stdout, "restore inserted at %s\n", found.at)
-		count := len(found.parts)
-		consumed, ok := lastConsumed(restores, session)
-		if ok && consumed.Parts > 0 {
-			count = consumed.Parts
-		}
-		report(stdout, found.parts, documents(filepath.Join(restores, session)), "the restore's transcript",
-			func(string, []string) int { return count })
-		if ok && consumed.Parts > 0 {
-			floor := ""
-			if consumed.Tokens < parts.Floor {
-				floor = fmt.Sprintf(", so a share of %s", text.Commas(parts.Floor))
-			}
-			fmt.Fprintf(stdout, "budget: %d tokens the session held, from %s%s; %d of %d pieces\n",
-				consumed.Tokens, consumed.Source, floor, consumed.Parts, consumed.Pieces)
-		}
+		report(stdout, found.in, documents(filepath.Join(restores, session)), "the restore's transcript")
 	}
 	failed := fmt.Sprint(len(found.failures))
 	if len(found.failures) > 0 {
@@ -89,8 +78,9 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 
 // restoreFound is what a session's log says of its newest restore.
 type restoreFound struct {
-	parts       []string // the restore's parts, in the order they went in
-	at          string   // when they went in
+	in          logs.Insertion // the restore, as its hooks' records say
+	restored    bool
+	at          string // when it went in
 	compactions int
 	failures    []string // the hooks that failed around it, by their records
 }
@@ -99,8 +89,8 @@ var (
 	boundaryMark = []byte(`"subtype":"compact_boundary"`)
 	failureMark  = []byte(`"hook_non_blocking_error"`)
 	contextMark  = []byte(`"hook_additional_context"`)
+	successMark  = []byte(`"hook_success"`)
 	replyMark    = []byte(`"type":"assistant"`)
-	restoreMark  = []byte(restore.Prefix)
 )
 
 // scanRestore reads a session's log for its newest restore, and for the hook
@@ -122,6 +112,7 @@ func scanRestore(log string) (restoreFound, error) {
 	var failures []failure
 	var replies []int
 	lastBoundary, anchor := -1, -1
+	var hooks logs.Hooks
 	reader := bufio.NewReaderSize(f, 1<<20)
 	for index := 0; ; index++ {
 		line, readErr := reader.ReadBytes('\n')
@@ -142,11 +133,13 @@ func scanRestore(log string) (restoreFound, error) {
 				}
 				failures = append(failures, failure{index, name})
 			}
-		case bytes.Contains(line, restoreMark) && bytes.Contains(line, contextMark):
-			if a, ok := attachment(line); ok && a.Type == "hook_additional_context" && a.HookEvent == "SessionStart" {
-				if items := restore.Parts(a.Content); len(items) > 0 {
-					found.parts, found.at, anchor = items, a.timestamp, index
-				}
+		case bytes.Contains(line, successMark) || bytes.Contains(line, contextMark):
+			d, err := ordered.Decode(bytes.TrimSpace(line))
+			if err != nil {
+				break
+			}
+			if in, ok := hooks.Read(d); ok && in.Kind == logs.RestoreKind && in.Hook == "SessionStart" {
+				found.in, found.restored, found.at, anchor = in, true, d.Get("timestamp").Str(), index
 			}
 		case bytes.Contains(line, replyMark):
 			var r struct {
@@ -161,7 +154,7 @@ func scanRestore(log string) (restoreFound, error) {
 		}
 	}
 	from := lastBoundary
-	if found.parts != nil {
+	if found.restored {
 		// The compaction before the restore: the newest boundary before it.
 		from = -1
 		f.Seek(0, io.SeekStart)
@@ -176,7 +169,7 @@ func scanRestore(log string) (restoreFound, error) {
 			}
 		}
 	}
-	if from < 0 && found.parts == nil {
+	if from < 0 && !found.restored {
 		return found, nil
 	}
 	until := -1
@@ -214,13 +207,6 @@ func attachment(line []byte) (hookRecord, bool) {
 	return *r.Attachment, true
 }
 
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(s, "\n")
-	return line
-}
-
-// lastConsumed is what the last part of the session's latest restore
-// recorded.
 // newestRestore is the session of the newest restore pipefall began in a
 // project's folder of restores, by when its event was made, or "".
 func newestRestore(folder string) string {
@@ -240,20 +226,6 @@ func newestRestore(folder string) string {
 		}
 	}
 	return newest
-}
-
-func lastConsumed(folder, session string) (restore.Consumed, bool) {
-	var ev restore.Event
-	var c restore.Consumed
-	data, err := os.ReadFile(filepath.Join(folder, session+".event.json"))
-	if err != nil || json.Unmarshal(data, &ev) != nil || ev.ID == "" {
-		return c, false
-	}
-	data, err = os.ReadFile(filepath.Join(folder, session+"-"+ev.ID+".consumed.json"))
-	if err != nil || json.Unmarshal(data, &c) != nil {
-		return c, false
-	}
-	return c, true
 }
 
 // documents are the restore's documents in a session's folder of renderings,

@@ -174,7 +174,7 @@ func document(paths []string, tails []bool, extras []int, note string, around, r
 		head, body = breakLong(head), breakLong(body)
 		var left int
 		var fits bool
-		body, left, fits = render.FitSize(head, body, func(doc string) bool { return len(parts.CutExact(doc)) <= room })
+		body, left, fits = render.FitSize(head, body, func(doc string) bool { return len(parts.Cut(doc)) <= room })
 		shaped = shaped || left > 0
 		if left > 0 {
 			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s lines of the verbatim stretch to keep the document within %d parts; they are in the whole record",

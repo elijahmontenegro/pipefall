@@ -6,15 +6,15 @@
 // (PreCompact, run in the background) records the event and renders the
 // session's log as it stands then. After it, `pipefall restore --part K
 // --parts N` (SessionStart with source compact, one hook entry per part) waits
-// for that rendering and returns its part, labelled and in order as a
-// handover's parts are: the document's first piece, then as many of the
-// newest as fit in about a quarter of what the session held before it
-// compacted, or of 200,000 tokens (parts.Floor) if it held less.
+// for that rendering and returns its part, in order as a handover's parts
+// are: the parts are the transcript and nothing else, and joined as Claude
+// Code joins them they are the transcript file byte for byte.
 //
 // The rendering is pipefall's own, in this process, as a person renders a
-// session: the log, in the default mode, into a folder. It reads the log only
-// as far as it stood when the event began. An earlier restore in the log is
-// one line in it, as the renderer never renders a restore, so restores never
+// session: the log, in the default mode, into a folder, within the parts
+// there are entries for (the renderer's --parts). It reads the log only as
+// far as it stood when the event began. An earlier restore in the log is one
+// line in it, as the renderer never renders a restore, so restores never
 // nest.
 //
 // What the compaction kept word for word is in the restore again, at the end
@@ -46,23 +46,10 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-// Prefix starts everything a restore inserts, so that the transcript tool
-// knows it and never renders it again.
-const Prefix = parts.RestorePrefix
-
 const (
 	// Count is how many parts a restore has room for: one SessionStart hook
-	// entry each.
-	Count = 64
-
-	// CharsPerToken and Share size a restore: about 1/Share of the tokens
-	// the session held before it compacted, or of parts.Floor if it held
-	// less, at CharsPerToken characters (UTF-16 units) a token (Room).
-	CharsPerToken = parts.CharsPerToken
-	Share         = 4
-
-	// DefaultTokens stands for what the session held when nothing says.
-	DefaultTokens = 200000
+	// entry each, as many as a handover's.
+	Count = parts.Count
 
 	// Keep is how long a restore's files are kept.
 	Keep = 30 * 24 * time.Hour
@@ -105,10 +92,6 @@ var (
 		return exe, []string{"restore"}, err
 	}
 )
-
-// Label is the line a restore's part starts with. Like a handover's, it says
-// "part K of N".
-func Label(part, total int) string { return parts.RestoreLabel(part, total) }
 
 // lateLine is what the first part inserts when the rendering is not ready by
 // the deadline.

@@ -80,15 +80,8 @@ func hookParts(t *testing.T, p *fixture.Project, event map[string]string, hook s
 	return texts
 }
 
-// joined is what parts carried, their labels taken off.
-func joined(texts []string) string {
-	var b strings.Builder
-	for _, s := range texts {
-		_, body, _ := strings.Cut(s, "\n")
-		b.WriteString(body)
-	}
-	return b.String()
-}
+// joined is what parts carried, joined as Claude Code joins them.
+func joined(texts []string) string { return parts.Join(texts) }
 
 // session writes a log as Claude Code writes one, record by record.
 type session struct {
@@ -150,14 +143,16 @@ func (s *session) compact(summary string) {
 		"content": "This session is being continued from a previous conversation that ran out of context. Summary: " + summary}}, false)
 }
 
-// inserted is what Claude Code records of a hook's parts: each part's output,
-// then the context they added, in order.
-func (s *session) inserted(event, name string, texts []string) {
+// inserted is what Claude Code records of a hook's parts, those of hook (the
+// command's first word) in order: each part's output with its command, then
+// the context they added, in order.
+func (s *session) inserted(event, name, hook string, texts []string) {
 	var items []any
-	for _, text := range texts {
+	for k, text := range texts {
 		stdout, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": text}})
+		command := fmt.Sprintf("C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe %s --part %d --parts 8", hook, k+1)
 		s.add("attachment", map[string]any{"attachment": map[string]any{"type": "hook_success", "hookName": name, "hookEvent": event,
-			"toolUseID": event, "stdout": string(stdout), "stderr": "", "exitCode": 0}}, false)
+			"toolUseID": event, "stdout": string(stdout), "stderr": "", "exitCode": 0, "command": command}}, false)
 		items = append(items, text)
 	}
 	s.add("attachment", map[string]any{"attachment": map[string]any{"type": "hook_additional_context", "hookName": event,
@@ -174,7 +169,7 @@ func restoreOf(t *testing.T, p *fixture.Project, s *session) []string {
 	}
 	texts := hookParts(t, p, map[string]string{"hook_event_name": "SessionStart", "session_id": s.id,
 		"transcript_path": s.path, "cwd": p.Real, "source": "compact"}, "restore", 8)
-	if len(texts) == 0 || !strings.HasPrefix(texts[0], parts.RestoreLabel(1, len(texts))) {
+	if len(texts) == 0 || !strings.HasPrefix(texts[0], preambleHead) {
 		t.Fatalf("the restore inserted %d parts", len(texts))
 	}
 	return texts
@@ -220,7 +215,7 @@ func TestASessionCompactedTwiceEachTimeRestored(t *testing.T) {
 		t.Errorf("the first restore: %v", wrong)
 	}
 	s.compact("apples were counted.")
-	s.inserted("SessionStart", "SessionStart:compact", first)
+	s.inserted("SessionStart", "SessionStart:compact", "restore", first)
 	s.turn("And the pears?", "Three pears on the shelf.")
 
 	second := restoreOf(t, p, s)
@@ -235,7 +230,7 @@ func TestASessionCompactedTwiceEachTimeRestored(t *testing.T) {
 		t.Errorf("the second restore's whole record: %v", wrong)
 	}
 	s.compact("pears were counted.")
-	s.inserted("SessionStart", "SessionStart:compact", second)
+	s.inserted("SessionStart", "SessionStart:compact", "restore", second)
 	// The check finds what went in to be the rendering pipefall made.
 	checked := string(pipefall(t, p, nil, "check", "--restore", id, "--project", p.Project))
 	if !strings.Contains(checked, "joined parts equal the restore's transcript: ") || strings.Contains(checked, "transcript: NONE") {
@@ -290,7 +285,7 @@ func TestAHandoverChainThenARestore(t *testing.T) {
 	}
 	agent("0000a2", 2*time.Hour, func(a *session) {
 		a.prompt("Carry on.")
-		a.inserted("SubagentStart", "SubagentStart", toSecond)
+		a.inserted("SubagentStart", "SubagentStart:builder", "handover", toSecond)
 		a.answer("Nine medlars by the wall.")
 	})
 	checked := string(pipefall(t, p, nil, "check", "0000a2", "--project", p.Project, "--wait", "0"))
@@ -308,7 +303,7 @@ func TestAHandoverChainThenARestore(t *testing.T) {
 	m.turn("How is the orchard?", "Quinces and medlars are counted.")
 	first := restoreOf(t, p, m)
 	m.compact("the builders counted the orchard.")
-	m.inserted("SessionStart", "SessionStart:compact", first)
+	m.inserted("SessionStart", "SessionStart:compact", "restore", first)
 	m.turn("And now?", "The orchard is done.")
 	second := joined(restoreOf(t, p, m))
 	if wrong := once(second, preambleHead, standIn, "The orchard is done."); len(wrong) > 0 {

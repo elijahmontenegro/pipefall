@@ -29,8 +29,6 @@ type Event struct {
 type Rendered struct {
 	Document string `json:"document"`
 	Whole    string `json:"whole"`
-	Tokens   int64  `json:"tokens"`          // the last reply's usage before it: what the session held
-	Boundary int64  `json:"boundaryTokens"`  // the compaction before it: what the session held then
 	Restores int    `json:"restoresStoodIn"` // earlier restores in the log: one line each
 
 	Seconds float64 `json:"seconds"`
@@ -38,13 +36,10 @@ type Rendered struct {
 
 // Consumed is what a restore's last part records when it is done.
 type Consumed struct {
-	At     time.Time `json:"at"`
-	Start  int64     `json:"start"` // when the parts started, in Unix nanoseconds
-	Parts  int       `json:"parts"`
-	Pieces int       `json:"pieces"`
-	Tokens int64     `json:"tokens"`
-	Source string    `json:"source"`
-	Said   string    `json:"said,omitempty"` // "late" or "failed" when no part was inserted
+	At    time.Time `json:"at"`
+	Start int64     `json:"start"` // when the parts started, in Unix nanoseconds
+	Parts int       `json:"parts"`
+	Said  string    `json:"said,omitempty"` // "late" or "failed" when no part was inserted
 	// Boundaries is how many compactions the session's log recorded after
 	// the event, then: none, or this one's, if Claude Code wrote it before
 	// its SessionStart hooks. A part that finds more is a later compaction's.

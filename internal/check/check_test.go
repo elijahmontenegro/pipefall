@@ -28,39 +28,36 @@ func run(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-// handedOver renders the old agent's log as the hook does, and is the parts
-// the hook would insert when count fit.
-func handedOver(t *testing.T, p *fixture.Project, log string, count int) ([]any, string) {
+// handedOver renders the old agent's log as the hook does, and gives the
+// parts the hook would insert, and the rendering's name.
+func handedOver(t *testing.T, p *fixture.Project, log string) ([]string, string) {
 	t.Helper()
 	folder, err := charge.Renderings(p.Folder, charge.DataRoot(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := charge.Render(log, 3, folder)
+	text, err := charge.Render(log, 3, parts.Count, folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stem, _ := charge.RenderingStem(log, 3)
-	pieces := parts.Cut(text)
-	var inserted []any
-	for entry := 1; entry <= count; entry++ {
-		n := parts.Piece(entry, len(pieces), count)
-		if n == 0 {
-			break
-		}
-		label := parts.Label(n, len(pieces))
-		if from, to := parts.Left(len(pieces), count); entry == 1 && from > 0 {
-			label += fmt.Sprintf(" [Parts %d to %d, the oldest after this one, did not fit: %d of %d left out.]",
-				from, to, to-from+1, len(pieces))
-		}
-		inserted = append(inserted, label+"\n"+pieces[n-1])
-	}
-	return inserted, stem + ".md"
+	stem, _ := charge.RenderingStem(log, 3, parts.Count)
+	return parts.Cut(text), stem + ".md"
 }
 
-func given(content any) map[string]any {
-	return map[string]any{"type": "attachment", "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
-		"attachment": map[string]any{"type": "hook_additional_context", "content": content}}
+// handed is a handover's parts as Claude Code records them, numbered as
+// given, in the order given.
+func handed(pieces []string, numbers ...int) []map[string]any {
+	if numbers == nil {
+		for n := range pieces {
+			numbers = append(numbers, n+1)
+		}
+	}
+	var commands, texts []string
+	for _, n := range numbers {
+		commands = append(commands, fixture.HandoverCommand(n, parts.Count))
+		texts = append(texts, pieces[n-1])
+	}
+	return fixture.Hooked("SubagentStart", "builder", commands, texts)
 }
 
 func TestCheckSeesAWholeHandoverInOrder(t *testing.T) {
@@ -68,14 +65,14 @@ func TestCheckSeesAWholeHandoverInOrder(t *testing.T) {
 	p.Setenv()
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour)
-	inserted, rendering := handedOver(t, p, old, parts.Count)
-	p.Agent("new", "builder", true, nil, 0, given(inserted))
+	pieces, rendering := handedOver(t, p, old)
+	p.Agent("new", "builder", true, nil, 0, handed(pieces)...)
 	code, out, errs := run(t, "new", "--project", p.Project, "--wait", "0")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	n := len(inserted)
-	for _, want := range []string{"agent new: builder\n", fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d])", n, n),
+	n := len(pieces)
+	for _, want := range []string{"agent new: builder\n", fmt.Sprintf("parts in order: true, whole: true (%d of %d parts)\n", n, n),
 		"joined parts equal a transcript: " + rendering + "\n", "lines: 402; ends at the resume line: true",
 		"model: ['test-model']; hook errors in its log: 0; pipefall errors for it: 0", "memory: no index yet at "} {
 		if !strings.Contains(out, want) {
@@ -92,8 +89,8 @@ func TestCheckFindsTheProjectThroughALink(t *testing.T) {
 	p.Setenv()
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour)
-	inserted, _ := handedOver(t, p, old, parts.Count)
-	p.Agent("new", "builder", true, nil, 0, given(inserted))
+	pieces, _ := handedOver(t, p, old)
+	p.Agent("new", "builder", true, nil, 0, handed(pieces)...)
 	link := filepath.Join(p.Base, "a link to the project")
 	if err := os.Symlink(p.Project, link); err != nil {
 		if runtime.GOOS != "windows" {
@@ -109,94 +106,99 @@ func TestCheckFindsTheProjectThroughALink(t *testing.T) {
 	}
 }
 
-func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
-	p := fixture.New(t, 8000)
-	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a long line, ", 24)) // as many as the cap leaves need more than 64 parts
-	p.Setenv()
-	p.Define("builder", "", "")
-	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(800000))
-	inserted, rendering := handedOver(t, p, old, parts.Count)
-	p.Agent("new", "builder", true, nil, 0, given(inserted))
-	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
-	n := len(parts.Cut(p.Rendering()))
-	if n <= parts.Count {
-		t.Fatalf("the document should need more than %d parts, it needs %d", parts.Count, n)
-	}
-	for _, want := range []string{fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, "+
-		"the oldest after the first, did not fit", parts.Count, n, n-parts.Count+1),
-		"joined parts equal a transcript: " + rendering + " (its first part and its newest)", "ends at the resume line: true"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q in:\n%s", want, out)
-		}
-	}
-	// Without the first part, the parts are not whole.
-	p.Agent("newer", "builder", true, nil, 0, given(append([]any{}, inserted[1:]...)))
-	if _, out, _ := run(t, "newer", "--project", p.Project, "--wait", "0"); !strings.Contains(out, "whole: false") {
-		t.Errorf("parts without the first were taken as whole:\n%s", out)
-	}
-}
-
-// TestCheckHoldsAHandoverToItsBudget: the check says the budget the agent
-// before set, and the parts are whole when they are the first and as many of
-// the newest as fit in it; all of them, over the budget, are not.
-func TestCheckHoldsAHandoverToItsBudget(t *testing.T) {
-	p := fixture.New(t, 3000)
-	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // more than the budget holds, within the cap
-	p.Setenv()
-	p.Define("builder", "", "")
-	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(220000))
-	all, rendering := handedOver(t, p, old, parts.Count)
-	n := len(all)
-	info, err := os.Stat(old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(p.Data, filepath.Base(p.Folder), rendering)
-	k := charge.Find("builder", p.Project).Budget(old, info.Size()).Count(parts.Cut(p.Rendering()), parts.Count, path)
-	if k <= 2 || k >= n {
-		t.Fatalf("the budget should leave some of %d pieces out: %d fit", n, k)
-	}
-	fitted, _ := handedOver(t, p, old, k)
-	p.Agent("new", "builder", true, nil, 0, given(fitted))
-	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
-	for _, want := range []string{
-		"budget: about 55,000 tokens, a quarter of the 220,000 tokens agent-old.jsonl held when it stopped, as its last reply's usage says\n",
-		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, the oldest after the first, did not fit\n", k, n, n-k+1),
-		"joined parts equal a transcript: " + rendering + " (its first part and its newest)\n", "ends at the resume line: true",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q in:\n%s", want, out)
-		}
-	}
-	// Started before the agent above wrote its log, so the agent before it is
-	// the old one too.
-	early := given(all)
-	early["timestamp"] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
-	p.Agent("over", "builder", true, nil, 0, early)
-	_, out, _ = run(t, "over", "--project", p.Project, "--wait", "0")
-	if !strings.Contains(out, fmt.Sprintf("parts in order: true, whole: false (%d parts, labelled of [%d])\n", n, n)) ||
-		!strings.Contains(out, "joined parts equal a transcript: "+rendering+"\n") {
-		t.Errorf("parts over the budget were taken as whole:\n%s", out)
-	}
-}
-
-// TestCheckSaysWhenTheBudgetWasOf200K: an agent that held less than 200,000
-// tokens left a quarter of 200,000, and a small handover whole.
-func TestCheckSaysWhenTheBudgetWasOf200K(t *testing.T) {
+// TestCheckNamesThePartsMissing: a part whose process crashed or was killed
+// printed nothing, so Claude Code put the others in without it: the check
+// names it, by the parts the hooks' commands name, in the middle or at the
+// end.
+func TestCheckNamesThePartsMissing(t *testing.T) {
 	p := fixture.New(t, 1200)
 	p.Setenv()
 	p.Define("builder", "", "")
-	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(43043))
-	all, _ := handedOver(t, p, old, parts.Count)
-	p.Agent("new", "builder", true, nil, 0, given(all))
-	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
-	for _, want := range []string{
-		"budget: about 50,000 tokens, a quarter of 200,000 tokens, since agent-old.jsonl held 43,043 when it stopped, as its last reply's usage says\n",
-		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d])\n", len(all), len(all)),
-	} {
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	pieces, rendering := handedOver(t, p, old)
+	n := len(pieces)
+	if n < 5 {
+		t.Fatalf("the document should need five parts or more, it needs %d", n)
+	}
+	var some []int
+	for k := 1; k <= n; k++ {
+		if k != 3 {
+			some = append(some, k)
+		}
+	}
+	p.Agent("gap", "builder", true, nil, 0, handed(pieces, some...)...)
+	_, out, _ := run(t, "gap", "--project", p.Project, "--wait", "0")
+	for _, want := range []string{fmt.Sprintf("parts in order: true, whole: false (%d of %d parts); missing: parts 3:", n-1, n),
+		"joined parts equal a transcript: " + rendering + " (some of its parts)\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
+	}
+	p.Agent("end", "builder", true, nil, 0, handed(pieces, some[1:len(some)-1]...)...)
+	_, out, _ = run(t, "end", "--project", p.Project, "--wait", "0")
+	if !strings.Contains(out, fmt.Sprintf("missing: parts 1, 3, %d:", n)) {
+		t.Errorf("the first and the last missing were not named:\n%s", out)
+	}
+}
+
+// TestCheckSeesPartsOutOfOrder: the parts' order is the order Claude Code put
+// them in, and each part's number is its hook's command's.
+func TestCheckSeesPartsOutOfOrder(t *testing.T) {
+	p := fixture.New(t, 1200)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	pieces, _ := handedOver(t, p, old)
+	order := []int{2, 1}
+	for k := 3; k <= len(pieces); k++ {
+		order = append(order, k)
+	}
+	p.Agent("new", "builder", true, nil, 0, handed(pieces, order...)...)
+	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
+	if !strings.Contains(out, "parts in order: false, whole: false") || !strings.Contains(out, "(its parts, out of order)\n") {
+		t.Errorf("parts out of order were not seen:\n%s", out)
+	}
+}
+
+// TestCheckKnowsAHandoverByItsHooks: what another hook printed is no part of
+// the handover, beside it or in its place, however much it looks like one.
+func TestCheckKnowsAHandoverByItsHooks(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	pieces, rendering := handedOver(t, p, old)
+	commands := []string{"C:/work/hooks/remind.cmd"}
+	texts := []string{"Remember the tests."}
+	for k := range pieces {
+		commands = append(commands, fixture.HandoverCommand(k+1, parts.Count))
+		texts = append(texts, pieces[k])
+	}
+	p.Agent("beside", "builder", true, nil, 0, fixture.Hooked("SubagentStart", "builder", commands, texts)...)
+	_, out, _ := run(t, "beside", "--project", p.Project, "--wait", "0")
+	n := len(pieces)
+	for _, want := range []string{fmt.Sprintf("whole: true (%d of %d parts); other hooks' texts in the same block: 1, 0 of them between its parts", n, n),
+		"joined parts equal a transcript: " + rendering + "\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	// Between two of its parts, the other hook's text breaks the transcript.
+	commands[0], commands[1] = commands[1], commands[0]
+	texts[0], texts[1] = texts[1], texts[0]
+	p.Agent("between", "builder", true, nil, 0, fixture.Hooked("SubagentStart", "builder", commands, texts)...)
+	_, out, _ = run(t, "between", "--project", p.Project, "--wait", "0")
+	if !strings.Contains(out, fmt.Sprintf("whole: false (%d of %d parts); other hooks' texts in the same block: 1, 1 of them between its parts", n, n)) {
+		t.Errorf("another hook's text between two parts was not seen:\n%s", out)
+	}
+	var others []string
+	for range pieces {
+		others = append(others, "C:/work/hooks/handover.cmd --part 1")
+	}
+	p.Agent("lookalike", "builder", true, nil, 0, fixture.Hooked("SubagentStart", "builder", others, pieces)...)
+	_, out, _ = run(t, "lookalike", "--project", p.Project, "--wait", "0")
+	if !strings.Contains(out, "handover: NONE was inserted") {
+		t.Errorf("another hook's transcript was taken for pipefall's handover:\n%s", out)
 	}
 }
 
@@ -221,20 +223,6 @@ func TestCheckCountsHookFailuresByTheirRecords(t *testing.T) {
 	if _, out, _ := run(t, "failed", "--project", p.Project, "--wait", "0"); !strings.Contains(out,
 		"hook errors in its log: 2 (SubagentStart:builder, PreToolUse:Bash);") {
 		t.Errorf("the failures were not counted and named:\n%s", out)
-	}
-}
-
-func TestCheckSeesAPartMissing(t *testing.T) {
-	p := fixture.New(t, 400)
-	p.Setenv()
-	p.Define("builder", "", "")
-	old := p.Agent("old", "builder", true, nil, time.Hour)
-	inserted, _ := handedOver(t, p, old, parts.Count)
-	p.Agent("new", "builder", true, nil, 0, given(inserted[:len(inserted)-1]))
-	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
-	n := len(inserted)
-	if !strings.Contains(out, fmt.Sprintf("parts in order: true, whole: false (%d parts, labelled of [%d])", n-1, n)) || !strings.Contains(out, "a transcript: NONE") {
-		t.Errorf("a missing last part was not seen:\n%s", out)
 	}
 }
 

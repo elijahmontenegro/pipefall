@@ -169,7 +169,7 @@ func TestTwoRestoresOfOneBuildAreTheSameAndItsPartsGoIn(t *testing.T) {
 	a, b := &side{name: "A", bin: testBin}, &side{name: "B", bin: testBin}
 	report, same := restoreOne(o, a, b, log, filepath.Join(o.scratch, "run"))
 	if !same || !strings.Contains(report, "document: same") || !strings.Contains(report, "whole record: same") ||
-		!strings.Contains(report, "its pieces true, in order true, ending at the resume line true") {
+		!strings.Contains(report, "joined the document exactly true, in order true, ending at the resume line true") {
 		t.Errorf("%s", report)
 	}
 }

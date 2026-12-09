@@ -17,9 +17,8 @@ const Continued = "this session is being continued from a previous conversation"
 // Interrupted opens the line Claude Code records when the user stops a turn.
 const Interrupted = "[Request interrupted"
 
-// PreambleHeads are the first lines of the transcript documents a hook may
-// insert into a session: an insertion is one of them only when its first
-// 2,000 runes hold one of these.
+// PreambleHeads are the first lines of a transcript document: where a
+// transcript pipefall inserted, or a person pasted, begins.
 var PreambleHeads = []string{"# Context for continuing this work"}
 
 // Record is one line of a log as read.
@@ -33,8 +32,23 @@ type Record struct {
 // Each calls fn with each record of the log at path, in the file's order,
 // normalised, skipping lines that hold only white space. fn's error, other
 // than text.ErrStop, ends the reading and is returned.
+//
+// What pipefall put into the session, known by the hook that put it in
+// (Hooks), comes normalised too: a handover is a user message marked
+// hookContext, holding the transcript, so that it meets every rule a pasted
+// one meets; a restore stays an attachment, and RestoreOf reads it.
 func Each(path string, fn func(Record) error) error {
-	return each(path, Normalize, fn)
+	var hooks Hooks
+	return each(path, func(d ordered.Value) ordered.Value {
+		in, ok := hooks.Read(d)
+		switch {
+		case !ok:
+			return Normalize(d)
+		case in.Kind == HandoverKind:
+			return inserted(d, in)
+		}
+		return With(d, restoredKey, restoreValue(in.AsRestore()))
+	}, fn)
 }
 
 // EachRaw is Each with the records as written, not normalised.
@@ -61,24 +75,23 @@ func each(path string, norm func(ordered.Value) ordered.Value, fn func(Record) e
 	})
 }
 
-// Normalize gives a record in Claude Code's shape. A transcript a hook
-// inserted becomes a user message marked hookContext, so that it meets every
-// rule a pasted one meets. A summary the harness flags is made to open with
-// its phrase. A claude.ai export's message becomes a user or assistant
-// record, its files reduced to their names and its compaction carried as
-// compactionSummary. Anything else is given back as it is.
+// inserted is a handover pipefall put into the session, as a user message
+// marked hookContext with the hook's event, holding the transcript.
+func inserted(d ordered.Value, in Insertion) ordered.Value {
+	out := With(d, "type", ordered.Str("user"))
+	out = With(out, "hookContext", ordered.Str(in.Hook))
+	return With(out, "message", message("user", ordered.Value{Kind: ordered.Array, Arr: []ordered.Value{textBlock(in.Text())}}))
+}
+
+// Normalize gives a record in Claude Code's shape. A summary the harness
+// flags is made to open with its phrase. A claude.ai export's message becomes
+// a user or assistant record, its files reduced to their names and its
+// compaction carried as compactionSummary. Anything else is given back as it
+// is. What pipefall put into a session needs the records before it, which
+// Each reads.
 func Normalize(d ordered.Value) ordered.Value {
 	if d.Kind != ordered.Object {
 		return d
-	}
-	if inserted, ok := InsertedTranscript(d); ok {
-		hook := d.Get("attachment").Get("hookEvent")
-		if !Truthy(hook) {
-			hook = ordered.Str("a")
-		}
-		out := With(d, "type", ordered.Str("user"))
-		out = With(out, "hookContext", hook)
-		return With(out, "message", message("user", ordered.Value{Kind: ordered.Array, Arr: []ordered.Value{textBlock(inserted)}}))
 	}
 	if Truthy(d.Get("isCompactSummary")) {
 		return leadWithSummary(d)
@@ -144,38 +157,6 @@ func Normalize(d ordered.Value) ordered.Value {
 		}
 	}
 	return out
-}
-
-// InsertedTranscript is the text of a transcript document a hook put into
-// the session as additional context, and whether the record is one. A hook
-// that splits a document into labelled parts has its labels after the first
-// dropped where the parts join: a part's first line goes when it is the first
-// part's label with its numbers ignored. A restore's parts are not one: they
-// are the session's own record, which a rendering of the session holds
-// already (see RestoreOf).
-func InsertedTranscript(d ordered.Value) (string, bool) {
-	a := d.Get("attachment")
-	if d.Get("type").Str() != "attachment" || a.Kind != ordered.Object || a.Get("type").Str() != "hook_additional_context" {
-		return "", false
-	}
-	parts := insertedTexts(a.Get("content"))
-	if len(parts) > 1 && text.TrimSpace(parts[0]) != "" {
-		label := numbersHashed(text.TrimSpace(firstLine(parts[0])))
-		for k := 1; k < len(parts); k++ {
-			first, rest, _ := strings.Cut(parts[k], "\n")
-			if numbersHashed(text.TrimSpace(first)) == label {
-				parts[k] = rest
-			}
-		}
-	}
-	joined := strings.Join(parts, "\n")
-	start := text.Head(joined, 2000)
-	for _, head := range PreambleHeads {
-		if strings.Contains(start, head) {
-			return joined, true
-		}
-	}
-	return "", false
 }
 
 // IsCompactionSummary reports whether text is a compaction summary: it opens

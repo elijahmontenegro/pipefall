@@ -94,7 +94,7 @@ func (r *run) render(ev Event) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	written, err := charge.Transcript(ev.Log, "-o", out+string(filepath.Separator))
+	written, err := charge.Transcript(ev.Log, "--parts", strconv.Itoa(Count), "-o", out+string(filepath.Separator))
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func (r *run) render(ev Event) error {
 	}
 	clearStale(out, began, written.Document, written.Whole)
 	return writeJSON(r.place.of(ev.ID, "rendered.json"), Rendered{Document: written.Document, Whole: written.Whole,
-		Tokens: stats.Tokens, Boundary: stats.Boundary, Restores: stats.Restores, Seconds: time.Since(began).Seconds()})
+		Restores: stats.Restores, Seconds: time.Since(began).Seconds()})
 }
 
 // clearStale takes away the documents an earlier render left in folder, as a

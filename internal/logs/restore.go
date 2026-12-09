@@ -1,82 +1,62 @@
 package logs
 
 import (
-	"strings"
-
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
-	"github.com/elijahmontenegro/pipefall/internal/parts"
 )
 
-// Restore is what a restore says of itself: pipefall's insertion, after a
-// session compacts, of the session's own record up to the compaction. It is
-// known by its parts' labels, never by what they hold, so a handover or a
-// paste that quotes one is not taken for one.
+// Restore is what a restore was: pipefall's insertion, after a session
+// compacts, of the session's own record up to the compaction. It is known by
+// the hook that put it in (Hooks), never by what it holds, so a handover or a
+// paste that holds one is not taken for one.
 type Restore struct {
 	// Hook is the hook event that inserted it.
 	Hook string
-	// Parts went in, of the Total the record was cut into: fewer when the
-	// oldest did not fit.
-	Parts, Total int
-	// Lines are the lines of record the parts hold, their labels aside.
-	Lines int
+	// Parts is how many parts went in, and Lines the lines of record they
+	// hold.
+	Parts, Lines int
 	// Late and Failed mark the one line said instead of the record: it was
 	// not ready in time, or could not be made.
 	Late, Failed bool
 }
 
-// RestoreOf reads the restore a record holds: a hook's added context with
-// texts under a restore's labels. ok is false for any other record. The
-// record may be normalised: when another hook's transcript went in beside a
-// restore, the record is a user message for it, its attachment kept.
-func RestoreOf(d ordered.Value) (Restore, bool) {
-	a := d.Get("attachment")
-	if d.Kind != ordered.Object || a.Kind != ordered.Object || a.Get("type").Str() != "hook_additional_context" {
-		return Restore{}, false
-	}
-	var r Restore
-	found := false
-	for _, item := range contextTexts(a.Get("content")) {
-		said, ok := parts.ReadRestore(item)
-		if !ok {
-			continue
-		}
-		found = true
-		switch {
-		case said.Late:
-			r.Late = true
-		case said.Failed:
-			r.Failed = true
-		default:
-			r.Parts++
-			r.Total = max(r.Total, said.Total)
-			if _, body, ok := strings.Cut(item, "\n"); ok && body != "" {
-				r.Lines += strings.Count(body, "\n")
-				if !strings.HasSuffix(body, "\n") {
-					r.Lines++
-				}
-			}
-		}
-	}
-	if !found {
-		return Restore{}, false
-	}
-	r.Hook = a.Get("hookEvent").Str()
-	if r.Hook == "" {
-		r.Hook = "SessionStart"
-	}
-	return r, true
+// restoredKey is where Each's normalising puts what a record's restore was.
+const restoredKey = "pipefallRestore"
+
+// restoreValue is a restore as a normalised record carries it.
+func restoreValue(r Restore) ordered.Value {
+	v := ordered.Value{Kind: ordered.Object}
+	v.Set("hook", ordered.Str(r.Hook))
+	v.Set("parts", ordered.Int(int64(r.Parts)))
+	v.Set("lines", ordered.Int(int64(r.Lines)))
+	v.Set("late", ordered.Value{Kind: ordered.Bool, Bool: r.Late})
+	v.Set("failed", ordered.Value{Kind: ordered.Bool, Bool: r.Failed})
+	return v
 }
 
-// insertedTexts are the texts of a hook's added context, a list of them or
-// one, without a restore's: those are never a transcript to stand in for.
-func insertedTexts(content ordered.Value) []string {
-	var out []string
-	for _, item := range contextTexts(content) {
-		if _, restore := parts.ReadRestore(item); !restore {
-			out = append(out, item)
-		}
+// RestoreOf reads the restore a record holds, as Each gives the record. ok is
+// false for any other record.
+func RestoreOf(d ordered.Value) (Restore, bool) {
+	if d.Kind != ordered.Object {
+		return Restore{}, false
 	}
-	return out
+	v := d.Get(restoredKey)
+	if v.Kind != ordered.Object {
+		return Restore{}, false
+	}
+	parts, _ := v.Get("parts").Int()
+	lines, _ := v.Get("lines").Int()
+	return Restore{
+		Hook:   v.Get("hook").Str(),
+		Parts:  int(parts),
+		Lines:  int(lines),
+		Late:   v.Get("late").Bool,
+		Failed: v.Get("failed").Bool,
+	}, true
+}
+
+// AsRestore is a restore's insertion as a Restore.
+func (in Insertion) AsRestore() Restore {
+	return Restore{Hook: in.Hook, Parts: len(in.Items), Lines: in.Lines(), Late: in.Late, Failed: in.Failed}
 }
 
 // contextTexts are the strings of an added context: a list's, or the

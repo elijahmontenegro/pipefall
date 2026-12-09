@@ -88,11 +88,11 @@ func TestPartsKeepsAWordForWordStretchWithinThem(t *testing.T) {
 	w := newWorld(t)
 	src := longSession(w, 0, 3000, 300, 0)
 	plain, wholePlain, _ := rendered(t, w, src)
-	if n := len(parts.CutExact(plain)); n <= 20 {
+	if n := len(parts.Cut(plain)); n <= 20 {
 		t.Fatalf("the made-up session needs only %d parts", n)
 	}
 	doc, whole, notes := rendered(t, w, src, "--parts", "20")
-	pieces := parts.CutExact(doc)
+	pieces := parts.Cut(doc)
 	switch {
 	case len(pieces) > 20:
 		t.Errorf("%d parts", len(pieces))
@@ -121,7 +121,7 @@ func TestPartsKeepsAWordForWordStretchWithinThem(t *testing.T) {
 	}
 	// More room, less left out.
 	roomier, _, _ := rendered(t, w, src, "--parts", "30")
-	if len(roomier) <= len(doc) || len(parts.CutExact(roomier)) > 30 {
+	if len(roomier) <= len(doc) || len(parts.Cut(roomier)) > 30 {
 		t.Errorf("30 parts hold %d bytes, 20 hold %d", len(roomier), len(doc))
 	}
 	// Enough room, nothing left out: the same document as with no limit.
@@ -142,7 +142,7 @@ func TestALineTooLongForAPartIsBrokenInTwo(t *testing.T) {
 			t.Errorf("line %d is %d units", i+1, parts.Units(line))
 		}
 	}
-	if pieces := parts.CutExact(doc); parts.Join(pieces) != doc {
+	if pieces := parts.Cut(doc); parts.Join(pieces) != doc {
 		t.Error("the parts joined are not the document")
 	}
 	plain, _, _ := rendered(t, w, src)
@@ -161,7 +161,7 @@ func TestTheSummariesStayWhenTheOldestTurnsGo(t *testing.T) {
 	w := newWorld(t)
 	src := longSession(w, 3, 2000, 300, 0)
 	doc, _, _ := rendered(t, w, src, "--parts", "10")
-	pieces := parts.CutExact(doc)
+	pieces := parts.Cut(doc)
 	if len(pieces) > 10 || parts.Join(pieces) != doc {
 		t.Fatalf("%d parts, exact %v", len(pieces), parts.Join(pieces) == doc)
 	}

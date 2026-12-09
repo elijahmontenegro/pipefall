@@ -13,7 +13,6 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/restore"
-	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 const session = "0a1b2c3d-0000-4000-8000-000000000002"
@@ -47,41 +46,45 @@ func prepared(t *testing.T, p *fixture.Project, log string) string {
 	return found[0]
 }
 
-// restored is the parts a restore of the document inserts within a budget.
-func restored(t *testing.T, document string, budget int) []any {
+// restored is the parts a restore of the document inserts.
+func restored(t *testing.T, document string) []string {
 	t.Helper()
-	text, err := text.ReadFile(document)
+	data, err := os.ReadFile(document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pieces := parts.Cut(text)
-	k := restore.Fit(pieces, 64, budget, document)
-	var inserted []any
-	for entry := 1; entry <= k; entry++ {
-		n := parts.Piece(entry, len(pieces), k)
-		label := restore.Label(n, len(pieces))
-		if entry == 1 {
-			label += restore.Note(len(pieces), k, document)
+	return parts.Cut(string(data))
+}
+
+// restoredAs is a restore's parts as Claude Code records them, numbered as
+// given, in the order given, after another hook's context.
+func restoredAs(pieces []string, numbers ...int) []map[string]any {
+	if numbers == nil {
+		for n := range pieces {
+			numbers = append(numbers, n+1)
 		}
-		inserted = append(inserted, label+"\n"+pieces[n-1])
 	}
-	return inserted
+	commands, texts := []string{"C:/work/hooks/remind.cmd"}, []string{"another hook's context"}
+	for _, n := range numbers {
+		commands = append(commands, fixture.RestoreCommand(n, parts.Count))
+		texts = append(texts, pieces[n-1])
+	}
+	return fixture.Hooked("SessionStart", "compact", commands, texts)
 }
 
 // compacted is what Claude Code records after a compaction: the compaction,
-// then its SessionStart hooks, failing ones given by name, and the context
-// they added beside another hook's; then the reply after it.
-func compacted(inserted []any, failing ...string) []map[string]any {
+// then its SessionStart hooks, failing ones given by name, and the records of
+// those that added context; then the reply after it.
+func compacted(hooked []map[string]any, failing ...string) []map[string]any {
 	records := []map[string]any{{"type": "system", "subtype": "compact_boundary", "entrypoint": "cli",
 		"compactMetadata": map[string]any{"preTokens": 900000}}}
 	for _, hook := range failing {
 		records = append(records, map[string]any{"type": "attachment", "attachment": map[string]any{
 			"type": "hook_non_blocking_error", "hookName": hook, "hookEvent": "SessionStart", "stderr": "it failed"}})
 	}
-	if inserted != nil {
-		records = append(records, map[string]any{"type": "attachment", "timestamp": "2026-01-02T11:00:00Z",
-			"attachment": map[string]any{"type": "hook_additional_context", "hookName": "SessionStart",
-				"hookEvent": "SessionStart", "content": append([]any{"another hook's context"}, inserted...)}})
+	for _, r := range hooked {
+		r["timestamp"] = "2026-01-02T11:00:00Z"
+		records = append(records, r)
 	}
 	return append(records, talk()[1])
 }
@@ -111,44 +114,52 @@ func TestCheckRestoreSeesAWholeRestoreInOrder(t *testing.T) {
 	log := filepath.Join(p.Folder, session+".jsonl")
 	fixture.WriteLog(t, log, talk()...)
 	document := prepared(t, p, log)
-	inserted := restored(t, document, 1000000)
-	n := len(inserted)
-	out := checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...)
+	pieces := restored(t, document)
+	n := len(pieces)
+	out := checkRestoreOf(t, p, append(talk(), compacted(restoredAs(pieces))...)...)
 	wants(t, out, "session "+session+": compactions in its log: 1\n", "restore inserted at 2026-01-02T11:00:00Z\n",
-		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d])\n", n, n),
+		fmt.Sprintf("parts in order: true, whole: true (%d of %d parts); other hooks' texts in the same block: 1, 0 of them between its parts\n", n, n),
 		"joined parts equal the restore's transcript: "+filepath.Base(document)+"\n", "ends at the resume line: true",
 		"hook errors around it: 0; pipefall errors for its restores: 0 (")
 
-	// Out of order, or one missing, it is not as it should be.
-	inserted[1], inserted[2] = inserted[2], inserted[1]
-	wants(t, checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...), "parts in order: false",
-		"the restore's transcript: NONE")
+	// Out of order, it is not as it should be.
+	order := []int{1, 3, 2}
+	for k := 4; k <= n; k++ {
+		order = append(order, k)
+	}
+	wants(t, checkRestoreOf(t, p, append(talk(), compacted(restoredAs(pieces, order...))...)...), "parts in order: false",
+		"the restore's transcript: "+filepath.Base(document)+" (its parts, out of order)\n")
 }
 
-func TestCheckRestoreSeesTheFirstAndTheNewest(t *testing.T) {
+// TestCheckRestoreNamesAPartMissing: a part that printed nothing left a gap,
+// which the check names.
+func TestCheckRestoreNamesAPartMissing(t *testing.T) {
 	p := fixture.New(t, 4000)
 	p.Setenv()
 	log := filepath.Join(p.Folder, session+".jsonl")
 	fixture.WriteLog(t, log, talk()...)
 	document := prepared(t, p, log)
-	inserted := restored(t, document, 80000)
-	text, _ := text.ReadFile(document)
-	total, k := len(parts.Cut(text)), len(inserted)
-	if k >= total {
-		t.Fatalf("the budget should leave some of %d pieces out", total)
+	pieces := restored(t, document)
+	n := len(pieces)
+	if n < 4 {
+		t.Fatalf("the document should need four parts or more, it needs %d", n)
 	}
-	wants(t, checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...),
-		fmt.Sprintf("parts in order: true, whole: true (%d parts, labelled of [%d]); parts 2 to %d, the oldest after the first, did not fit",
-			k, total, total-k+1),
-		"joined parts equal the restore's transcript: "+filepath.Base(document)+" (its first part and its newest)")
+	some := []int{1}
+	for k := 3; k <= n; k++ {
+		some = append(some, k)
+	}
+	wants(t, checkRestoreOf(t, p, append(talk(), compacted(restoredAs(pieces, some...))...)...),
+		fmt.Sprintf("parts in order: true, whole: false (%d of %d parts); missing: parts 2:", n-1, n),
+		"joined parts equal the restore's transcript: "+filepath.Base(document)+" (some of its parts)")
 }
 
 func TestCheckRestoreSaysWhatWentInInstead(t *testing.T) {
 	p := fixture.New(t, 10)
 	p.Setenv()
-	late := restore.Prefix + ": not ready in time.] It is still being rendered into somewhere."
-	wants(t, checkRestoreOf(t, p, append(talk(), compacted([]any{late})...)...),
-		"one line instead of the record: "+restore.Prefix+": not ready in time.]\n")
+	late := parts.RestoreLate + " It is still being rendered into somewhere."
+	said := fixture.Hooked("SessionStart", "compact", []string{fixture.RestoreCommand(1, parts.Count)}, []string{late})
+	wants(t, checkRestoreOf(t, p, append(talk(), compacted(said)...)...),
+		"one line instead of the record: "+parts.RestoreLate+"\n")
 	wants(t, checkRestoreOf(t, p, append(talk(), compacted(nil)...)...), "restore: NONE was inserted\n")
 }
 
@@ -160,7 +171,7 @@ func TestCheckRestoreCountsTheFailuresAroundIt(t *testing.T) {
 	p.Setenv()
 	earlier := map[string]any{"type": "attachment", "attachment": map[string]any{
 		"type": "hook_non_blocking_error", "hookName": "PreToolUse:Bash", "stderr": "it failed"}}
-	records := append(append(talk(), earlier), compacted([]any{restore.Label(1, 1) + "\nthe record\n"}, "SessionStart:compact")...)
+	records := append(append(talk(), earlier), compacted(restoredAs([]string{"the record\n"}), "SessionStart:compact")...)
 	wants(t, checkRestoreOf(t, p, records...), "hook errors around it: 1 (SessionStart:compact);")
 }
 
@@ -175,8 +186,8 @@ func TestCheckRestoreWithNoSessionTakesTheNewest(t *testing.T) {
 	}
 	log := filepath.Join(p.Folder, session+".jsonl")
 	fixture.WriteLog(t, log, talk()...)
-	inserted := restored(t, prepared(t, p, log), 1000000)
-	fixture.WriteLog(t, log, append(talk(), compacted(inserted)...)...)
+	pieces := restored(t, prepared(t, p, log))
+	fixture.WriteLog(t, log, append(talk(), compacted(restoredAs(pieces))...)...)
 	// An older restore of another session.
 	older, _ := json.Marshal(restore.Event{ID: "x", Session: "0a1b2c3d-0000-4000-8000-000000000001",
 		Created: time.Now().Add(-time.Hour)})
@@ -196,39 +207,4 @@ func TestCheckRestoreWithNoSessionTakesTheNewest(t *testing.T) {
 	if code, _, errs := run(t, "--restore", session, "another", "--project", p.Project); code != 1 || !strings.Contains(errs, "one session id, or none") {
 		t.Errorf("two sessions: exit %d, %s", code, errs)
 	}
-}
-
-// TestCheckRestoreSaysWhenTheBudgetWasOf200K: a session that held less than
-// 200,000 tokens had a share of 200,000, and the check says so.
-func TestCheckRestoreSaysWhenTheBudgetWasOf200K(t *testing.T) {
-	p := fixture.New(t, 400)
-	p.Setenv()
-	log := filepath.Join(p.Folder, session+".jsonl")
-	fixture.WriteLog(t, log, talk()...)
-	inserted := restored(t, prepared(t, p, log), 1000000)
-	folder := filepath.Join(p.Data, filepath.Base(p.Folder), "restore")
-	var ev restore.Event
-	if err := json.Unmarshal(must(os.ReadFile(filepath.Join(folder, session+".event.json"))), &ev); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		held int64
-		says string
-	}{
-		{80000, "budget: 80000 tokens the session held, from the last reply before it, so a share of 200,000; %d of %d pieces\n"},
-		{300000, "budget: 300000 tokens the session held, from the last reply before it; %d of %d pieces\n"},
-	} {
-		consumed, _ := json.Marshal(restore.Consumed{Parts: len(inserted), Pieces: len(inserted), Tokens: c.held, Source: "the last reply before it"})
-		if err := os.WriteFile(filepath.Join(folder, session+"-"+ev.ID+".consumed.json"), consumed, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		wants(t, checkRestoreOf(t, p, append(talk(), compacted(inserted)...)...), fmt.Sprintf(c.says, len(inserted), len(inserted)))
-	}
-}
-
-func must(data []byte, err error) []byte {
-	if err != nil {
-		panic(err)
-	}
-	return data
 }

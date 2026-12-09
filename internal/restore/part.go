@@ -3,8 +3,6 @@ package restore
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -188,17 +186,14 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 		return
 	}
 	pieces := parts.Cut(text)
-	tokens, source := r.budget(ev, rendered)
-	k := Fit(pieces, count, Room(tokens), rendered.Document)
-	number := parts.Piece(r.part, len(pieces), k)
-	if number == 0 {
+	if parts.Join(pieces) != text || len(pieces) > count {
+		r.fail(fmt.Errorf("%s can't go in exactly: its %d parts, for %d entries, make it again: %v",
+			rendered.Document, len(pieces), count, parts.Join(pieces) == text))
 		return
 	}
-	context := Label(number, len(pieces))
-	if r.part == 1 {
-		context += Note(len(pieces), k, rendered.Document)
+	if r.part > len(pieces) {
+		return
 	}
-	context += "\n" + pieces[number-1]
 	key := r.place.key(ev.ID)
 	stopped, err := parts.AfterPreviousUnless(r.place.folder, key, r.part, r.lateMarked)
 	if err != nil {
@@ -208,79 +203,12 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 	if stopped {
 		return
 	}
-	if r.part == k {
+	if r.part == len(pieces) {
 		parts.FinishLast(r.place.folder, key, r.part)
-		r.consume(&ev, Consumed{Parts: k, Pieces: len(pieces), Tokens: tokens, Source: source})
+		r.consume(&ev, Consumed{Parts: len(pieces)})
 	}
 	parts.Said(r.place.folder, key, r.part)
-	r.say(context)
-}
-
-// Room is how many UTF-16 units a restore may take when the session held
-// tokens before it compacted: 1/Share of them, or of parts.Floor if it held
-// less, as a session compacted by hand early on has room for more.
-func Room(tokens int64) int { return int(max(tokens, parts.Floor) * CharsPerToken / Share) }
-
-// Note is what the first part adds to its label when parts are left out.
-func Note(total, k int, document string) string { return parts.Note(total, k, document) }
-
-// Fit is how many parts a restore of these pieces takes: the first piece and
-// as many of the newest as fit in budget UTF-16 units with their labels, at
-// most count, and never fewer than the first and the newest (parts.Fit).
-func Fit(pieces []string, count, budget int, document string) int {
-	return parts.Fit(pieces, count, budget, Label, document)
-}
-
-// budget is how many tokens the session held before it compacted, and where
-// the figure comes from: this compaction's own record when the log holds it
-// (Claude Code writes it after the SessionStart hooks have run), else the
-// usage of the last reply before it, else the compaction before it.
-func (r *run) budget(ev Event, rendered Rendered) (int64, string) {
-	if tokens := boundaryAfter(r.sessionLog, ev.Size); tokens > 0 {
-		return tokens, "this compaction's record"
-	}
-	if rendered.Tokens > 0 {
-		return rendered.Tokens, "the last reply before it"
-	}
-	if rendered.Boundary > 0 {
-		return rendered.Boundary, "the compaction before it"
-	}
-	return DefaultTokens, "the default"
-}
-
-// boundaryAfter is the figure of the newest compaction recorded in the log
-// after offset, or 0. A part reads no more than 64 MiB for it.
-func boundaryAfter(log string, offset int64) int64 {
-	f, err := os.Open(log)
-	if err != nil {
-		return 0
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size()-offset > 64<<20 || info.Size() <= offset {
-		return 0
-	}
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return 0
-	}
-	var tokens int64
-	reader := bufio.NewReaderSize(f, 1<<20)
-	for {
-		line, err := reader.ReadBytes('\n')
-		if bytes.Contains(line, boundaryMark) {
-			var st Stats
-			st.track(line)
-			if st.Boundary > 0 {
-				tokens = st.Boundary
-			}
-		}
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				return 0
-			}
-			return tokens
-		}
-	}
+	r.say(pieces[r.part-1])
 }
 
 // boundariesSince is how many compactions the log records after offset, and
@@ -312,17 +240,4 @@ func boundariesSince(log string, offset int64) (n int, over bool) {
 			return n, false
 		}
 	}
-}
-
-// Parts are a restore's parts among an added context's texts, as Claude Code
-// records them: those that open with a restore's label, or with the line said
-// instead of the record, as the transcript tool reads them.
-func Parts(content json.RawMessage) []string {
-	var found []string
-	for _, item := range Items(content) {
-		if _, ok := parts.ReadRestore(item); ok {
-			found = append(found, item)
-		}
-	}
-	return found
 }

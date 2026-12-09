@@ -16,13 +16,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/own"
-	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/targs"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
@@ -35,15 +34,11 @@ import (
 // previous agent's and the ones before it.
 const Sessions = 3
 
-// Share is how much of what the previous agent held when it stopped, or of
-// parts.Floor if it held less, its handover may take, when the definition does
-// not say: a quarter, as a restore takes of what a session held before it
-// compacted.
-const Share = 0.25
-
 // Lines is the cap on a handover's lines: the renderer's own default, about
 // 2,000, as a restore has it. Transcripts much longer fill a context window
-// fast. The budget may then leave out more, never add.
+// fast. The renderer keeps the transcript within the parts there are
+// entries for too (its --parts), which bounds a stretch the cap can't
+// shorten.
 const Lines = targs.DefaultAround
 
 // Wait is how long a part waits for the rendering, or for the part before it.
@@ -54,15 +49,6 @@ type Charge struct {
 	Name       string
 	Definition string
 	Sessions   int
-	// Share is how much of what the previous agent held its handover may
-	// take: the definition's pipefall-share, else Share.
-	Share float64
-	// ShareSet says the definition gave Share.
-	ShareSet bool
-	// ShareError says what is wrong with the definition's pipefall-share
-	// when it is not a share, above 0 and at most 1: Share is then the
-	// default.
-	ShareError string
 	Memory     string
 }
 
@@ -167,72 +153,10 @@ func Find(agentType, project string) *Charge {
 					sessions = n
 				}
 			}
-			c := &Charge{Name: agentType, Definition: path, Sessions: max(1, sessions), Share: Share, Memory: fields["memory"]}
-			if value, ok := fields["pipefall-share"]; ok {
-				if share, err := strconv.ParseFloat(text.TrimSpace(value), 64); err == nil && share > 0 && share <= 1 {
-					c.Share, c.ShareSet = share, true
-				} else {
-					c.ShareError = fmt.Sprintf("pipefall-share %q is not above 0 and at most 1", value)
-				}
-			}
-			return c
+			return &Charge{Name: agentType, Definition: path, Sessions: max(1, sessions), Memory: fields["memory"]}
 		}
 	}
 	return nil
-}
-
-// Budget is how much of the next agent's context a handover may take: a share
-// of what the previous agent held when it stopped, or of parts.Floor if it
-// held less. A log that records no usage counts as holding less: the floor is
-// the smallest context window, so its share fits any agent.
-type Budget struct {
-	Held  int64   // the tokens the previous agent held when it stopped; 0 when its log does not say
-	Share float64 // how much of them the handover may take
-}
-
-// Budget is the handover's budget when the previous agent's log is log, as it
-// stood at size bytes: what its last reply was given (claude.Held).
-func (c *Charge) Budget(log string, size int64) Budget {
-	return Budget{Held: claude.Held(log, size), Share: c.Share}
-}
-
-// Tokens is the budget in tokens: the share of what the agent held, or of
-// parts.Floor if it held less or its log does not say.
-func (b Budget) Tokens() int64 {
-	return int64(float64(max(b.Held, parts.Floor)) * b.Share)
-}
-
-// Count is how many parts of these pieces go in, with count hook entries: the
-// first and as many of the newest as fit in the budget (parts.Fit). where is
-// the rendering the first part's note names.
-func (b Budget) Count(pieces []string, count int, where string) int {
-	return parts.Fit(pieces, count, int(b.Tokens())*parts.CharsPerToken, parts.Label, where)
-}
-
-// Says is the budget in words, and where it comes from: for `pipefall next`
-// and `pipefall check`, log being the previous agent's.
-func (b Budget) Says(c *Charge, log string) string {
-	share := "a quarter"
-	if b.Share != Share {
-		share = strconv.FormatFloat(b.Share, 'f', -1, 64)
-	}
-	switch {
-	case c.ShareError != "":
-		share += ", the default (in " + c.Definition + ", " + c.ShareError + ")"
-	case c.ShareSet:
-		share += " (pipefall-share in " + c.Definition + ")"
-	}
-	floor := text.Commas(parts.Floor)
-	switch {
-	case b.Held <= 0:
-		return fmt.Sprintf("about %s tokens, %s of %s tokens, since no reply in %s records its usage",
-			text.Commas(b.Tokens()), share, floor, filepath.Base(log))
-	case b.Held < parts.Floor:
-		return fmt.Sprintf("about %s tokens, %s of %s tokens, since %s held %s when it stopped, as its last reply's usage says",
-			text.Commas(b.Tokens()), share, floor, filepath.Base(log), text.Commas(b.Held))
-	}
-	return fmt.Sprintf("about %s tokens, %s of the %s tokens %s held when it stopped, as its last reply's usage says",
-		text.Commas(b.Tokens()), share, text.Commas(b.Held), filepath.Base(log))
 }
 
 // MemoryIndex is the index of the memory Claude Code keeps for the charge,
@@ -334,20 +258,21 @@ func Renderings(projectFolder, data string) (string, error) {
 
 // RenderingStem names one rendering of the log, as the log and pipefall stand
 // now, so a rendering is made once and reused until either changes: the
-// renderer is this program, known by its file's time.
-func RenderingStem(log string, sessions int) (string, error) {
+// renderer is this program, known by its file's time. count is the parts
+// it is kept within.
+func RenderingStem(log string, sessions, count int) (string, error) {
 	info, err := os.Stat(log)
 	if err != nil {
 		return "", err
 	}
-	return StemOf(log, info, sessions), nil
+	return StemOf(log, info, sessions, count), nil
 }
 
-// StemOf is RenderingStem for the log as info found it, so that a start names
-// its rendering and reads its budget from one look at the log.
-func StemOf(log string, info fs.FileInfo, sessions int) string {
-	return fmt.Sprintf("%s-%d-%d-%d-last%d", claude.Stem(log), info.Size(),
-		info.ModTime().UnixNano(), built(), sessions)
+// StemOf is RenderingStem for the log as info found it, so that every part of
+// a start names the same rendering from one look at the log.
+func StemOf(log string, info fs.FileInfo, sessions, count int) string {
+	return fmt.Sprintf("%s-%d-%d-%d-parts%d-last%d", claude.Stem(log), info.Size(),
+		info.ModTime().UnixNano(), built(), count, sessions)
 }
 
 // built is when this program's file was written, in Unix nanoseconds, or 0.
@@ -367,10 +292,11 @@ func built() int64 {
 // lock: a test puts another part's finishing there.
 var beforeLock = func() {}
 
-// Render is the log's transcript, rendered once however many parts ask for it:
-// the first to take the lock renders, and the rest wait for its rendering.
-func Render(log string, sessions int, folder string) (string, error) {
-	stem, err := RenderingStem(log, sessions)
+// Render is the log's transcript, within count parts, rendered once however
+// many parts ask for it: the first to take the lock renders, and the rest
+// wait for its rendering. It is read exactly as written, byte for byte.
+func Render(log string, sessions, count int, folder string) (string, error) {
+	stem, err := RenderingStem(log, sessions, count)
 	if err != nil {
 		return "", err
 	}
@@ -406,7 +332,7 @@ func Render(log string, sessions int, folder string) (string, error) {
 			os.Remove(lock)
 			break
 		}
-		err = renderInto(log, sessions, filepath.Join(folder, stem+".rendering.md"), done)
+		err = renderInto(log, sessions, count, filepath.Join(folder, stem+".rendering.md"), done)
 		os.Remove(lock)
 		if err != nil {
 			return "", err
@@ -416,27 +342,30 @@ func Render(log string, sessions int, folder string) (string, error) {
 }
 
 // ReadPlaced reads a file another process puts in place whole, by renaming
-// it there. Windows refuses to open such a file for a moment, while the
-// rename finishes or a scanner looks at it ("being used by another process"),
-// so it tries again for a while; only a file that isn't there fails at once.
-// An event's parts all read the rendering the moment it appears.
+// it there, exactly as written: its parts must make it again byte for byte.
+// Windows refuses to open such a file for a moment, while the rename finishes
+// or a scanner looks at it ("being used by another process"), so it tries
+// again for a while; only a file that isn't there fails at once. An event's
+// parts all read the rendering the moment it appears.
 func ReadPlaced(path string) (string, error) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		s, err := text.ReadFile(path)
+		data, err := os.ReadFile(path)
 		var opening *fs.PathError
 		if err == nil || !errors.As(err, &opening) || errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
-			return s, err
+			if err == nil && !utf8.Valid(data) {
+				return "", fmt.Errorf("%s is not UTF-8", path)
+			}
+			return string(data), err
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-// renderInto renders the log with the renderer's cap (Lines), and puts the
-// rendering in place once it is whole. The budget then fits what goes in
-// (Budget.Count): a handover is the smaller of the two.
-func renderInto(log string, sessions int, rendering, done string) error {
-	if _, err := Transcript(log, "--last", fmt.Sprint(sessions), "--cap", fmt.Sprint(Lines), "-o", rendering); err != nil {
+// renderInto renders the log with the renderer's cap (Lines), within count
+// parts, and puts the rendering in place once it is whole.
+func renderInto(log string, sessions, count int, rendering, done string) error {
+	if _, err := Transcript(log, "--last", fmt.Sprint(sessions), "--cap", fmt.Sprint(Lines), "--parts", fmt.Sprint(count), "-o", rendering); err != nil {
 		return err
 	}
 	return os.Rename(rendering, done)

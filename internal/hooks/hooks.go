@@ -38,12 +38,12 @@ const PluginCommand = "${CLAUDE_PLUGIN_ROOT}/dist/pipefall"
 const (
 	// HandoverTimeout is one part of a handover's: it waits up to
 	// charge.Wait for the rendering, then the parts go in one after another,
-	// AfterExit apart, about 256 s in all for 64 parts.
+	// AfterExit apart, about 250 s in all for 40 parts.
 	HandoverTimeout = 300
 
 	// RestoreTimeout is one part of a restore's: it waits up to
 	// restore.Deadline for the rendering, then its parts go in one after
-	// another, AfterExit apart, about 136 s in all for 64 parts.
+	// another, AfterExit apart, about 130 s in all for 40 parts.
 	RestoreTimeout = 180
 
 	// PrepareTimeout is the PreCompact hook's: the copy of the log, then a

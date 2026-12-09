@@ -534,41 +534,57 @@ func TestAMessageToAnotherAgentRendersAsWordsUnderNoToolsToo(t *testing.T) {
 	}
 }
 
-func hookInsert(text, uuid, parent string) row {
+// handoverCommand is a handover part's command as Claude Code records it.
+func handoverCommand(part int) string {
+	return fmt.Sprintf("C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe handover --part %d --parts 40", part)
+}
+
+// hookInsert is what Claude Code records when a SubagentStart hook running
+// command prints text: its hook_success record, then the hooks' added context.
+func hookInsert(command, text, uuid, parent string) []row {
+	stdout, _ := json.Marshal(row{"hookSpecificOutput": row{"hookEventName": "SubagentStart", "additionalContext": text}})
+	success := row{"type": "attachment", "isSidechain": true, "attachment": row{"type": "hook_success", "hookName": "SubagentStart:builder",
+		"hookEvent": "SubagentStart", "toolUseID": "t1", "content": "", "stdout": string(stdout), "stderr": "", "exitCode": 0,
+		"command": command, "durationMs": 100}}
 	r := rec("user", uuid, parent, nil)
 	delete(r, "message")
 	r["type"], r["isSidechain"] = "attachment", true
-	r["attachment"] = row{"type": "hook_additional_context", "hookEvent": "SubagentStart", "content": []any{text}}
-	return r
+	r["attachment"] = row{"type": "hook_additional_context", "hookEvent": "SubagentStart", "hookName": "SubagentStart", "content": []any{text}}
+	return []row{success, r}
+}
+
+// agentLog writes an agent's log: what a hook running command inserted (none
+// when text is ""), then a prompt and a reply.
+func agentLog(t *testing.T, path, command, text, prompt, reply string) string {
+	var rows []row
+	parent := ""
+	if text != "" {
+		rows = hookInsert(command, text, "q0", "")
+		parent = "q0"
+	}
+	rows = append(rows, rec("user", "q1", parent, words(prompt)), rec("assistant", "q2", "q1", words(reply)))
+	for _, r := range rows {
+		r["isSidechain"] = true
+	}
+	return write(t, path, rows...)
 }
 
 // agentPair is two agent logs, the second started from the first's
-// transcript, as a hook inserts it.
-func agentPair(t *testing.T) (first, second string) {
+// transcript, as a hook running command inserts it.
+func agentPair(t *testing.T, command string) (first, second string) {
 	root := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", root)
 	sub := filepath.Join(root, "projects", "C--repo", "s1", "subagents")
-	rows := []row{rec("user", "p1", "", words("build zeta")), rec("assistant", "p2", "p1", words("Zeta built on eta."))}
-	for _, r := range rows {
-		r["isSidechain"] = true
-	}
-	first = write(t, filepath.Join(sub, "agent-aaaa1111.jsonl"), rows...)
+	first = agentLog(t, filepath.Join(sub, "agent-aaaa1111.jsonl"), "", "", "build zeta", "Zeta built on eta.")
 	carried := logs.PreambleHeads[0] + nl + nl + "A made-up preamble." + nl + nl + renderPath(t, first, defaults)
-	rows = []row{
-		hookInsert("[The builder before you, part 1 of 1]"+nl+carried, "q0", ""),
-		rec("user", "q1", "q0", words("Carry on.")),
-		rec("assistant", "q2", "q1", words("Continuing theta.")),
-	}
-	for _, r := range rows {
-		r["isSidechain"] = true
-	}
-	return first, write(t, filepath.Join(sub, "agent-bbbb2222.jsonl"), rows...)
+	second = agentLog(t, filepath.Join(sub, "agent-bbbb2222.jsonl"), command, carried, "Carry on.", "Continuing theta.")
+	return first, second
 }
 
-func TestATranscriptAHookInsertedStandsAsALine(t *testing.T) {
-	_, second := agentPair(t)
+func TestAHandoverStandsAsALine(t *testing.T) {
+	_, second := agentPair(t, handoverCommand(1))
 	out := renderPath(t, second, defaults)
-	if !strings.Contains(out, "[inserted by the SubagentStart hook]") || strings.Contains(out, "[subagent] [The builder before you") {
+	if !strings.Contains(out, "[inserted by the SubagentStart hook]") || strings.Contains(out, "A made-up preamble") {
 		t.Errorf("%s", out)
 	}
 	if !strings.Contains(out, "is not repeated here") || !strings.Contains(out, "agent-aaaa1111 is not") || strings.Contains(out, "Zeta built on eta.") {
@@ -576,8 +592,24 @@ func TestATranscriptAHookInsertedStandsAsALine(t *testing.T) {
 	}
 }
 
+// TestANestedHandoverStandsAsOneLine: an agent handed a transcript that held
+// its own handover's line is handed one line, never the handovers inside.
+func TestANestedHandoverStandsAsOneLine(t *testing.T) {
+	_, second := agentPair(t, handoverCommand(1))
+	carried := logs.PreambleHeads[0] + nl + nl + "Another made-up preamble." + nl + nl + renderPath(t, second, defaults)
+	if strings.Count(carried, "is not repeated here") != 1 {
+		t.Fatalf("the second agent's transcript should hold its handover's line once:\n%s", carried)
+	}
+	third := agentLog(t, filepath.Join(filepath.Dir(second), "agent-cccc3333.jsonl"), handoverCommand(1), carried, "Finish.", "Done with iota.")
+	out := renderPath(t, third, defaults)
+	if strings.Count(out, "[inserted by the SubagentStart hook]") != 1 || strings.Count(out, "is not repeated here") != 1 ||
+		!strings.Contains(out, "agent-bbbb2222 is not") || strings.Contains(out, "Continuing theta.") || !strings.Contains(out, "Done with iota.") {
+		t.Errorf("%s", out)
+	}
+}
+
 func TestAnInsertedTranscriptWhoseLogIsGoneIsKeptWhole(t *testing.T) {
-	first, second := agentPair(t)
+	first, second := agentPair(t, handoverCommand(1))
 	os.Remove(first)
 	out := renderPath(t, second, defaults)
 	if !strings.Contains(out, "Zeta built on eta.") || strings.Contains(out, logs.PreambleHeads[0]) {
@@ -585,12 +617,31 @@ func TestAnInsertedTranscriptWhoseLogIsGoneIsKeptWhole(t *testing.T) {
 	}
 }
 
-func TestAHooksNoticeThatIsNoTranscriptStaysMachinery(t *testing.T) {
-	out := render(t,
-		hookInsert("The memory index is 24.1KB; compact it.", "h0", ""),
+// TestAnotherHooksTranscriptIsNotAHandover: only what pipefall's hooks put in
+// is known for a handover; another hook's insertion, a transcript or not, is
+// left out as any hook's added context is.
+func TestAnotherHooksTranscriptIsNotAHandover(t *testing.T) {
+	_, second := agentPair(t, "C:/work/hooks/carry.cmd")
+	out := renderPath(t, second, defaults)
+	if strings.Contains(out, "[inserted by the") || strings.Contains(out, "Zeta built on eta.") || !strings.Contains(out, "Continuing theta.") {
+		t.Errorf("%s", out)
+	}
+	notice := render(t, append(hookInsert("C:/work/hooks/remind.cmd", "The memory index is 24.1KB; compact it.", "h0", ""),
 		rec("user", "u1", "h0", words("go")),
-		rec("assistant", "a1", "u1", words("Going.")))
-	if strings.Contains(out, "memory index") {
+		rec("assistant", "a1", "u1", words("Going.")))...)
+	if strings.Contains(notice, "memory index") {
+		t.Errorf("%s", notice)
+	}
+}
+
+// TestAPastedTranscriptIsAPaste: a person who pastes a transcript into a
+// prompt has it handled as a paste, never as a handover.
+func TestAPastedTranscriptIsAPaste(t *testing.T) {
+	first, _ := agentPair(t, handoverCommand(1))
+	pasted := logs.PreambleHeads[0] + nl + nl + "A made-up preamble." + nl + nl + renderPath(t, first, defaults)
+	path := agentLog(t, filepath.Join(filepath.Dir(first), "agent-dddd4444.jsonl"), "", "", "Here is what came before:"+nl+pasted, "Read it.")
+	out := renderPath(t, path, defaults)
+	if strings.Contains(out, "[inserted by the") || strings.Contains(out, "it was handed") || !strings.Contains(out, "\U0000276F Here is what came before:") {
 		t.Errorf("%s", out)
 	}
 }

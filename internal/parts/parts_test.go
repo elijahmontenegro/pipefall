@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/elijahmontenegro/pipefall/internal/proc"
-	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
 // TestAfterPreviousUnlessGivesUpWhenTold: a part waiting for the part before
@@ -42,45 +41,72 @@ func TestAfterPreviousUnlessGivesUpWhenTold(t *testing.T) {
 	}
 }
 
-func TestPartsCutBetweenLinesAndKeepEveryCharacter(t *testing.T) {
-	var b strings.Builder
-	for n := range 5000 {
-		fmt.Fprintf(&b, "line %d\n", n)
+// TestThePartsJoinedAreTheTextExactly: joined as Claude Code joins them, the
+// parts are the text byte for byte, whatever its lines hold: line ends kept or
+// not at the end, CRLF, empty lines, white space, characters beyond U+FFFF,
+// and lines as long as a transcript may hold. No part is empty, none is over
+// Cap, and each is as full as it can be.
+func TestThePartsJoinedAreTheTextExactly(t *testing.T) {
+	longest := strings.Repeat("y", Longest)
+	astral := strings.Repeat("\U0001F600", Longest/2) // Longest - 1 units
+	cases := map[string]string{
+		"one line":                         "just one line",
+		"one line end":                     "\n",
+		"two line ends":                    "\n\n",
+		"exactly Cap":                      strings.Repeat("c", Cap),
+		"Cap and a line end":               strings.Repeat("c", Cap-1) + "\n",
+		"longest lines":                    longest + "\n" + longest + "\n" + longest,
+		"longest after an empty line":      "a\n\n" + longest + "\n\n" + longest + "\n",
+		"empty lines then the longest":     strings.Repeat("\n", 3) + longest,
+		"astral lines":                     astral + "\n" + astral + "\nshort\n" + astral,
+		"ends at the cap with a line end":  strings.Repeat("d", 5000) + "\n" + strings.Repeat("e", 4999) + "\n",
+		"white space at the ends of parts": strings.Repeat(" spaced \n", 3000) + "  ",
 	}
-	text := b.String() + strings.Repeat("x", 20000) + "\nend\n"
-	pieces := Cut(text)
-	if strings.Join(pieces, "") != text {
-		t.Fatal("the pieces joined are not the text")
+	words := []string{"word", " ", "\t", "\n", "\r\n", "\n\n", "\U000000E9", "\U00006F22\U00005B57", "\U0001F600", "\U00002028", "\f"}
+	random := rand.New(rand.NewPCG(1, 2))
+	for n := range 40 {
+		var b strings.Builder
+		for range random.IntN(80000) {
+			b.WriteString(words[random.IntN(len(words))])
+		}
+		if random.IntN(3) == 0 {
+			b.WriteString("\n" + strings.Repeat("z", Longest-random.IntN(50)) + "\n")
+		}
+		if random.IntN(2) == 0 {
+			b.WriteString("\n")
+		}
+		cases[fmt.Sprintf("random %d", n)] = b.String()
 	}
-	for i, piece := range pieces {
-		if Units(piece) > Size {
-			t.Errorf("piece %d is %d units", i+1, Units(piece))
+	for name, s := range cases {
+		pieces := Cut(s)
+		if Join(pieces) != s {
+			t.Errorf("%s: the parts joined are not the text", name)
+			continue
 		}
-		if Units(Label(40, 40))+1+Units(piece) >= Cap {
-			t.Errorf("piece %d with its label reaches the cap", i+1)
-		}
-		if i < len(pieces)-1 && !strings.HasSuffix(piece, "\n") && Units(piece) < Size {
-			t.Errorf("piece %d ends inside a line it had room for", i+1)
+		for i, piece := range pieces {
+			switch {
+			case piece == "":
+				t.Errorf("%s: part %d is empty", name, i+1)
+			case Units(piece) > Cap:
+				t.Errorf("%s: part %d is %d units", name, i+1, Units(piece))
+			case !utf8.ValidString(piece):
+				t.Errorf("%s: part %d splits a character", name, i+1)
+			}
+			if i == len(pieces)-1 {
+				continue
+			}
+			// As full as it can be: the next line, with the line end before
+			// it, would not have fitted, unless taking it would have left
+			// nothing after.
+			next, _, _ := strings.Cut(pieces[i+1], "\n")
+			rest := strings.Join(pieces[i+1:], Joiner)
+			if Units(piece)+1+Units(next) <= Cap && len(rest) > len(next)+1 {
+				t.Errorf("%s: part %d ends before a line it had room for", name, i+1)
+			}
 		}
 	}
-}
-
-// TestCutCountsUTF16Units: a character beyond U+FFFF is two units, and a line
-// longer than a piece is cut between characters, never inside one.
-func TestCutCountsUTF16Units(t *testing.T) {
-	line := strings.Repeat("\U0001F600", 7000) + "\n"
-	text := line + "short\n" + line
-	pieces := Cut(text)
-	if strings.Join(pieces, "") != text {
-		t.Fatal("the pieces joined are not the text")
-	}
-	for i, piece := range pieces {
-		if !utf8.ValidString(piece) {
-			t.Errorf("piece %d splits a character", i+1)
-		}
-		if Units(piece) > Size {
-			t.Errorf("piece %d is %d units", i+1, Units(piece))
-		}
+	if Cut("") != nil {
+		t.Error("an empty text has parts")
 	}
 	if got := Units("a\U0001F600\U000000E9"); got != 4 {
 		t.Errorf("Units: %d", got)
@@ -90,158 +116,42 @@ func TestCutCountsUTF16Units(t *testing.T) {
 	}
 }
 
-// TestCutCountsCharactersWhereEveryCharacterIsOneUnit: with no character
-// beyond U+FFFF, units are characters, and the pieces are those a cut by
-// characters makes.
-func TestCutCountsCharactersWhereEveryCharacterIsOneUnit(t *testing.T) {
-	words := []string{"word", "\U000000E9", "\U00006F22\U00005B57", " ", "\t", "\n", "\r\n", "\U00002028", "\U00000085", "\f", "\n\n"}
-	random := rand.New(rand.NewPCG(1, 2))
-	for range 30 {
-		var b strings.Builder
-		for range random.IntN(60000) {
-			b.WriteString(words[random.IntN(len(words))])
-		}
-		if random.IntN(3) == 0 {
-			b.WriteString(strings.Repeat("y", 9000+random.IntN(20000)))
-		}
-		text := b.String()
-		got, want := Cut(text), characterCut(text, Size)
-		if len(got) != len(want) {
-			t.Fatalf("%d pieces, by characters %d", len(got), len(want))
-		}
-		for i := range got {
-			if got[i] != want[i] {
-				t.Fatalf("piece %d differs from the cut by characters", i+1)
-			}
+// TestALineLongerThanAPartIsCutBetweenCharacters: such a line has no line end
+// to cut at, so it is cut between characters, and there the join adds a line
+// end. This is why the transcript tool breaks such lines before a hook gets
+// them.
+func TestALineLongerThanAPartIsCutBetweenCharacters(t *testing.T) {
+	s := "before\n" + strings.Repeat("\U0001F600", Cap) + "\nafter"
+	pieces := Cut(s)
+	if Join(pieces) == s {
+		t.Fatal("a line longer than a part was joined back exactly")
+	}
+	for i, piece := range pieces {
+		if Units(piece) > Cap || !utf8.ValidString(piece) || piece == "" {
+			t.Errorf("part %d: %d units, valid %v", i+1, Units(piece), utf8.ValidString(piece))
 		}
 	}
 }
 
-// characterCut cuts text as Cut does, counting code points where Cut counts
-// UTF-16 units.
-func characterCut(s string, size int) []string {
-	var pieces []string
-	var piece []rune
-	for _, line := range text.SplitLines(s, true) {
-		runes := []rune(line)
-		for len(runes) > size {
-			if len(piece) > 0 {
-				pieces = append(pieces, string(piece))
-				piece = nil
-			}
-			pieces = append(pieces, string(runes[:size]))
-			runes = runes[size:]
-		}
-		if len(piece)+len(runes) > size {
-			pieces = append(pieces, string(piece))
-			piece = nil
-		}
-		piece = append(piece, runes...)
-	}
-	if len(piece) > 0 {
-		pieces = append(pieces, string(piece))
-	}
-	return pieces
-}
-
-// TestTheFirstAndTheNewestPiecesGoInWhenTheyDoNotAllFit: the first piece
-// holds the preamble and the newest the line the agent resumes at; the oldest
-// after the first are left out.
-func TestTheFirstAndTheNewestPiecesGoInWhenTheyDoNotAllFit(t *testing.T) {
-	for _, c := range []struct {
-		total, count int
-		pieces       []int
-		from, to     int
-	}{
-		{3, 40, []int{1, 2, 3}, 0, 0},
-		{3, 3, []int{1, 2, 3}, 0, 0},
-		{4, 3, []int{1, 3, 4}, 2, 2},
-		{45, 40, append([]int{1}, upFrom(7, 45)...), 2, 6},
-		{5, 2, []int{1, 5}, 2, 4},
-		{5, 1, []int{1}, 2, 5},
+// TestTheTwoPartsAroundAnEmptyLine: a text that needs a cut right after an
+// empty line cuts there or before, never leaving an empty part, and a final
+// line end is never the cut, since the part after it would be empty.
+func TestTheTwoPartsAroundAnEmptyLine(t *testing.T) {
+	for _, s := range []string{
+		strings.Repeat("a", Cap) + "\n",
+		strings.Repeat("a", Cap-1) + "\n\n",
+		"x\n\n" + strings.Repeat("b", Longest),
+		strings.Repeat("a", 100) + "\n\n" + strings.Repeat("b", Longest) + "\n",
 	} {
-		var got []int
-		for entry := 1; entry <= c.count+1; entry++ {
-			if piece := Piece(entry, c.total, c.count); piece != 0 {
-				got = append(got, piece)
+		pieces := Cut(s)
+		if Join(pieces) != s && !strings.HasPrefix(s, strings.Repeat("a", Cap)) {
+			t.Errorf("%d units: the parts joined are not the text", Units(s))
+		}
+		for i, piece := range pieces {
+			if piece == "" || Units(piece) > Cap {
+				t.Errorf("%d units: part %d is %d units", Units(s), i+1, Units(piece))
 			}
 		}
-		if fmt.Sprint(got) != fmt.Sprint(c.pieces) {
-			t.Errorf("%d pieces with room for %d: entries carry %v, want %v", c.total, c.count, got, c.pieces)
-		}
-		if from, to := Left(c.total, c.count); from != c.from || to != c.to {
-			t.Errorf("%d pieces with room for %d: left out %d to %d, want %d to %d", c.total, c.count, from, to, c.from, c.to)
-		}
-	}
-	if Piece(0, 5, 40) != 0 || Piece(-1, 50, 40) != 0 {
-		t.Error("an entry outside 1 to count carries a piece")
-	}
-}
-
-// TestFitTakesTheFirstAndAsManyOfTheNewestAsFit: the parts that go in, as
-// their texts measure, fit the budget, and one more would not; however small
-// the budget, the first piece and the newest go in.
-func TestFitTakesTheFirstAndAsManyOfTheNewestAsFit(t *testing.T) {
-	var pieces []string
-	for n := range 30 {
-		pieces = append(pieces, fmt.Sprintf("piece %02d ", n+1)+strings.Repeat("words ", 165)+"\n")
-	}
-	where := filepath.Join("state", "a-rendering.md")
-	// units is what k parts insert, measured from their texts.
-	units := func(k int) int {
-		n := 0
-		for entry := 1; entry <= k; entry++ {
-			number := Piece(entry, len(pieces), k)
-			text := Label(number, len(pieces))
-			if entry == 1 {
-				text += Note(len(pieces), k, where)
-			}
-			n += Units(text + "\n" + pieces[number-1])
-		}
-		return n
-	}
-	for _, budget := range []int{0, 500, units(2), units(2) + 1, units(3) - 1, units(3), 12345, 20000, units(29), units(30), 1 << 30} {
-		k := Fit(pieces, 40, budget, Label, where)
-		switch {
-		case k < 2:
-			t.Errorf("budget %d: %d parts, fewer than the first and the newest", budget, k)
-		case k > 2 && units(k) > budget:
-			t.Errorf("budget %d: %d parts take %d", budget, k, units(k))
-		case k < 30 && units(k+1) <= budget:
-			t.Errorf("budget %d: %d parts, though %d fit in %d", budget, k, k+1, units(k+1))
-		}
-	}
-	if k := Fit(pieces, 40, 1<<30, Label, where); k != 30 {
-		t.Errorf("all should fit: %d", k)
-	}
-	if k := Fit(pieces, 12, 1<<30, Label, where); k != 12 {
-		t.Errorf("no more parts than entries: %d", k)
-	}
-	if k := Fit(pieces[:1], 40, 0, Label, where); k != 1 {
-		t.Errorf("one piece: %d", k)
-	}
-	if k := Fit(pieces, 1, 0, Label, where); k != 1 {
-		t.Errorf("one entry: %d", k)
-	}
-	if got := Note(30, 12, where); got != " [Parts 2 to 19, the oldest after this one, did not fit: 18 of 30 left out. They are in "+where+".]" {
-		t.Errorf("Note: %q", got)
-	}
-	if Note(30, 30, where) != "" || Note(30, 40, where) != "" {
-		t.Error("a note where nothing is left out")
-	}
-}
-
-func upFrom(first, last int) []int {
-	var list []int
-	for n := first; n <= last; n++ {
-		list = append(list, n)
-	}
-	return list
-}
-
-func TestLabel(t *testing.T) {
-	if got := Label(3, 12); got != "[The transcript of the agent of your charge before you, part 3 of 12]" {
-		t.Errorf("Label: %q", got)
 	}
 }
 

@@ -95,8 +95,8 @@ func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
 		timeout float64
 		async   bool
 	}{
-		"SubagentStart": {"^(builder)$", 64, []string{"handover", "--part", "1", "--parts", "64"}, HandoverTimeout, false},
-		"SessionStart":  {"compact", 64, []string{"restore", "--part", "1", "--parts", "64"}, RestoreTimeout, false},
+		"SubagentStart": {"^(builder)$", 40, []string{"handover", "--part", "1", "--parts", "40"}, HandoverTimeout, false},
+		"SessionStart":  {"compact", 40, []string{"restore", "--part", "1", "--parts", "40"}, RestoreTimeout, false},
 		"PreCompact":    {"", 1, []string{"restore", "prepare"}, PrepareTimeout, true},
 	}
 	if len(events) != len(want) {
@@ -142,15 +142,15 @@ func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
 			}
 		}
 	}
-	if n := For(command, []string{"builder"}).Count(); n != 130 {
-		t.Errorf("%d entries for one charge, want 64 + 64 + 1 + 1", n)
+	if n := For(command, []string{"builder"}).Count(); n != 82 {
+		t.Errorf("%d entries for one charge, want 40 + 40 + 1 + 1", n)
 	}
 }
 
 // TestWithNoChargesNoAgentStartRunsPipefall: no SubagentStart entry at all.
 func TestWithNoChargesNoAgentStartRunsPipefall(t *testing.T) {
 	e := For("/p/pipefall", nil)
-	if e.SubagentStart != nil || e.Count() != 66 {
+	if e.SubagentStart != nil || e.Count() != 42 {
 		t.Errorf("with no charges: %d entries, SubagentStart %+v", e.Count(), e.SubagentStart)
 	}
 	if w := Watched("/p/new", "/p/old", nil); w.SubagentStart != nil || w.SessionStart[1].Hooks[0].Command != "/p/old" {

@@ -1,6 +1,7 @@
 package render
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,18 +10,33 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 )
 
-// restoreInsert is a SessionStart hook's added context, as Claude Code records
-// a restore's parts.
-func restoreInsert(uuid, parent string, texts ...string) row {
+// hooked is what Claude Code records when SessionStart hooks print added
+// contexts: a hook_success record for each, with its command and what it
+// printed, then the hooks' added context.
+func hooked(uuid, parent string, commands, texts []string) []row {
+	var rows []row
+	var items []any
+	for i, s := range texts {
+		stdout, _ := json.Marshal(row{"hookSpecificOutput": row{"hookEventName": "SessionStart", "additionalContext": s}})
+		rows = append(rows, row{"type": "attachment", "attachment": row{"type": "hook_success", "hookName": "SessionStart:compact",
+			"hookEvent": "SessionStart", "toolUseID": "t1", "content": "", "stdout": string(stdout), "stderr": "", "exitCode": 0,
+			"command": commands[i], "durationMs": 100}})
+		items = append(items, s)
+	}
 	r := rec("user", uuid, parent, nil)
 	delete(r, "message")
 	r["type"] = "attachment"
-	var items []any
-	for _, s := range texts {
-		items = append(items, s)
-	}
 	r["attachment"] = row{"type": "hook_additional_context", "hookEvent": "SessionStart", "hookName": "SessionStart", "content": items}
-	return r
+	return append(rows, r)
+}
+
+// restoreInsert is a restore's parts as Claude Code records them.
+func restoreInsert(uuid, parent string, texts ...string) []row {
+	var commands []string
+	for k := range texts {
+		commands = append(commands, fmt.Sprintf("C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe restore --part %d --parts 40", k+1))
+	}
+	return hooked(uuid, parent, commands, texts)
 }
 
 const summaryOpening = "This session is being continued from a previous conversation that ran out of context." + nl + nl + "Summary: "
@@ -35,7 +51,7 @@ func restoredSession(prompted bool, restored ...string) []row {
 	}
 	parent := "s1"
 	if restored != nil {
-		rows = append(rows, restoreInsert("h1", "s1", restored...))
+		rows = append(rows, restoreInsert("h1", "s1", restored...)...)
 		parent = "h1"
 	}
 	if prompted {
@@ -45,19 +61,19 @@ func restoredSession(prompted bool, restored ...string) []row {
 	return append(rows, rec("assistant", "a2", parent, words("Three pears.")))
 }
 
-// restoredParts are a restore of a rendering in total parts, of which the
-// first and the newest went in.
-func restoredParts(total, in int) []string {
+// restoredParts are a restore of a rendering in total parts: joined as Claude
+// Code joins them, a transcript ending with a line end.
+func restoredParts(total int) []string {
 	var texts []string
 	for k := 1; k <= total; k++ {
-		if k > 1 && k <= total-in+1 {
-			continue
-		}
-		body := fmt.Sprintf("restored line %d, quince%d\nanother line\n", k, k)
+		body := fmt.Sprintf("restored line %d, quince%d\nanother line", k, k)
 		if k == 1 {
 			body = logs.PreambleHeads[0] + nl + nl + "- session: `s`" + nl + body
 		}
-		texts = append(texts, parts.RestoreLabel(k, total)+nl+body)
+		if k == total {
+			body += nl
+		}
+		texts = append(texts, body)
 	}
 	return texts
 }
@@ -67,7 +83,7 @@ func restoredParts(total, in int) []string {
 func TestARestoreIsOneLine(t *testing.T) {
 	verbose := Options{ShowTools: true, Ladder: true, Resuming: true, ResumeMarker: true}
 	for _, o := range []Options{defaults, verbose} {
-		out := renderWith(t, o, restoredSession(true, restoredParts(2, 2)...)...)
+		out := renderWith(t, o, restoredSession(true, restoredParts(2)...)...)
 		line := "\U000023BF [inserted by the SessionStart hook] [the session's own record up to this compaction, " +
 			"restored here by pipefall in 2 parts, 7 lines, is not repeated]"
 		if strings.Count(out, line) != 1 || strings.Contains(out, "quince") || strings.Contains(out, parts.RestorePrefix) ||
@@ -85,8 +101,8 @@ func TestEachKindOfRestoreHasItsLine(t *testing.T) {
 		texts []string
 		line  string
 	}{
-		{restoredParts(1, 1), "restored here by pipefall in 1 part, 5 lines, is not repeated]"},
-		{restoredParts(5, 2), "restored here by pipefall in 2 of its 5 parts, 7 lines, is not repeated]"},
+		{restoredParts(1), "restored here by pipefall in 1 part, 5 lines, is not repeated]"},
+		{restoredParts(5), "restored here by pipefall in 5 parts, 13 lines, is not repeated]"},
 		{[]string{parts.RestoreLate + " It is still being rendered."}, "was to be restored here by pipefall, but was not ready in time]"},
 		{[]string{parts.RestoreFailed + " The reason is in errors.log."}, "was to be restored here by pipefall, but could not be made]"},
 	} {
@@ -106,7 +122,7 @@ func TestARestoreLeavesTheRestAsItWas(t *testing.T) {
 	for _, o := range []Options{defaults, verbose} {
 		for _, prompted := range []bool{true, false} {
 			without := renderWith(t, o, restoredSession(prompted)...)
-			with := renderWith(t, o, restoredSession(prompted, restoredParts(2, 2)...)...)
+			with := renderWith(t, o, restoredSession(prompted, restoredParts(2)...)...)
 			var kept []string
 			for _, block := range strings.Split(with, nl+nl) {
 				if !strings.Contains(block, "[inserted by the SessionStart hook]") {
@@ -120,14 +136,21 @@ func TestARestoreLeavesTheRestAsItWas(t *testing.T) {
 	}
 }
 
-// TestAnotherHooksTranscriptBesideARestoreStaysItsOwn: a restore and another
-// hook's transcript in one added context: the restore is its line, the other
-// its own stand-in.
-func TestAnotherHooksTranscriptBesideARestoreStaysItsOwn(t *testing.T) {
+// TestAnotherHooksTextBesideARestoreIsNotRendered: a restore and another
+// hook's text in one added context: the restore is its line, and the other
+// hook's text, a transcript or not, is left out as any hook's added context
+// is. Only what pipefall's hooks put in is known for a transcript.
+func TestAnotherHooksTextBesideARestoreIsNotRendered(t *testing.T) {
 	other := logs.PreambleHeads[0] + nl + nl + "made up" + nl + nl + "# Session: elsewhere" + nl + "- session: `gone-0000`" + nl + nl +
 		"\U0000276F far away" + nl + nl + "[Claude Resuming...]"
-	out := render(t, restoredSession(true, append(restoredParts(2, 2), other)...)...)
-	if !strings.Contains(out, "restored here by pipefall in 2 parts") || !strings.Contains(out, "far away") || strings.Contains(out, "quince") {
+	rows := restoredSession(true)
+	texts := append(restoredParts(2), other)
+	commands := []string{"C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe restore --part 1 --parts 40",
+		"C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe restore --part 2 --parts 40", "C:/work/hooks/remind.cmd"}
+	inserted := append(rows[:3:3], hooked("h1", "s1", commands, texts)...)
+	inserted = append(inserted, rec("user", "u2", "h1", "And the pears?"), rec("assistant", "a2", "u2", words("Three pears.")))
+	out := render(t, inserted...)
+	if !strings.Contains(out, "restored here by pipefall in 2 parts") || strings.Contains(out, "far away") || strings.Contains(out, "quince") {
 		t.Errorf("%s", out)
 	}
 }

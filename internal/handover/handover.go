@@ -4,19 +4,18 @@
 // Claude Code runs the hook once per part, each hook entry with its own
 // --part, when an agent of a charge starts: the entries' matcher names the
 // charges (internal/hooks). It acts only for an agent whose definition takes
-// a charge here, and only when the agent is new rather than resumed. Then the latest earlier agent of that charge in the project is
-// rendered as a transcript, in this process, once however many entries ask,
-// and each entry returns its part as additionalContext, labelled, finishing
-// only after the part before it, so that Claude Code inserts the parts in
-// order before the agent's first word.
+// a charge here, and only when the agent is new rather than resumed. Then the
+// latest earlier agent of that charge in the project is rendered as a
+// transcript, in this process, once however many entries ask, and each entry
+// returns its part of it as additionalContext, finishing only after the part
+// before it, so that Claude Code inserts the parts in order before the
+// agent's first word.
 //
-// What goes in is sized to what the previous agent held when it stopped, as
-// its last reply's usage records it, or to 200,000 tokens (parts.Floor) if it
-// held less, or its log records no usage: the first piece, which says how to
-// read the rest and where the whole record is, then as many of the newest as
-// fit in a share of it, a quarter unless the definition's pipefall-share says
-// otherwise, and one piece an entry at most. The rendering has the renderer's
-// own cap of about 2,000 lines (charge.Lines), as a restore's has.
+// The parts are the transcript and nothing else: no label, no note. Joined as
+// Claude Code joins them, they are the transcript file byte for byte
+// (parts.Cut). Its size is the transcript's own: the renderer's cap of about
+// 2,000 lines (charge.Lines), as a restore's has, and within the parts there
+// are entries for (the renderer's --parts).
 //
 // Anything else (another agent, a resumed one, a charge's first agent) returns
 // at once with nothing. When the charge's handover cannot be made, the first
@@ -34,9 +33,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
@@ -64,7 +60,6 @@ type hook struct {
 	projectFolder string
 	folder        string
 	key           string // the order's key, once this registration does the work
-	fits          int    // how many parts go in: the first and the newest that fit the budget
 	entered       bool   // in the order: the parts after it follow it
 	said          bool
 }
@@ -151,44 +146,33 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		h.fail(err)
 		return
 	}
-	// One look at the log names the rendering and reads the budget, so every
-	// part with the same key fits the same pieces to the same budget.
+	// One look at the log names the rendering, so every part of the start
+	// names the same.
 	info, err := os.Stat(log)
 	if err != nil {
 		h.fail(err)
 		return
 	}
-	stem := charge.StemOf(log, info, c.Sessions)
-	budget := c.Budget(log, info.Size())
-	if part == 1 && c.ShareError != "" {
-		h.log(fmt.Errorf("%s: %s, so the handover takes the default, %v", c.Definition, c.ShareError, charge.Share))
-	}
+	stem := charge.StemOf(log, info, c.Sessions, count)
 	// From here a part that fails still keeps the order (fail).
 	h.key = stem + "-" + h.agentID
-	text, err := render(log, c.Sessions, h.folder)
+	text, err := render(log, c.Sessions, count, h.folder)
 	if err != nil {
 		h.fail(err)
 		return
 	}
 	pieces := parts.Cut(text)
-	total := len(pieces)
-	whole := filepath.Join(h.folder, stem+".md")
-	h.fits = budget.Count(pieces, count, whole)
-	number := parts.Piece(part, total, h.fits)
-	if number == 0 {
+	if parts.Join(pieces) != text || len(pieces) > count {
+		h.fail(fmt.Errorf("%s.md can't go in exactly: its %d parts, for %d entries, make it again: %v",
+			stem, len(pieces), count, parts.Join(pieces) == text))
 		return
 	}
-	context := parts.Label(number, total)
-	if part == 1 && h.fits < total {
-		context += parts.Note(total, h.fits, whole)
-		note := fmt.Sprintf("%s: %d parts, %d fit\n", filepath.Base(log), total, h.fits)
-		if err := os.WriteFile(filepath.Join(h.folder, "did-not-fit.txt"), []byte(note), 0o644); err != nil {
-			h.log(err)
-		}
+	if part > len(pieces) {
+		return
 	}
 	if err := parts.Enter(h.folder, h.key, part); err != nil {
 		if errors.Is(err, parts.ErrShutOut) {
-			h.log(err) // the part after this one says this one is missing
+			h.log(err) // the part after this one knows this one is missing
 			return
 		}
 		h.fail(err)
@@ -196,29 +180,13 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	}
 	h.entered = true
 	if missing := follow(h.folder, h.key, part); len(missing) > 0 {
-		context += missingNote(missing, total, h.fits, whole)
 		h.log(fmt.Errorf("parts before this one are missing: %v", missing))
 	}
-	context += "\n" + pieces[number-1]
-	if part == h.fits {
+	if part == len(pieces) {
 		parts.FinishLast(h.folder, h.key, part)
 	}
 	parts.Said(h.folder, h.key, part)
-	h.say(context)
-}
-
-// missingNote is what a part's label adds when parts before it are missing
-// (entries, as hook entries count them).
-func missingNote(entries []int, total, count int, whole string) string {
-	var names []string
-	for _, entry := range slices.Sorted(slices.Values(entries)) {
-		names = append(names, strconv.Itoa(parts.Piece(entry, total, count)))
-	}
-	what := "Part " + names[0] + ", before this one, is missing: pipefall could not put it in."
-	if len(names) > 1 {
-		what = "Parts " + strings.Join(names, ", ") + ", before this one, are missing: pipefall could not put them in."
-	}
-	return " [" + what + " The whole handover is in " + whole + ". Tell the session that started you.]"
+	h.say(pieces[part-1])
 }
 
 // flags reads --part K --parts N.

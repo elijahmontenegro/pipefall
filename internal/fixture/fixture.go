@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -330,12 +331,58 @@ func Fires(matcher, value string) bool {
 	return err == nil && re.MatchString(value)
 }
 
-// Usage is a made-up reply whose usage says it was given held tokens (most
-// of them read from the cache) and wrote a few: a record for Agent.
-func Usage(held int64) map[string]any {
-	return map[string]any{"type": "assistant", "message": map[string]any{"model": "test-model", "content": []any{},
-		"usage": map[string]any{"input_tokens": 2, "cache_read_input_tokens": held - 502,
-			"cache_creation_input_tokens": 500, "output_tokens": 300}}}
+// HandoverCommand and RestoreCommand are a part's command as Claude Code
+// records it for pipefall's settings entry: the binary, its arguments.
+func HandoverCommand(part, count int) string {
+	return fmt.Sprintf("C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe handover --part %d --parts %d", part, count)
+}
+
+func RestoreCommand(part, count int) string {
+	return fmt.Sprintf("/home/someone/.claude/pipefall/bin/9.9.9/pipefall restore --part %d --parts %d", part, count)
+}
+
+// Hooked is what Claude Code records when an event's hooks print added
+// contexts, as it does (measured on 2.1.340): a hook_success record for each,
+// in the order they finished, as given, with its event, its name (the event
+// and the matcher's value), its command and what it printed; then the hooks'
+// added context, their texts in that order. A text from an empty print goes
+// in no list.
+func Hooked(event, value string, commands, texts []string) []map[string]any {
+	var records []map[string]any
+	var items []any
+	for i, text := range texts {
+		stdout, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": text}})
+		records = append(records, map[string]any{"type": "attachment", "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+			"attachment": map[string]any{"type": "hook_success", "hookName": event + ":" + value, "toolUseID": "toolu-hooks",
+				"hookEvent": event, "content": "", "stdout": string(stdout), "stderr": "", "exitCode": 0,
+				"command": commands[i], "durationMs": 100 + i}})
+		if text != "" {
+			items = append(items, text)
+		}
+	}
+	return append(records, map[string]any{"type": "attachment", "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+		"attachment": map[string]any{"type": "hook_additional_context", "content": items, "hookName": event,
+			"toolUseID": event, "hookEvent": event}})
+}
+
+// Handed is a handover's parts as Claude Code records them, from parts given
+// in the order they went in, numbered from 1, of count entries.
+func Handed(agentType string, count int, texts ...string) []map[string]any {
+	var commands []string
+	for i := range texts {
+		commands = append(commands, HandoverCommand(i+1, count))
+	}
+	return Hooked("SubagentStart", agentType, commands, texts)
+}
+
+// Restored is a restore's parts as Claude Code records them, from parts given
+// in the order they went in, numbered from 1, of count entries.
+func Restored(count int, texts ...string) []map[string]any {
+	var commands []string
+	for i := range texts {
+		commands = append(commands, RestoreCommand(i+1, count))
+	}
+	return Hooked("SessionStart", "compact", commands, texts)
 }
 
 // Renders is what the stand-in transcript tool was run on, in order.
@@ -349,14 +396,15 @@ func (p *Project) Renders() []string {
 	return text.SplitLines(string(data), false)
 }
 
-// Rendering is the one rendering the hook made, read as the hook reads it.
+// Rendering is the one rendering the hook made, read as the hook reads it:
+// exactly as written.
 func (p *Project) Rendering() string {
 	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "*-last*.md"))
 	for _, path := range found {
 		if !strings.HasSuffix(path, ".rendering.md") {
-			text, err := text.ReadFile(path)
+			data, err := os.ReadFile(path)
 			must(p.t, err)
-			return text
+			return string(data)
 		}
 	}
 	p.t.Fatal("no rendering")
@@ -372,11 +420,11 @@ func Line(shape, logName string, n int) string {
 	return fmt.Sprintf("%s %05d", shape, n)
 }
 
-// Transcript renders as charge.Transcript does, `<log> --last N --cap C -o
-// <file>` (a handover's) or `<log> -o <folder>/` (a restore's): the stand-in
-// while PIPEFALL_TEST_STANDIN is 1, else pipefall's own renderer. The
-// stand-in takes no other arguments, so a handover rendered any other way
-// fails its tests.
+// Transcript renders as charge.Transcript does, `<log> --last N --cap C
+// --parts P -o <file>` (a handover's) or `<log> --parts P -o <folder>/` (a
+// restore's): the stand-in while PIPEFALL_TEST_STANDIN is 1, else pipefall's
+// own renderer. The stand-in takes no other arguments, so a handover or a
+// restore rendered any other way fails its tests.
 func Transcript(args ...string) (transcript.Written, error) {
 	if os.Getenv("PIPEFALL_TEST_STANDIN") != "1" {
 		return transcript.Render(args...)
@@ -385,10 +433,10 @@ func Transcript(args ...string) (transcript.Written, error) {
 		return transcript.Written{}, errors.New("the stand-in fails, as asked")
 	}
 	switch {
-	case len(args) == 3 && args[1] == "-o":
-		return standInFolder(args[0], args[2])
-	case len(args) == 7 && args[1] == "--last" && args[3] == "--cap" && args[5] == "-o":
-		return standInFile(args[0], args[2], args[4], args[6])
+	case len(args) == 5 && args[1] == "--parts" && args[3] == "-o":
+		return standInFolder(args[0], args[2], args[4])
+	case len(args) == 9 && args[1] == "--last" && args[3] == "--cap" && args[5] == "--parts" && args[7] == "-o":
+		return standInFile(args[0], args[2], args[4], args[6], args[8])
 	}
 	return transcript.Written{}, fmt.Errorf("the stand-in does not take %q", args)
 }
@@ -396,10 +444,11 @@ func Transcript(args ...string) (transcript.Written, error) {
 // standInFile is a handover's render: it writes a document of
 // PIPEFALL_TEST_LINES lines named for the log, the newest cap of them when it
 // caps (a cap leaves out what is older, never the newest), with Windows line
-// ends, and counts its runs in runs.txt beside it.
-func standInFile(log, last, cap, out string) (transcript.Written, error) {
+// ends, kept within its parts (within), and counts its runs in runs.txt
+// beside it.
+func standInFile(log, last, cap, room, out string) (transcript.Written, error) {
 	logName := filepath.Base(log)
-	if err := count(filepath.Join(filepath.Dir(out), "runs.txt"), fmt.Sprintf("%s last=%s cap=%s", logName, last, cap)); err != nil {
+	if err := count(filepath.Join(filepath.Dir(out), "runs.txt"), fmt.Sprintf("%s last=%s cap=%s parts=%s", logName, last, cap, room)); err != nil {
 		return transcript.Written{}, err
 	}
 	lines, _ := strconv.Atoi(os.Getenv("PIPEFALL_TEST_LINES"))
@@ -413,10 +462,27 @@ func standInFile(log, last, cap, out string) (transcript.Written, error) {
 		all = append(all, Line(shape, logName, n))
 	}
 	all = append(all, "[Claude Resuming...]")
-	if err := os.WriteFile(out, []byte(strings.Join(all, "\r\n")+"\r\n"), 0o644); err != nil {
+	if err := os.WriteFile(out, []byte(within(all, "\r\n", room)), 0o644); err != nil {
 		return transcript.Written{}, err
 	}
 	return transcript.Written{Document: out}, nil
+}
+
+// within is lines joined by end, each ended by it, kept within room parts as
+// the renderer keeps a document within its --parts: the oldest lines after
+// the first left out, as few as it can, and a line in their place saying so.
+func within(lines []string, end, room string) string {
+	n, _ := strconv.Atoi(room)
+	join := func(lines []string) string { return strings.Join(lines, end) + end }
+	if n <= 0 || len(parts.Cut(join(lines))) <= n {
+		return join(lines)
+	}
+	without := func(k int) []string {
+		kept := []string{lines[0], fmt.Sprintf("**Left out for length.** The %d lines before this one.", k)}
+		return append(kept, lines[1+k:]...)
+	}
+	k := 1 + sort.Search(len(lines)-2, func(k int) bool { return len(parts.Cut(join(without(k+1)))) <= n })
+	return join(without(min(k, len(lines)-2)))
 }
 
 // count adds a line to a file of runs.
@@ -437,7 +503,7 @@ func count(path, line string) error {
 // marking an earlier restore, then PIPEFALL_TEST_LINES lines and the resume
 // line. PIPEFALL_TEST_SLEEP makes it slow. It counts its runs in runs.txt
 // beside the folder.
-func standInFolder(log, folder string) (transcript.Written, error) {
+func standInFolder(log, room, folder string) (transcript.Written, error) {
 	projects := filepath.Join(Home(), "projects")
 	if info, err := os.Stat(projects); err != nil || !info.IsDir() {
 		return transcript.Written{}, fmt.Errorf("transcript: no Claude projects directory at %s", projects)
@@ -449,9 +515,10 @@ func standInFolder(log, folder string) (transcript.Written, error) {
 		return transcript.Written{}, err
 	}
 	body := []string{fmt.Sprintf("It is the session log `%s` rendered.", log)}
+	var hooks logs.Hooks
 	err := logs.EachRaw(log, func(r logs.Record) error {
 		mark := ""
-		if _, ok := logs.RestoreOf(r.Value); ok {
+		if in, ok := hooks.Read(r.Value); ok && in.Kind == logs.RestoreKind {
 			mark = " (an earlier restore)"
 		}
 		body = append(body, fmt.Sprintf("record %d of the log%s", r.Line, mark))
@@ -473,6 +540,9 @@ func standInFolder(log, folder string) (transcript.Written, error) {
 	}
 	for path, head := range map[string]string{w.Document: "# Context for continuing this work", w.Whole: "# The whole record"} {
 		text := strings.Join(append([]string{head}, body...), "\n") + "\n"
+		if path == w.Document {
+			text = within(append([]string{head}, body...), "\n", room)
+		}
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 			return transcript.Written{}, err
 		}

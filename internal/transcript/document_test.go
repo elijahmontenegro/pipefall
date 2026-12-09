@@ -163,7 +163,9 @@ func TestLastWalksBackThroughAHandover(t *testing.T) {
 		`{"type":"assistant","uuid":"p2","parentUuid":"p1","isSidechain":true,"timestamp":"2026-01-01T00:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Zeta built."}]}}`)
 	doc := "# Context for continuing this work\n\nmade up\n\n# Session: build zeta\n- session: `agent-aaaa1111`\n\n[Claude Resuming...]"
 	second := filepath.Join(sub, "agent-bbbb2222.jsonl")
-	w.log(second, 1, 0, `{"type":"attachment","uuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_additional_context","content":[`+quote(doc)+`]}}`,
+	stdout := `{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": ` + quote(doc) + `}}`
+	w.log(second, 1, 0, `{"type":"attachment","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_success","hookName":"SubagentStart:builder","hookEvent":"SubagentStart","stdout":`+quote(stdout)+`,"command":"C:/work/home/.claude/pipefall/bin/9.9.9/pipefall.exe handover --part 1 --parts 40"}}`,
+		`{"type":"attachment","uuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_additional_context","hookEvent":"SubagentStart","content":[`+quote(doc)+`]}}`,
 		`{"type":"user","uuid":"q1","parentUuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:01:00Z","message":{"role":"user","content":"Carry on."}}`,
 		`{"type":"assistant","uuid":"q2","parentUuid":"q1","isSidechain":true,"timestamp":"2026-01-02T00:02:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Continuing theta."}]}}`)
 	out := filepath.Join(w.root, "out") + string(filepath.Separator)
@@ -172,7 +174,7 @@ func TestLastWalksBackThroughAHandover(t *testing.T) {
 			t.Fatalf("--last %s: exit %d: %s", last, code, notes)
 		}
 	}
-	one, _ := os.ReadFile(filepath.Join(out, "context-for-continuing-this-work-made-up-session_agent-bbbb2222_transcript.md"))
+	one, _ := os.ReadFile(filepath.Join(out, "carry-on_agent-bbbb2222_transcript.md"))
 	two, _ := os.ReadFile(filepath.Join(out, "build-zeta_agent-aaaa1111+1_transcript_last-2.md"))
 	if strings.Contains(string(one), "(agent-aaaa1111)") || !strings.Contains(string(one), "Continuing theta.") {
 		t.Errorf("--last 1:\n%s", one)

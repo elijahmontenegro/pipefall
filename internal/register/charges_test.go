@@ -252,7 +252,7 @@ func TestThePluginsUpdateReplacesTheOldLayout(t *testing.T) {
 	own.Self, release.Version = func() string { return plugin }, "0.4.0"
 	upkeep(t, "s1")
 	installedAs(t, "0.4.0")
-	if e := ReadEntries(); e.Total != 130 || e.Every || !slices.Equal(e.Charges, []string{"builder"}) {
+	if e := ReadEntries(); e.Total != 82 || e.Every || !slices.Equal(e.Charges, []string{"builder"}) {
 		t.Errorf("after the plugin's update: %+v", e)
 	}
 	if firing(t, "Explore") != 0 || firing(t, "builder") != parts.Count {
@@ -314,7 +314,7 @@ func TestTheOwnUpkeepReplacesALayoutItDidntWrite(t *testing.T) {
 	asInstalled("0.4.0")
 	upkeep(t, "s1")
 	installedAs(t, "0.4.0")
-	if e := ReadEntries(); e.Every || e.Total != 130 {
+	if e := ReadEntries(); e.Every || e.Total != 82 {
 		t.Errorf("after the upkeep: %+v", e)
 	}
 }
@@ -333,7 +333,7 @@ func TestStatusSaysWhatTheEntriesName(t *testing.T) {
 		Status(w.project, &out)
 		return out.String()
 	}
-	for _, want := range []string{": 130 (SubagentStart 64, SessionStart 65, PreCompact 1)",
+	for _, want := range []string{": 82 (SubagentStart 40, SessionStart 41, PreCompact 1)",
 		"agent starts: only the charges' run pipefall: builder",
 		"does the work here: the entries in your settings"} {
 		if out := status(); !strings.Contains(out, want) {
@@ -346,7 +346,7 @@ func TestStatusSaysWhatTheEntriesName(t *testing.T) {
 	}
 	managed, _ := json.Marshal(map[string]any{"allowManagedHooksOnly": true, "hooks": hooks.Managed("pipefall", nil)})
 	os.WriteFile(w.managed, managed, 0o644)
-	for _, want := range []string{"managed entries: 129, put there by the organisation; agent starts: every one runs pipefall",
+	for _, want := range []string{"managed entries: 81, put there by the organisation; agent starts: every one runs pipefall",
 		"does the work here: the organisation's entries in managed settings"} {
 		if out := status(); !strings.Contains(out, want) {
 			t.Errorf("status should say %q:\n%s", want, out)
