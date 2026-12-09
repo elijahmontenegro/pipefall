@@ -114,38 +114,63 @@ func head(s string, limit int) string {
 // Longest there is always such a cut. A longer line is cut between characters,
 // and there the join adds a line end: the transcript tool never writes one
 // for a hook.
-func Cut(s string) []string {
+func Cut(s string) []string { return CutWith(s, Joiner) }
+
+// CutWith is Cut for parts that Claude Code joins with joiner: each part ends
+// where s holds the joiner, which is left out for the join to put back. With
+// no joiner at all, a part ends at a line end where it can, else between
+// characters, and the parts make s again whatever. Where s holds no joiner to
+// cut at, a part is cut between characters, and the parts don't make s again.
+func CutWith(s, joiner string) []string {
 	var pieces []string
 	for s != "" {
 		if Units(s) <= Cap {
 			return append(pieces, s)
 		}
-		window := head(s, Cap+1) // a cut at its last byte leaves Cap units
-		at := -1
-		for i := len(window) - 1; i > 0; i-- {
-			// Never at the last line end: the part after it would be empty.
-			if window[i] == '\n' && i < len(s)-1 {
-				at = i
-				break
+		at, skip := -1, len(joiner)
+		if joiner == "" {
+			// A cut after a line end, keeping it, else anywhere.
+			window := head(s, Cap)
+			if i := strings.LastIndexByte(window, '\n'); i > 0 {
+				at = i + 1
+			} else {
+				at = len(window)
+			}
+		} else {
+			// A cut at the window's end leaves Cap units before the joiner.
+			window := head(s, Cap+Units(joiner))
+			for end := len(window); ; {
+				i := strings.LastIndex(window[:end], joiner)
+				if i <= 0 {
+					break
+				}
+				// Never at a joiner that ends s: the part after it would be
+				// empty.
+				if i+len(joiner) < len(s) {
+					at = i
+					break
+				}
+				end = i
 			}
 		}
-		if at < 0 {
+		if at <= 0 {
 			first := head(s, Cap)
 			pieces = append(pieces, first)
 			s = s[len(first):]
 			continue
 		}
 		pieces = append(pieces, s[:at])
-		s = s[at+1:]
+		s = s[at+skip:]
 	}
 	return pieces
 }
 
 // Join is the parts as Claude Code puts them into the model's input, joined
 // by Joiner.
-func Join(pieces []string) string {
-	return strings.Join(pieces, Joiner)
-}
+func Join(pieces []string) string { return JoinWith(pieces, Joiner) }
+
+// JoinWith is Join with another joiner.
+func JoinWith(pieces []string, joiner string) string { return strings.Join(pieces, joiner) }
 
 // marker is the file that records a part's process while it runs.
 func marker(folder, key string, part int) string {

@@ -11,6 +11,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/sent"
 )
 
 // made is a project with a transcript of n parts written in pipefall's state,
@@ -62,7 +63,7 @@ func TestAWholeHandoverIsToldNothing(t *testing.T) {
 	p, path, pieces := made(t, 4)
 	noteHandover(t, p, "whole", path, 0)
 	p.Agent("whole", "builder", true, nil, 0, handed(pieces, 1, 2, 3, 4)...)
-	if found := Check(time.Now()); len(found) != 0 || Pending() {
+	if found := checked(time.Now()); len(found) != 0 || Pending() {
 		t.Errorf("found %+v, a note left: %v", found, Pending())
 	}
 }
@@ -73,7 +74,7 @@ func TestAPartMissingOrOutOfOrderIsTold(t *testing.T) {
 	p.Agent("gap", "builder", true, nil, 0, handed(pieces, 1, 2, 4, 5)...)
 	noteHandover(t, p, "swapped", path, 0)
 	p.Agent("swapped", "builder", true, nil, 0, handed(pieces, 1, 3, 2, 4, 5)...)
-	found := Check(time.Now())
+	found := checked(time.Now())
 	line := Line(found)
 	for _, want := range []string{"pipefall: ", "the handover to agent gap went in with part 3 missing (`pipefall check gap`)",
 		"the handover to agent swapped went in out of order (`pipefall check swapped`)"} {
@@ -92,19 +93,19 @@ func TestAPartMissingOrOutOfOrderIsTold(t *testing.T) {
 func TestANoteWaitsForTheRecord(t *testing.T) {
 	p, path, _ := made(t, 3)
 	noteHandover(t, p, "soon", path, time.Minute)
-	if found := Check(time.Now()); len(found) != 0 || !Pending() {
+	if found := checked(time.Now()); len(found) != 0 || !Pending() {
 		t.Fatalf("a note with nothing recorded yet: %+v, kept %v", found, Pending())
 	}
 	p.Agent("soon", "builder", true, nil, 0)
-	if found := Check(time.Now()); len(found) != 0 || !Pending() {
+	if found := checked(time.Now()); len(found) != 0 || !Pending() {
 		t.Fatalf("a young note: %+v, kept %v", found, Pending())
 	}
-	found := Check(time.Now().Add(Settle))
+	found := checked(time.Now().Add(Settle))
 	if line := Line(found); line != "pipefall: the handover to agent soon went in with none of its 3 parts (`pipefall check soon`)." {
 		t.Errorf("%q", line)
 	}
 	noteHandover(t, p, "old", path, Drop+time.Hour)
-	if found := Check(time.Now()); len(found) != 0 || Pending() {
+	if found := checked(time.Now()); len(found) != 0 || Pending() {
 		t.Errorf("an old note: %+v, kept %v", found, Pending())
 	}
 }
@@ -124,7 +125,7 @@ func TestARestoresMissingPartsAreTold(t *testing.T) {
 		texts = append(texts, pieces[n-1])
 	}
 	fixture.WriteLog(t, log, append(before, fixture.Hooked("SessionStart", "compact", commands, texts)...)...)
-	if line := Line(Check(time.Now())); line != "pipefall: the restore of session 0a1b2c3d went in with parts 2 and 5 missing (`pipefall check --restore 0a1b2c3d`)." {
+	if line := Line(checked(time.Now())); line != "pipefall: the restore of session 0a1b2c3d went in with parts 2 and 5 missing (`pipefall check --restore 0a1b2c3d`)." {
 		t.Errorf("%q", line)
 	}
 }
@@ -155,5 +156,33 @@ func TestPartsAreNamedAsAPersonSaysThem(t *testing.T) {
 		if got := numbers(n); got != want {
 			t.Errorf("%v: %q", n, got)
 		}
+	}
+}
+
+// checked is what Check found, its line on the join aside.
+func checked(now time.Time) []Found {
+	found, _ := Check(now)
+	return found
+}
+
+// TestAJoinSeenOtherwiseIsToldAndLearned: the request record shows Claude
+// Code joining the parts with nothing, where they were cut for one line end:
+// what the model was sent is not the transcript, which is told, and the join
+// seen is kept for the parts to come, which is told too.
+func TestAJoinSeenOtherwiseIsToldAndLearned(t *testing.T) {
+	p, path, pieces := made(t, 3)
+	noteHandover(t, p, "joined", path, 0)
+	request := map[string]any{"type": "api-request-blob", "hash": "h", "message": map[string]any{"role": "user",
+		"content": []any{map[string]any{"type": "text", "text": "SubagentStart hook additional context: " + strings.Join(pieces, "") + "\n\nnext"}}}}
+	p.Agent("joined", "builder", true, nil, 0, append(handed(pieces, 1, 2, 3), request)...)
+	found, changed := Check(time.Now())
+	if len(found) != 1 || found[0].Differs != len(pieces[0]) {
+		t.Fatalf("found %+v", found)
+	}
+	if line := Line(found); line != "pipefall: the handover to agent joined went in, but not as its transcript is (`pipefall check joined`)." {
+		t.Errorf("%q", line)
+	}
+	if changed != `pipefall: Claude Code now joins hooks' texts with "", not "\n"; the next handovers and restores are cut for it.` || sent.Joiner() != "" {
+		t.Errorf("%q, the join kept %q", changed, sent.Joiner())
 	}
 }

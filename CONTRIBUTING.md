@@ -96,7 +96,13 @@ line too long for one.
 A later transcript knows what pipefall put in by Claude Code's record of the
 hook that printed it, never by its words: a `hook_success` record before the
 `hook_additional_context`, with the hook's event, its command and what it
-printed. A handover made before labels were dropped is also known by its parts'
+printed. `pipefall check` compares what the model was sent, from Claude Code's
+record of the request (`api-request-blob`), with the transcript byte for byte,
+and falls back to joining the parts itself where a log keeps no such record. It
+and the next session's upkeep also read the join Claude Code used there; if it
+is ever not one line end, pipefall keeps the join seen in its state, cuts the
+parts to come for it (`parts.CutWith`), and tells the person once. A handover
+made before labels were dropped is also known by its parts'
 labels, `[The transcript of ... before you, part K of N]`, so the chain of
 handovers runs through older logs. A handover or a restore stands there as one
 line. `pipefall check`

@@ -27,6 +27,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/sent"
 )
 
 // What a note's age decides: a handover or a restore whose parts are not in
@@ -52,8 +53,10 @@ type Noted struct {
 	// Offset is where in the log the insertion's records start, at the
 	// earliest.
 	Offset int64 `json:"offset"`
-	// Transcript is the file the parts were cut from.
+	// Transcript is the file the parts were cut from, for Claude Code to
+	// join with Joiner: sent.Default where a note doesn't say.
 	Transcript string    `json:"transcript"`
+	Joiner     *string   `json:"joiner,omitempty"`
 	Made       time.Time `json:"made"`
 }
 
@@ -96,18 +99,25 @@ type Found struct {
 	Noted
 	// Missing are the parts that did not go in, by number, of Total; all of
 	// them when none did. InOrder is false when the parts went in out of
-	// order.
+	// order. Differs is the first byte at which what the model was sent,
+	// after Claude Code's heading, is not the transcript, or -1.
 	Missing []int
 	Total   int
 	InOrder bool
+	Differs int
 }
 
 // Check reads each note's log for what went in, and gives those that did not
-// go in whole and in order. A note whose insertion is whole, or told, or too
-// old, is taken away; one whose log does not record it yet stays.
-func Check(now time.Time) []Found {
+// go in whole and in order, or not as the transcript is in what the model was
+// sent. A note whose insertion is whole, or told, or too old, is taken away;
+// one whose log does not record it yet stays. Where a request record shows
+// Claude Code joining texts otherwise than the parts were cut for, it keeps
+// the join seen, for the parts to come (sent.Learn), and gives the line that
+// says so.
+func Check(now time.Time) ([]Found, string) {
 	entries, _ := os.ReadDir(Folder())
 	var found []Found
+	changed := ""
 	for _, entry := range entries {
 		path := filepath.Join(Folder(), entry.Name())
 		if !strings.HasSuffix(entry.Name(), ".json") {
@@ -119,51 +129,79 @@ func Check(now time.Time) []Found {
 			os.Remove(path)
 			continue
 		}
-		f, done := n.check(now)
+		f, done, joiner := n.check(now)
 		if done {
 			os.Remove(path)
 		}
 		if f != nil {
 			found = append(found, *f)
 		}
+		if joiner == none {
+			continue
+		}
+		before := sent.Joiner()
+		if learned, err := sent.Learn(joiner, n.Log); err == nil && learned {
+			changed = sent.Changed(before, joiner)
+		}
 	}
-	return found
+	return found, changed
 }
 
-// check is what went in for one note, and whether the note is done with.
-func (n Noted) check(now time.Time) (*Found, bool) {
+// check is what went in for one note, whether the note is done with, and the
+// join a request record showed, or a NUL where none did.
+func (n Noted) check(now time.Time) (*Found, bool, string) {
 	log := n.Log
 	if log == "" && n.Kind == logs.HandoverKind {
 		log = claude.AgentLog(n.Folder, n.Name)
 	}
-	transcript, err := os.ReadFile(n.Transcript)
+	data, err := os.ReadFile(n.Transcript)
 	if err != nil {
-		return nil, true // nothing left to check against
+		return nil, true, none // nothing left to check against
 	}
-	pieces := parts.Cut(string(transcript))
+	transcript := string(data)
+	joiner := sent.Default
+	if n.Joiner != nil {
+		joiner = *n.Joiner
+	}
+	pieces := parts.CutWith(transcript, joiner)
 	in, ok, went := inserted(log, n.Offset, n.Kind)
 	switch {
 	case ok && (in.Late || in.Failed):
-		return nil, true // one line said instead, which the session sees
+		return nil, true, none // one line said instead, which the session sees
 	case ok:
+		seen := none
+		differs := -1
+		if len(in.All) > 0 {
+			if block, found := sent.Find(log, n.Offset, in.All[0]); found {
+				if j, ok := sent.Observed(block.After, in.All); ok {
+					seen = j
+				}
+				if same, at := sent.Compare(block.After, transcript); !same {
+					differs = at
+				}
+			}
+		}
 		missing, placed := Gaps(in, pieces)
 		inOrder := InOrder(in)
-		if placed && len(missing) == 0 && inOrder {
-			return nil, true
+		if placed && len(missing) == 0 && inOrder && differs < 0 {
+			return nil, true, seen
 		}
 		if !placed {
 			missing = nil
 		}
-		return &Found{Noted: n, Missing: missing, Total: len(pieces), InOrder: inOrder}, true
+		return &Found{Noted: n, Missing: missing, Total: len(pieces), InOrder: inOrder, Differs: differs}, true, seen
 	case went && now.Sub(n.Made) > Settle:
 		all := make([]int, len(pieces))
 		for i := range all {
 			all[i] = i + 1
 		}
-		return &Found{Noted: n, Missing: all, Total: len(pieces), InOrder: true}, true
+		return &Found{Noted: n, Missing: all, Total: len(pieces), InOrder: true, Differs: -1}, true, none
 	}
-	return nil, false
+	return nil, false, none
 }
+
+// none stands for no join seen: a byte no join holds.
+const none = "\x00"
 
 // inserted reads a log from offset for pipefall's first insertion of this
 // kind, and says whether the session went on past where it would be: a reply

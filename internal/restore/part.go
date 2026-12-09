@@ -17,6 +17,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
+	"github.com/elijahmontenegro/pipefall/internal/sent"
 )
 
 // insertPart is the SessionStart hook after a compaction: it waits for the
@@ -187,15 +188,17 @@ func (r *run) insert(ev Event, rendered Rendered, count int) {
 		r.fail(err)
 		return
 	}
-	pieces := parts.Cut(text)
-	if parts.Join(pieces) != text || len(pieces) > count {
+	// Cut for the join Claude Code was last seen to use.
+	joiner := sent.Joiner()
+	pieces := parts.CutWith(text, joiner)
+	if parts.JoinWith(pieces, joiner) != text || len(pieces) > count {
 		r.fail(fmt.Errorf("%s can't go in exactly: its %d parts, for %d entries, make it again: %v",
-			rendered.Document, len(pieces), count, parts.Join(pieces) == text))
+			rendered.Document, len(pieces), count, parts.JoinWith(pieces, joiner) == text))
 		return
 	}
 	// The next session's upkeep checks Claude Code's record of what went in.
 	if err := missing.Note(missing.Noted{Kind: logs.RestoreKind, Name: r.session, Key: r.session + "-" + ev.ID,
-		Log: r.sessionLog, Offset: ev.Size, Transcript: rendered.Document}); err != nil {
+		Log: r.sessionLog, Offset: ev.Size, Transcript: rendered.Document, Joiner: &joiner}); err != nil {
 		r.note(err)
 	}
 	if r.part > len(pieces) {

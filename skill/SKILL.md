@@ -79,8 +79,10 @@ PowerShell, start each with `& `.
   `"${PIPEFALL}" check <agent id>`
   (With no id, it checks the newest agent of a charge to start in the project.)
   Every line should hold: the parts in order, joined equal to a transcript, ending at
-  the resume line; the model meant; no hook errors; every line of its memory's
-  index given. If one does not, say so and stop that agent before it works on a
+  the resume line; the model's text after Claude Code's heading equal to the
+  transcript, as the request Claude Code recorded shows it; the model meant; no
+  hook errors; every line of its memory's index given. `--show` says only the
+  heading and that comparison. If one does not, say so and stop that agent before it works on a
   handover in doubt. A part that did not go in (its process crashed or was
   killed) is named here as missing, and the rest still go in, in order; the
   next session's start tells the person too. Nothing in the agent's context

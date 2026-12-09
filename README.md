@@ -178,6 +178,8 @@ agent a3c9e1f2b7d04e65a: builder
 parts in order: true, whole: true (17 of 17 parts)
 joined parts equal a transcript: agent-a71b…-last3.md
 lines: 1612; ends at the resume line: true
+Claude Code's heading: "SubagentStart hook additional context: "
+the model's text after the heading equals the transcript: true
 model: ['claude-opus-5-5']; hook errors in its log: 0; pipefall errors for…
 memory index lines: 9; found in what the agent was given: 9
 ```
@@ -185,6 +187,11 @@ memory index lines: 9; found in what the agent was given: 9
 Every line should hold. If one doesn't, stop that agent before it works on a
 handover in doubt. A part that didn't go in is named there, and the next
 session's start tells you too.
+
+The heading is Claude Code's own line before what the hooks gave, and the line
+after it compares, byte for byte, what Claude Code sent the model with the
+transcript, from Claude Code's own record of the request. `pipefall check --show`
+says only those two lines, for an agent or, with `--restore`, a session.
 
 ## What happens when a session compacts?
 

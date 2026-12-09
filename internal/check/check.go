@@ -38,11 +38,12 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/sent"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-const usage = `usage: pipefall check [AGENT_ID] [--project DIR] [--data DIR] [--wait SECONDS]
-       pipefall check --restore [SESSION_ID] [--project DIR] [--data DIR]
+const usage = `usage: pipefall check [AGENT_ID] [--show] [--project DIR] [--data DIR] [--wait SECONDS]
+       pipefall check --restore [SESSION_ID] [--show] [--project DIR] [--data DIR]
 
 After starting an agent of a charge: did it start as it should? With no
 AGENT_ID, the newest agent of a charge to start in the project.
@@ -53,6 +54,8 @@ should? With no SESSION_ID, the session pipefall restored last in the project.
   --data DIR       the state folder to use (default: pipefall's)
   --wait SECONDS   how long to wait for the agent's first reply (default: 300)
   --restore        check a session's last restore instead
+  --show           say only what the model was sent: Claude Code's heading, and
+                   whether the text after it is the transcript, byte for byte
 `
 
 // Poll is how often the check looks for the agent's first reply.
@@ -61,7 +64,8 @@ var Poll = 2 * time.Second
 // Main runs `pipefall check` and returns its exit status.
 func Main(args []string, stdout, stderr io.Writer) int {
 	// --restore takes its session after it, or as --restore=ID, or none.
-	a, err := cli.ParseWith(args, []string{"project", "data", "wait", "restore"}, []string{"restore"})
+	a, err := cli.ParseWith(args, []string{"project", "data", "wait", "restore"}, []string{"restore", "show"})
+	show := a.Flags["show"]
 	if errors.Is(err, cli.ErrHelp) {
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -75,7 +79,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "pipefall check: --restore takes one session id, or none, and nothing else\n\n%s", usage)
 			return 1
 		}
-		return checkRestore(stdout, stderr, session, a.Options["project"], a.Options["data"])
+		return checkRestore(stdout, stderr, session, a.Options["project"], a.Options["data"], show)
 	}
 	if err == nil && len(a.Positional) > 1 {
 		err = errors.New("name one agent id, or none")
@@ -117,7 +121,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if c == nil {
 		note = " (takes no charge here)"
 	}
-	fmt.Fprintf(stdout, "agent %s: %s%s\n", id, agentType, note)
+	if !show {
+		fmt.Fprintf(stdout, "agent %s: %s%s\n", id, agentType, note)
+	}
 
 	raw, err := os.ReadFile(log)
 	if err != nil {
@@ -141,7 +147,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, line)
 	} else {
-		report(stdout, in, renderings(folder), "a transcript")
+		report(stdout, in, renderings(folder), "a transcript", log, show)
+	}
+	if show {
+		return 0
 	}
 
 	var models []string
@@ -322,52 +331,110 @@ func insertion(raw []byte, kind string) (logs.Insertion, bool) {
 
 // report says how what pipefall put in compares with the transcript it
 // rendered (noun): the parts in order, by the hooks that printed them, none
-// missing, and joined as Claude Code joins them, equal byte for byte to which
-// of the candidates. A part that went missing (its process crashed or was
-// killed, or it could not say its piece) leaves a gap in the transcript's
-// parts, which this names.
-func report(stdout io.Writer, in logs.Insertion, candidates []string, noun string) {
+// missing, and joined, equal byte for byte to which of the candidates; then
+// how what the model was sent compares with it (modelSaw). A part that went
+// missing (its process crashed or was killed, or it could not say its piece)
+// leaves a gap in the transcript's parts, which this names. With show, only
+// what the model was sent is said.
+func report(stdout io.Writer, in logs.Insertion, candidates []string, noun, log string, show bool) {
 	inOrder := missing.InOrder(in)
-	joined := parts.Join(in.Items)
-	matched, total := "NONE", 0
+	matched, path, total := "NONE", "", 0
 	var gone []int
-	for _, candidate := range candidates {
-		data, err := os.ReadFile(candidate)
-		if err != nil {
-			continue
-		}
-		content := string(data)
-		if content == joined {
-			matched, total = filepath.Base(candidate), len(parts.Cut(content))
-			break
-		}
-		// The parts that did go in, at their places among the transcript's.
-		cut := parts.Cut(content)
-		if gaps, ok := missing.Gaps(in, cut); ok {
-			how := " (some of its parts)"
-			if len(gaps) == 0 {
-				how = " (its parts, out of order)"
+	// The parts were cut for the join last seen when they were made: the one
+	// seen now, or before any other was seen, the one measured.
+	joiner := sent.Joiner()
+	joiners := []string{joiner}
+	if joiner != sent.Default {
+		joiners = append(joiners, sent.Default)
+	}
+match:
+	for _, j := range joiners {
+		for _, candidate := range candidates {
+			data, err := os.ReadFile(candidate)
+			if err != nil {
+				continue
 			}
-			matched, total, gone = filepath.Base(candidate)+how, len(cut), gaps
-			break
+			content := string(data)
+			cut := parts.CutWith(content, j)
+			if content == parts.JoinWith(in.Items, j) {
+				matched, path, total, joiner = filepath.Base(candidate), candidate, len(cut), j
+				break match
+			}
+			// The parts that did go in, at their places among the transcript's.
+			if gaps, ok := missing.Gaps(in, cut); ok {
+				how := " (some of its parts)"
+				if len(gaps) == 0 {
+					how = " (its parts, out of order)"
+				}
+				matched, path, total, gone, joiner = filepath.Base(candidate)+how, candidate, len(cut), gaps, j
+				break match
+			}
 		}
 	}
-	whole := inOrder && len(gone) == 0 && matched != "NONE" && in.Between == 0 && len(in.Items) == total
-	line := fmt.Sprintf("parts in order: %v, whole: %v (%d of %d parts)", inOrder, whole, len(in.Items), max(total, len(in.Items)))
-	if len(gone) > 0 {
-		var names []string
-		for _, n := range gone {
-			names = append(names, fmt.Sprint(n))
+	joined := parts.JoinWith(in.Items, joiner)
+	if !show {
+		whole := inOrder && len(gone) == 0 && matched != "NONE" && in.Between == 0 && len(in.Items) == total
+		line := fmt.Sprintf("parts in order: %v, whole: %v (%d of %d parts)", inOrder, whole, len(in.Items), max(total, len(in.Items)))
+		if len(gone) > 0 {
+			var names []string
+			for _, n := range gone {
+				names = append(names, fmt.Sprint(n))
+			}
+			line += "; missing: parts " + strings.Join(names, ", ") + ": their hooks printed nothing Claude Code took in"
 		}
-		line += "; missing: parts " + strings.Join(names, ", ") + ": their hooks printed nothing Claude Code took in"
+		if in.Others > 0 {
+			line += fmt.Sprintf("; other hooks' texts in the same block: %d, %d of them between its parts", in.Others, in.Between)
+		}
+		fmt.Fprintln(stdout, line)
+		fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, matched)
+		fmt.Fprintf(stdout, "lines: %d; ends at the resume line: %v\n", len(text.SplitLines(joined, false)),
+			strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine))
 	}
-	if in.Others > 0 {
-		line += fmt.Sprintf("; other hooks' texts in the same block: %d, %d of them between its parts", in.Others, in.Between)
+	modelSaw(stdout, log, in, path, joined, joiner)
+}
+
+// modelSaw says how the text the model was sent, after Claude Code's heading
+// for this insertion, compares with the transcript, byte for byte, from the
+// request record the log keeps of it; never what either says. With no such
+// record, as an older Claude Code kept none, it says the parts were joined
+// here, as the join last seen joins them: a rebuild. Where the record shows a
+// join other than that, it keeps it for the parts to come, and says so.
+func modelSaw(stdout io.Writer, log string, in logs.Insertion, transcript, joined, joiner string) {
+	var content string
+	if transcript != "" {
+		if data, err := os.ReadFile(transcript); err == nil {
+			content = string(data)
+		}
 	}
-	fmt.Fprintln(stdout, line)
-	fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, matched)
-	fmt.Fprintf(stdout, "lines: %d; ends at the resume line: %v\n", len(text.SplitLines(joined, false)),
-		strings.HasSuffix(strings.TrimRightFunc(joined, text.IsSpace), parts.ResumeLine))
+	block, found := sent.Find(log, 0, first(in.All))
+	if !found {
+		same := transcript != "" && joined == content
+		fmt.Fprintf(stdout, "what the model was sent: no record of it in the log (an older Claude Code); "+
+			"the parts joined here with %q, a rebuild, equal the transcript: %v\n", joiner, same)
+		return
+	}
+	fmt.Fprintf(stdout, "Claude Code's heading: %q\n", block.Heading)
+	switch same, at := sent.Compare(block.After, content); {
+	case transcript == "":
+		fmt.Fprintln(stdout, "the model's text after the heading equals the transcript: false (no transcript of pipefall's matches its parts)")
+	case same:
+		fmt.Fprintln(stdout, "the model's text after the heading equals the transcript: true")
+	default:
+		fmt.Fprintf(stdout, "the model's text after the heading equals the transcript: false, first difference at byte %d\n", at)
+	}
+	if seen, ok := sent.Observed(block.After, in.All); ok && seen != joiner {
+		if learned, err := sent.Learn(seen, log); err == nil && learned {
+			fmt.Fprintln(stdout, sent.Changed(joiner, seen))
+		}
+	}
+}
+
+// first is a list's first text, or "".
+func first(list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	return list[0]
 }
 
 // renderings are the hook's renderings in a project's folder, newest first.

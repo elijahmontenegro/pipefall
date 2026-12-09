@@ -208,3 +208,37 @@ func TestOnlyTheFirstMarkerCounts(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+// TestPartsCutForAnotherJoinMakeTheTextAgain: cut for a join Claude Code was
+// seen to use, the parts joined with it are the text again: with no join at
+// all, a part ends at a line end where it can; with two line ends, at a blank
+// line. None is empty or over Cap.
+func TestPartsCutForAnotherJoinMakeTheTextAgain(t *testing.T) {
+	var b strings.Builder
+	for n := range 3000 {
+		fmt.Fprintf(&b, "paragraph %d, a line of it\nand another \U0001F600\n\n", n)
+	}
+	text := b.String() + "the end"
+	for _, joiner := range []string{"", "\n\n", "\n"} {
+		pieces := CutWith(text, joiner)
+		if len(pieces) < 3 || JoinWith(pieces, joiner) != text {
+			t.Errorf("%q: %d parts, joined the text %v", joiner, len(pieces), JoinWith(pieces, joiner) == text)
+		}
+		for i, piece := range pieces {
+			if piece == "" || Units(piece) > Cap || !utf8.ValidString(piece) {
+				t.Errorf("%q: part %d is %d units", joiner, i+1, Units(piece))
+			}
+			if joiner == "" && i < len(pieces)-1 && !strings.HasSuffix(piece, "\n") {
+				t.Errorf("part %d ends inside a line, with no join", i+1)
+			}
+		}
+	}
+	if fmt.Sprint(CutWith(text, "\n")) != fmt.Sprint(Cut(text)) {
+		t.Error("Cut is not CutWith one line end")
+	}
+	// A text with nowhere to cut for the join is cut between characters.
+	long := strings.Repeat("x", Cap*2)
+	if pieces := CutWith(long, "\n\n"); len(pieces) != 2 || JoinWith(pieces, "\n\n") == long {
+		t.Errorf("%d parts", len(pieces))
+	}
+}

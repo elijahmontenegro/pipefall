@@ -32,7 +32,7 @@ import (
 //     the rendering came too late or could not be made;
 //   - the hook failures recorded around it, by their records, and pipefall's
 //     own, from its errors.log.
-func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) int {
+func checkRestore(stdout, stderr io.Writer, session, projectDir, data string, show bool) int {
 	project := claude.ProjectDir(projectDir)
 	projectFolder := claude.SessionsFolder(project)
 	folder := filepath.Join(charge.DataRoot(data), filepath.Base(projectFolder))
@@ -54,7 +54,9 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 		fmt.Fprintf(stderr, "pipefall check: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "session %s: compactions in its log: %d\n", session, found.compactions)
+	if !show {
+		fmt.Fprintf(stdout, "session %s: compactions in its log: %d\n", session, found.compactions)
+	}
 	switch {
 	case !found.restored:
 		fmt.Fprintln(stdout, "restore: NONE was inserted")
@@ -63,8 +65,13 @@ func checkRestore(stdout, stderr io.Writer, session, projectDir, data string) in
 	case found.in.Failed:
 		fmt.Fprintf(stdout, "restore inserted at %s: one line instead of the record: %s\n", found.at, parts.RestoreFailed)
 	default:
-		fmt.Fprintf(stdout, "restore inserted at %s\n", found.at)
-		report(stdout, found.in, documents(filepath.Join(restores, session)), "the restore's transcript")
+		if !show {
+			fmt.Fprintf(stdout, "restore inserted at %s\n", found.at)
+		}
+		report(stdout, found.in, documents(filepath.Join(restores, session)), "the restore's transcript", log, show)
+	}
+	if show {
+		return 0
 	}
 	failed := fmt.Sprint(len(found.failures))
 	if len(found.failures) > 0 {

@@ -83,9 +83,11 @@ type Insertion struct {
 	// Kind is HandoverKind or RestoreKind.
 	Kind string
 	// Items are pipefall's texts, in the order Claude Code put them in, and
-	// Parts the part each came from, as its hook's command names it.
+	// Parts the part each came from, as its hook's command names it. All
+	// are every hook's texts in that block, in order.
 	Items []string
 	Parts []int
+	All   []string
 	// Others is how many texts of other hooks went in with them, and
 	// Between how many of those went in between two of them, breaking the
 	// transcript in the model's input.
@@ -206,6 +208,7 @@ func (h *Hooks) added(a ordered.Value) (Insertion, bool) {
 	used := make([]bool, len(mine))
 	waiting := 0 // other hooks' texts since one of pipefall's
 	for _, item := range contextTexts(a.Get("content")) {
+		in.All = append(in.All, item)
 		kind, part := "", 0
 		for i, r := range mine {
 			if !used[i] && r.context == item {

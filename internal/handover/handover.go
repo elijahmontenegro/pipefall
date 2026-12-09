@@ -45,6 +45,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/sent"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
@@ -167,15 +168,17 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		h.fail(err)
 		return
 	}
-	pieces := parts.Cut(text)
-	if parts.Join(pieces) != text || len(pieces) > count {
+	// Cut for the join Claude Code was last seen to use.
+	joiner := sent.Joiner()
+	pieces := parts.CutWith(text, joiner)
+	if parts.JoinWith(pieces, joiner) != text || len(pieces) > count {
 		h.fail(fmt.Errorf("%s.md can't go in exactly: its %d parts, for %d entries, make it again: %v",
-			stem, len(pieces), count, parts.Join(pieces) == text))
+			stem, len(pieces), count, parts.JoinWith(pieces, joiner) == text))
 		return
 	}
 	// The next session's upkeep checks Claude Code's record of what went in.
 	if err := missing.Note(missing.Noted{Kind: logs.HandoverKind, Name: h.agentID, Key: h.agentID,
-		Folder: h.projectFolder, Transcript: filepath.Join(h.folder, stem+".md")}); err != nil {
+		Folder: h.projectFolder, Transcript: filepath.Join(h.folder, stem+".md"), Joiner: &joiner}); err != nil {
 		h.log(err)
 	}
 	if part > len(pieces) {

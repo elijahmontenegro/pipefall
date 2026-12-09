@@ -17,6 +17,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/paste"
 	"github.com/elijahmontenegro/pipefall/internal/render"
+	"github.com/elijahmontenegro/pipefall/internal/sent"
 	"github.com/elijahmontenegro/pipefall/internal/targs"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
@@ -174,7 +175,8 @@ func document(paths []string, tails []bool, extras []int, note string, around, r
 		head, body = breakLong(head), breakLong(body)
 		var left int
 		var fits bool
-		body, left, fits = render.FitSize(head, body, func(doc string) bool { return len(parts.Cut(doc)) <= room })
+		joiner := sent.Joiner() // as pipefall's hooks cut it
+		body, left, fits = render.FitSize(head, body, func(doc string) bool { return len(parts.CutWith(doc, joiner)) <= room })
 		shaped = shaped || left > 0
 		if left > 0 {
 			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s lines of the verbatim stretch to keep the document within %d parts; they are in the whole record",

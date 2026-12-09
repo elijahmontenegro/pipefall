@@ -129,8 +129,15 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 		return 0
 	}
 	var said []string
-	if tell := missing.Line(missing.Check(time.Now())); tell != "" {
-		said = append(said, `"systemMessage": `+text.QuoteJSON(tell))
+	found, joinChanged := missing.Check(time.Now())
+	var tell []string
+	for _, line := range []string{missing.Line(found), joinChanged} {
+		if line != "" {
+			tell = append(tell, line)
+		}
+	}
+	if len(tell) > 0 {
+		said = append(said, `"systemMessage": `+text.QuoteJSON(strings.Join(tell, " ")))
 	}
 	if len(why) > 0 {
 		line := fmt.Sprintf("[pipefall: its skill isn't available here (%s); the same text is at %s. "+
