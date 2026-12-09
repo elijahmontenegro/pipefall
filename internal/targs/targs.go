@@ -48,6 +48,7 @@ type Args struct {
 	NoSummaries  bool
 	Verbose      bool
 	Around       int
+	Parts        int // 0: no limit
 	FullCommands bool
 }
 
@@ -162,6 +163,12 @@ func options(a *Args) []option {
 				"under (default %d; 0 turns it off). The stretches they stood in for are verbatim in the whole "+
 				"record written beside the document", DefaultAround),
 			whole(&a.Around)},
+		{[]string{"--parts"}, number, "N",
+			fmt.Sprintf("keep the document within N parts of at most %s UTF-16 units, cut between lines, as "+
+				"pipefall's hooks put a transcript into a session: a line too long for a part is broken in two, "+
+				"and when --cap is not enough, the oldest turns of the verbatim stretch are left out, each run "+
+				"of them marked. The whole record keeps everything (default 0: no limit)", "10,000"),
+			whole(&a.Parts)},
 		{[]string{"--full-commands"}, flag, "",
 			fmt.Sprintf("render every shell command whole. By default the last %d exchanges keep theirs and "+
 				"earlier calls show `Bash(\U00002026)` with the description that says what the call was for, since "+

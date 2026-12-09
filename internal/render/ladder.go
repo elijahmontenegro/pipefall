@@ -436,6 +436,16 @@ func DedupeAppendices(doc string) string {
 // the rungs' marks, and gives the text without them and how many summaries
 // it left out.
 func FitLadders(doc string, around int) (string, int) {
+	return fitLadders(doc, around, false)
+}
+
+// FitLaddersMarked is FitLadders with the marks of the summaries it keeps
+// left in, for FitSize.
+func FitLaddersMarked(doc string, around int) (string, int) {
+	return fitLadders(doc, around, true)
+}
+
+func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 	lines := strings.Split(doc, "\n")
 	isMark := func(l string) bool { return l == LadderOpen || l == LadderClose }
 	sp := spans(lines, func(l string) bool { return l == LadderOpen }, func(l string) bool { return l == LadderClose })
@@ -494,7 +504,7 @@ func FitLadders(doc string, around int) (string, int) {
 			i = sp[k][1] + 1 + after(sp[k][1])
 			continue
 		}
-		if !isMark(lines[i]) {
+		if keepMarks || !isMark(lines[i]) {
 			out = append(out, lines[i])
 		}
 		i++

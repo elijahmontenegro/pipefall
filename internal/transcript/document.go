@@ -14,6 +14,7 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/paste"
 	"github.com/elijahmontenegro/pipefall/internal/render"
 	"github.com/elijahmontenegro/pipefall/internal/targs"
@@ -93,15 +94,16 @@ func allocate(paths []string, s *sessions, last int) ([]bool, []int) {
 
 // document renders the logs as one document: each session's header, the
 // sessions' bodies, and in front the preamble with its note. It gives the
-// document and the notes the render wrote.
-func document(paths []string, tails []bool, extras []int, note string, around int, f flags) (string, []string, error) {
+// document, the notes the render wrote, and whether keeping it within room
+// parts changed it: lines left out, or broken.
+func document(paths []string, tails []bool, extras []int, note string, around, room int, f flags) (string, []string, bool, error) {
 	corpus := &paste.Set{}
 	seen := map[string]bool{}
 	rendering := map[string]bool{}
 	for _, p := range paths {
 		rendering[claude.Stem(p)] = true
 	}
-	var parts []string
+	var rendered []string
 	var notes []string
 	for i, p := range paths {
 		last := i == len(paths)-1
@@ -123,17 +125,17 @@ func document(paths []string, tails []bool, extras []int, note string, around in
 			Seen:         seen,
 		})
 		if err != nil {
-			return "", notes, err
+			return "", notes, false, err
 		}
 		notes = append(notes, s.Notes...)
-		parts = append(parts, s.Text)
+		rendered = append(rendered, s.Text)
 	}
 	var body string
-	if len(parts) > 1 {
+	if len(rendered) > 1 {
 		// The headers go up front, stacked, each title with its session's
 		// id; the bodies follow in order.
 		var heads, bodies []string
-		for i, part := range parts {
+		for i, part := range rendered {
 			h, b := splitHeader(part)
 			lines := text.Lines(strings.TrimRightFunc(h, text.IsSpace))
 			head := ""
@@ -146,7 +148,7 @@ func document(paths []string, tails []bool, extras []int, note string, around in
 		}
 		body = strings.Join(heads, "\n\n") + "\n\n" + strings.Join(bodies, "\n\n")
 	} else {
-		body = strings.Join(parts, "\n\n")
+		body = strings.Join(rendered, "\n\n")
 	}
 	body = render.DedupeAppendices(body)
 	body, repeats, emptied := render.DedupeLadders(body, true)
@@ -158,13 +160,65 @@ func document(paths []string, tails []bool, extras []int, note string, around in
 		notes = append(notes, n)
 	}
 	// The size counts the sessions, not the preamble in front of them.
-	body, capped := render.FitLadders(body, around)
+	body, capped := render.FitLaddersMarked(body, around)
 	if capped > 0 {
 		notes = append(notes, fmt.Sprintf("transcript: left out %d older summaries to bring the document to around %s lines; their stretches are in the whole record",
 			capped, text.Commas(int64(around))))
 	}
 	body = render.RenumberSummaries(body)
-	return withNote(note) + "\n\n" + body, notes, nil
+	head := withNote(note)
+	shaped := false
+	if room > 0 {
+		broken := breakLong(head + "\n\n" + body)
+		shaped = len(broken) != len(head)+2+len(body)
+		head, body = breakLong(head), breakLong(body)
+		var left int
+		var fits bool
+		body, left, fits = render.FitSize(head, body, func(doc string) bool { return len(parts.CutExact(doc)) <= room })
+		shaped = shaped || left > 0
+		if left > 0 {
+			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s lines of the verbatim stretch to keep the document within %d parts; they are in the whole record",
+				text.Commas(int64(left)), room))
+		}
+		if !fits {
+			return "", notes, shaped, fmt.Errorf("the document can't be brought within %d parts: its headers, the summaries --cap keeps and its newest turn take more", room)
+		}
+	}
+	return head + "\n\n" + render.StripLadderMarks(body), notes, shaped, nil
+}
+
+// breakLong breaks every line too long for a part (parts.Longest) into lines
+// that fit, between characters: a transcript a hook inserts must be cut
+// between lines.
+func breakLong(s string) string {
+	if parts.Units(s) <= parts.Longest {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if parts.Units(l) <= parts.Longest {
+			continue
+		}
+		var pieces []string
+		for parts.Units(l) > parts.Longest {
+			n, cut := 0, len(l)
+			for j, r := range l {
+				w := 1
+				if r >= 0x10000 {
+					w = 2
+				}
+				if n+w > parts.Longest {
+					cut = j
+					break
+				}
+				n += w
+			}
+			pieces = append(pieces, l[:cut])
+			l = l[cut:]
+		}
+		lines[i] = strings.Join(append(pieces, l), "\n")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // splitHeader is a rendered session's header, with its line end, and its
@@ -237,6 +291,7 @@ func modesOf(a *targs.Args) []mode {
 		{"since-gap", gap, a.SinceGap == 0},
 		{"rungs", strconv.Itoa(a.Rungs), a.Rungs == 0},
 		{"around", strconv.Itoa(a.Around), a.Around == targs.DefaultAround},
+		{"parts", strconv.Itoa(a.Parts), a.Parts == 0},
 		{"full-commands", "", !a.FullCommands},
 	}
 }
@@ -432,16 +487,16 @@ func renderDocument(a *targs.Args, paths []string, stdout, stderr io.Writer, w *
 	wantedTails, wantedExtras := allocate(paths, held, a.Last)
 	everyTails, everyExtras := allocate(paths, held, 1_000_000_000)
 	f := flags{verbose: a.Verbose, noSummaries: a.NoSummaries, noTools: a.NoTools, fullCommands: a.FullCommands, sinceGap: a.SinceGap, rungs: a.Rungs}
-	doc, notes, err := document(paths, wantedTails, wantedExtras, pointer, max(0, a.Around), f)
+	doc, notes, shaped, err := document(paths, wantedTails, wantedExtras, pointer, max(0, a.Around), max(0, a.Parts), f)
 	if err != nil {
 		fmt.Fprintln(stderr, "transcript:", err)
 		return 1
 	}
 	var record string
-	if slices.Equal(wantedTails, everyTails) && slices.Equal(wantedExtras, everyExtras) && !f.any() {
+	if slices.Equal(wantedTails, everyTails) && slices.Equal(wantedExtras, everyExtras) && !f.any() && !shaped {
 		// Every stretch verbatim leaves no summary to leave out.
 		record = strings.Replace(doc, pointer, own, 1)
-	} else if record, _, err = document(paths, everyTails, everyExtras, own, 0, flags{}); err != nil {
+	} else if record, _, _, err = document(paths, everyTails, everyExtras, own, 0, 0, flags{}); err != nil {
 		fmt.Fprintln(stderr, "transcript:", err)
 		return 1
 	}

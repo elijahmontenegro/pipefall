@@ -34,6 +34,12 @@ const (
 	// stays under Cap.
 	Size = 9000
 
+	// Longest is the longest line a transcript may hold for its parts to
+	// make it again exactly (CutExact): one shorter than Cap, so that even
+	// after an empty line a part ends at a line end. The transcript tool
+	// breaks a longer line in two.
+	Longest = Cap - 1
+
 	// AfterExit is the pause after the part before has ended, so that Claude
 	// Code has taken in that part's end before this part's comes. Claude Code
 	// learns of its hooks' ends in its event loop; when the loop is busy for
@@ -60,6 +66,12 @@ const (
 	// it has room.
 	Floor = 200000
 )
+
+// Joiner is what Claude Code puts between two hooks' added contexts when it
+// puts them into the model's input as one block, measured on Claude Code
+// 2.1.340: one line end, each text kept exactly as the hook printed it, an
+// empty one left out.
+const Joiner = "\n"
 
 // Wait is how long a part waits for the parts before it to enter the order;
 // for the restore's parts, also how long one waits for the part before it to
@@ -204,6 +216,47 @@ func cost(units []int, k int, label func(part, total int) string, where string) 
 		n += Units(label(number, total)) + 1 + units[number-1]
 	}
 	return n
+}
+
+// CutExact is s in the parts that, joined as Claude Code joins them (Join), are s
+// again exactly. Each is s between two of its line ends, the line end between
+// them left out for the join to put back; each holds at most Cap UTF-16 units,
+// as many as fit, and none is empty, since Claude Code inserts nothing for an
+// empty one and its line end would be lost. While no line is longer than
+// Longest there is always such a cut. A longer line is cut between characters,
+// and there the join adds a line end: the transcript tool never writes one
+// for a hook.
+func CutExact(s string) []string {
+	var pieces []string
+	for s != "" {
+		if Units(s) <= Cap {
+			return append(pieces, s)
+		}
+		window := head(s, Cap+1) // a cut at its last byte leaves Cap units
+		at := -1
+		for i := len(window) - 1; i > 0; i-- {
+			// Never at the last line end: the part after it would be empty.
+			if window[i] == '\n' && i < len(s)-1 {
+				at = i
+				break
+			}
+		}
+		if at < 0 {
+			first := head(s, Cap)
+			pieces = append(pieces, first)
+			s = s[len(first):]
+			continue
+		}
+		pieces = append(pieces, s[:at])
+		s = s[at+1:]
+	}
+	return pieces
+}
+
+// Join is the parts as Claude Code puts them into the model's input, joined
+// by Joiner.
+func Join(pieces []string) string {
+	return strings.Join(pieces, Joiner)
 }
 
 // marker is the file that records a part's process while it runs.

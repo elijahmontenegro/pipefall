@@ -48,6 +48,7 @@ name.
 | `--no-summaries` | The default's cut, with no summaries in front of it | |
 | `--rungs N` | Keeps only the newest N summaries | all |
 | `--cap N` | Brings the transcript to around N lines by leaving out older summaries; 0 turns it off. `--around N` is the same option | 2000 |
+| `--parts N` | Keeps the transcript within N parts of 10,000 UTF-16 units, as pipefall's hooks insert it | no limit |
 | `--no-tools` | The conversation alone, without calls or their outcomes | |
 | `--full-commands` | Every shell command whole | the last 10 exchanges' |
 | `--since-gap [DAYS]` | Counts a silence of DAYS or more as a boundary too | off; 7 days when given bare |
@@ -136,6 +137,12 @@ reader can ask for more.
   default, by leaving out older summaries. It never leaves out the word-for-word
   stretch, the first summary or the newest. It counts the sessions' lines, not the
   fixed preamble in front of them, and says how many summaries went.
+- **`--parts N`** keeps the transcript within N parts of at most 10,000 UTF-16
+  units, cut between lines: what pipefall's hooks insert, one part a hook entry.
+  The cap can't shorten a word-for-word stretch, such as a long session that
+  never compacted, so this leaves out its oldest turns, as few as it can, and
+  marks the place: **Left out for length.**, how many lines, and that they're in
+  the whole record. A line too long for a part is broken in two.
 - **`--no-summaries`** makes the same cut with nothing in front. It's the smallest
   transcript, and the only one where a span of the work has no account at all.
 - **`--verbose`** renders every session word for word.
