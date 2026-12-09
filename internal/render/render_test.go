@@ -879,3 +879,23 @@ func TestThinkingIsSaidOnlyWhereAMessageSaidNothingElse(t *testing.T) {
 		t.Errorf("a call the thinking reported on was printed:\n%s", out)
 	}
 }
+
+// TestAnOlderLabelledHandoverStandsAsALine: a handover made before labels
+// were dropped, by a hook that isn't pipefall's and with no record of the
+// hook, as older logs have it, stands as one line, its label gone.
+func TestAnOlderLabelledHandoverStandsAsALine(t *testing.T) {
+	first, _ := agentPair(t, handoverCommand(1))
+	carried := "[The transcript of the planner before you, part 1 of 1]" + nl + logs.PreambleHeads[0] + nl + nl +
+		"A made-up preamble." + nl + nl + renderPath(t, first, defaults)
+	rows := hookInsert("C:/work/hooks/carry.cmd", carried, "q0", "")[1:]
+	rows = append(rows, rec("user", "q1", "q0", words("Carry on.")), rec("assistant", "q2", "q1", words("Continuing theta.")))
+	for _, r := range rows {
+		r["isSidechain"] = true
+	}
+	path := write(t, filepath.Join(filepath.Dir(first), "agent-eeee5555.jsonl"), rows...)
+	out := renderPath(t, path, defaults)
+	if strings.Count(out, "[inserted by the SubagentStart hook]") != 1 || !strings.Contains(out, "agent-aaaa1111 is not") ||
+		strings.Contains(out, "Zeta built on eta.") || strings.Contains(out, "[The transcript of the planner") || !strings.Contains(out, "Continuing theta.") {
+		t.Errorf("%s", out)
+	}
+}

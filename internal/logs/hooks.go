@@ -2,6 +2,7 @@ package logs
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -11,7 +12,9 @@ import (
 
 // What pipefall's hooks put into a session is known by the hook that put it
 // there, as Claude Code records it, never by what it says: a transcript says
-// nothing about itself, and a person may paste one. Before a hooks' added
+// nothing about itself, and a person may paste one. Handovers made before
+// labels were dropped are known by their labels too (olderLabel), so the
+// chain of handovers still runs through them. Before a hooks' added
 // context (the hook_additional_context attachment, whose items Claude Code
 // joins into the model's input), it writes a hook_success record for each
 // hook that printed: the hook's event, its name, its command with the
@@ -93,14 +96,15 @@ type Insertion struct {
 }
 
 // Text is what the items make together, as Claude Code joins them: the
-// transcript. An earlier pipefall labelled each part on its first line and
-// cut between lines, so its parts make the transcript with the labels taken
-// out and nothing between them.
+// transcript. Older handovers and restores labelled each part on its first
+// line, so their parts make the transcript with the labels taken out; where
+// each piece but the last ended its own line, as pipefall 0.3's did, nothing
+// goes between them.
 func (in Insertion) Text() string {
 	labelled := len(in.Items) > 0
 	for _, item := range in.Items {
 		first, _, _ := strings.Cut(item, "\n")
-		if !strings.HasPrefix(first, legacyHandoverLabel) && !strings.HasPrefix(first, parts.RestorePrefix+": part ") {
+		if _, ok := olderLabel(first); !ok && !strings.HasPrefix(first, parts.RestorePrefix+": part ") {
 			labelled = false
 			break
 		}
@@ -108,17 +112,35 @@ func (in Insertion) Text() string {
 	if !labelled {
 		return parts.Join(in.Items)
 	}
-	var b strings.Builder
-	for _, item := range in.Items {
-		_, rest, _ := strings.Cut(item, "\n")
-		b.WriteString(rest)
+	pieces := make([]string, len(in.Items))
+	ended := true
+	for i, item := range in.Items {
+		_, pieces[i], _ = strings.Cut(item, "\n")
+		if i < len(in.Items)-1 && !strings.HasSuffix(pieces[i], "\n") {
+			ended = false
+		}
 	}
-	return b.String()
+	if ended {
+		return strings.Join(pieces, "")
+	}
+	return parts.Join(pieces)
 }
 
-// legacyHandoverLabel opened each part of a handover from pipefall 0.3 and
-// before.
-const legacyHandoverLabel = "[The transcript of the agent of your charge before you, part "
+// olderLabel reads the label an older handover put on each part, before
+// pipefall dropped labels: a line that opens "[The transcript of ... before
+// you, part K of N]", whatever it named between, as pipefall 0.3's and the
+// hooks before pipefall had it. It gives K.
+func olderLabel(line string) (int, bool) {
+	m := olderLabelPattern.FindStringSubmatch(line)
+	if m == nil {
+		return 0, false
+	}
+	part, _ := strconv.Atoi(m[1])
+	total, _ := strconv.Atoi(m[2])
+	return part, part >= 1 && part <= total
+}
+
+var olderLabelPattern = regexp.MustCompile(`^\[The transcript of [^\]\n]{1,200} before you, part (\d{1,6}) of (\d{1,6})\]`)
 
 // Lines is how many lines the transcript the items make holds.
 func (in Insertion) Lines() int {
@@ -190,6 +212,15 @@ func (h *Hooks) added(a ordered.Value) (Insertion, bool) {
 				used[i] = true
 				kind, part = HookKind(r.command), HookPart(r.command)
 				break
+			}
+		}
+		// A handover made before pipefall dropped labels is known by its
+		// label, whatever hook printed it, and whether or not the log
+		// records the hook at all.
+		if kind == "" {
+			first, _, _ := strings.Cut(item, "\n")
+			if k, ok := olderLabel(first); ok {
+				kind, part = HandoverKind, k
 			}
 		}
 		if kind == "" || (in.Kind != "" && kind != in.Kind) {

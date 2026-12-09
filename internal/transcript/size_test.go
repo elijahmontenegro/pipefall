@@ -59,6 +59,8 @@ func longSession(w *world, compactions, turns, width, long int) string {
 // document, the whole record and the notes, the folder named OUT in them.
 func rendered(t *testing.T, w *world, src string, args ...string) (string, string, string) {
 	t.Helper()
+	// The pointer names when the document was rendered: one minute for all.
+	t.Setenv("PIPEFALL_NOW", "2026-01-01T12:00:00+00:00")
 	out := filepath.Join(w.root, "out-"+strconv.Itoa(len(args))+"-"+strings.Join(args, "_"), "doc.md")
 	code, _, notes := run(append(append([]string{src}, args...), "-o", out)...)
 	if code != 0 {

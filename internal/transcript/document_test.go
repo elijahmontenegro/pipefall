@@ -184,6 +184,32 @@ func TestLastWalksBackThroughAHandover(t *testing.T) {
 	}
 }
 
+// TestLastWalksBackThroughAnOlderLabelledHandover: a handover made before
+// labels were dropped, with no record of the hook that made it, as older logs
+// have it, is a link in the chain all the same.
+func TestLastWalksBackThroughAnOlderLabelledHandover(t *testing.T) {
+	w := newWorld(t)
+	_, dir := w.sessions("repo")
+	sub := filepath.Join(dir, "s0", "subagents")
+	os.MkdirAll(sub, 0o755)
+	first := filepath.Join(sub, "agent-aaaa1111.jsonl")
+	w.log(first, 0, 0, `{"type":"user","uuid":"p1","isSidechain":true,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"build zeta"}}`,
+		`{"type":"assistant","uuid":"p2","parentUuid":"p1","isSidechain":true,"timestamp":"2026-01-01T00:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Zeta built."}]}}`)
+	part := "[The transcript of the planner before you, part 1 of 1]\n# Context for continuing this work\n\nmade up\n\n# Session: build zeta\n- session: `agent-aaaa1111`\n\n[Claude Resuming...]"
+	second := filepath.Join(sub, "agent-bbbb2222.jsonl")
+	w.log(second, 1, 0, `{"type":"attachment","uuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:00:00Z","attachment":{"type":"hook_additional_context","hookEvent":"SubagentStart","content":[`+quote(part)+`]}}`,
+		`{"type":"user","uuid":"q1","parentUuid":"q0","isSidechain":true,"timestamp":"2026-01-02T00:01:00Z","message":{"role":"user","content":"Carry on."}}`,
+		`{"type":"assistant","uuid":"q2","parentUuid":"q1","isSidechain":true,"timestamp":"2026-01-02T00:02:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Continuing theta."}]}}`)
+	out := filepath.Join(w.root, "out") + string(filepath.Separator)
+	if code, _, notes := run(second, "--last", "2", "-o", out); code != 0 {
+		t.Fatalf("exit %d: %s", code, notes)
+	}
+	two, _ := os.ReadFile(filepath.Join(out, "build-zeta_agent-aaaa1111+1_transcript_last-2.md"))
+	if !strings.Contains(string(two), "(agent-aaaa1111)") || !strings.Contains(string(two), "(agent-bbbb2222)") {
+		t.Errorf("--last 2 did not walk back:\n%s", two)
+	}
+}
+
 // compacted writes a made-up main session that compacted times times, each
 // summary several lines long, and gives its log.
 func compacted(w *world, times int) string {

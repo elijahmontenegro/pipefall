@@ -255,3 +255,59 @@ func TestAHandoverLinksToTheLogItWasHanded(t *testing.T) {
 		t.Errorf("a handover: %q %v", found, ok)
 	}
 }
+
+// olderLabelled is a handover's parts as hooks labelled them before pipefall
+// dropped labels, made-up wording of the same shape: each part opens with
+// "[The transcript of ... before you, part K of N]".
+func olderLabelled(pieces ...string) []string {
+	var items []string
+	for k, piece := range pieces {
+		items = append(items, fmt.Sprintf("[The transcript of the planner before you, part %d of %d]\n%s", k+1, len(pieces), piece))
+	}
+	return items
+}
+
+// TestAnOlderLabelledHandoverIsStillKnown: a handover made before labels
+// were dropped is known by its parts' labels, whatever hook printed them, and
+// whether or not the log records the hooks; its parts make the transcript,
+// labels out, as they were cut.
+func TestAnOlderLabelledHandoverIsStillKnown(t *testing.T) {
+	doc := "# Context for continuing this work\n\n- session: `sess-1`\n\U0000276F hi\n[Claude Resuming...]\n"
+	cut := strings.Index(doc, "\U0000276F")
+	for name, items := range map[string][]string{
+		"pieces that end their lines": olderLabelled(doc[:cut], doc[cut:]),
+		"pieces joined by a line end": olderLabelled(doc[:cut-1], doc[cut:]),
+	} {
+		var outs []hookOut
+		for k, item := range items {
+			outs = append(outs, hookOut{fmt.Sprintf(`python "C:/work/hooks/carry.py" --part %d --parts 40`, k+1), item})
+		}
+		records := added("SubagentStart", outs...)
+		for _, which := range [][]string{records, records[len(records)-1:]} {
+			found := readAll(t, which)
+			if len(found) != 1 || found[0].Kind != HandoverKind || fmt.Sprint(found[0].Parts) != "[1 2]" || found[0].Text() != doc {
+				t.Errorf("%s, %d records: %+v", name, len(which), found)
+			}
+		}
+	}
+	nonsense := []string{"[The transcript of the planner before you, part 3 of 2]\n" + doc}
+	if found := readAll(t, added("SubagentStart", hookOut{otherHook, nonsense[0]})); len(found) != 0 {
+		t.Errorf("a label whose numbers make no sense was taken for one: %+v", found)
+	}
+}
+
+// TestTheChainRunsThroughAnOlderLabelledHandover: --last follows a handover
+// made before labels were dropped, though the log records no hook for it.
+func TestTheChainRunsThroughAnOlderLabelledHandover(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	folder := filepath.Join(dir, "projects", "p")
+	os.MkdirAll(folder, 0o755)
+	os.WriteFile(filepath.Join(folder, "sess-1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"hi"}}`+"\n"), 0o644)
+	log := filepath.Join(folder, "sess-2.jsonl")
+	records := added("SubagentStart", hookOut{otherHook, olderLabelled(parts.Join(handedDoc))[0]})
+	os.WriteFile(log, []byte(records[len(records)-1]+"\n"), 0o644)
+	if found, ok := HandedFrom(log); !ok || filepath.Base(found) != "sess-1.jsonl" {
+		t.Errorf("an older labelled handover: %q %v", found, ok)
+	}
+}
