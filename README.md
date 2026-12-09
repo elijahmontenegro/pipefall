@@ -55,7 +55,7 @@ flowchart LR
    ---
    ```
 
-   Pipefall adds a new charge to its hooks when a session starts, so start one.
+   Pipefall picks up a new charge when a session starts, so start a new session.
 
 3. That's all. When a builder's context window fills and you start another
    builder, it picks up where the last one left off. Claude checks each start for
@@ -97,8 +97,10 @@ subagent is fine.
 ## What does the next agent see?
 
 A new agent of a charge gets its handover before its first word: the transcript
-itself, nothing added. Claude Code takes it in parts and joins them back into
-one. The end of a made-up one:
+itself, under one line Claude Code puts in front of any hook's text
+("SubagentStart hook additional context:"). Pipefall adds nothing. Claude Code
+takes the transcript in parts and joins them back into one. The end of a made-up
+one:
 
 ```text
 ❯ Next step: the exported file should be named after the recipe.
@@ -112,8 +114,9 @@ one. The end of a made-up one:
 ```
 
 In a transcript, `❯` is a message to the agent, `●` the agent's words, and `⎿` a
-call and what it returned. The transcript opens by saying how to read the rest,
-and where its whole record is.
+call and what it returned. `[Claude Resuming...]` is the transcript's last line:
+where the record ends and the new agent takes over. The transcript opens by
+saying how to read the rest, and where its whole record is.
 
 ## Why a transcript and not a summary?
 
@@ -219,7 +222,9 @@ Subagents are skipped (a charge's agents get their handover instead), and so are
 
 ## How big is a handover?
 
-About 2,000 lines at most, set by the transcript itself: a restore's too.
+About 2,000 lines at most, and so is a restore. The transcript sets its own
+size: past about 2,000 lines it leaves out the oldest compaction summaries
+first, and says so where it does.
 
 ## How does pipefall update?
 

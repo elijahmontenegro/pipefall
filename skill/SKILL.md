@@ -56,8 +56,9 @@ window is an ordinary subagent's.
    printed.
 3. `pipefall-sessions: N` in the definition renders N sessions instead of 3.
    The transcript is about 2,000 lines at most, as a restore's is, and the
-   handover is all of it: the transcript itself, nothing added, in parts that
-   Claude Code joins back into one.
+   handover is all of it: the transcript itself, in parts that Claude Code joins
+   back into one, under its own heading line ("SubagentStart hook additional
+   context:"). Pipefall adds nothing.
 4. Claude Code takes up a new or changed subagent definition within the session.
    Pipefall's hook runs only for the charges it names, and names a new one at the
    next session's start, or when `"${PIPEFALL}" next <charge>` runs. So run `next`
@@ -118,7 +119,7 @@ PowerShell, start each with `& `.
 
 ## Where things are
 
-- Handovers as rendered, part markers, `errors.log` and `did-not-fit.txt`: pipefall's state
+- Handovers as rendered, part markers and `errors.log`: pipefall's state
   folder, `${PIPEFALL_STATE}`, one folder per project.
 - To stop pipefall for one project: `claude plugin disable pipefall@pipefall --scope local`,
   or, where the plugin isn't installed, `"enabledPlugins": { "pipefall@pipefall": false }`
