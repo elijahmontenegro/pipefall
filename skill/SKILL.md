@@ -55,7 +55,8 @@ window is an ordinary subagent's.
    words: the transcript keeps its words and its failed calls, not what its tools
    printed.
 3. `pipefall-sessions: N` in the definition renders N sessions instead of 3.
-   The handover is sized to about a quarter of what the agent before held when
+   The transcript is about 3,000 lines at most, as a restore's is. The handover
+   is the smaller of that and about a quarter of what the agent before held when
    it stopped, as its last reply's usage says, or of 200,000 tokens if it held
    less: the first part, then as many of the newest as fit.
    `pipefall-share: 0.4` in the definition takes another share, above 0 and at

@@ -62,7 +62,7 @@ func TestNextSaysWhatWillNotFit(t *testing.T) {
 	folder, _ := charge.Renderings(p.Folder, charge.DataRoot(""))
 	stem, _ := charge.RenderingStem(log, 3)
 	k := parts.Fit(pieces, parts.Count, parts.Floor/4*parts.CharsPerToken, parts.Label, filepath.Join(folder, stem+".md"))
-	want := fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 5002", k, n, n-k+1)
+	want := fmt.Sprintf("parts: %d of %d go in (2 to %d, the oldest after the first, are left out), lines: 3002", k, n, n-k+1)
 	if code != 0 || k >= n || !strings.Contains(out, want) {
 		t.Errorf("exit %d, %d pieces:\n%s", code, n, out)
 	}

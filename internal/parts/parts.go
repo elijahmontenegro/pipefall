@@ -19,8 +19,10 @@ import (
 
 const (
 	// Count is how many parts a handover has room for: one hook entry each,
-	// as many as a restore's (about 144,000 tokens). Only a charge's agent
-	// starts run them, so the ceiling costs nothing elsewhere.
+	// as many as a restore's. That is room for a transcript of about 3,000
+	// lines (the renderer's cap) to go in whole, its lines averaging up to
+	// about 190 UTF-16 units; real handovers run about 90 to 130. Only a
+	// charge's agent starts run them, so the room costs nothing elsewhere.
 	Count = 64
 
 	// Cap is how much of one hook's additionalContext Claude Code inserts

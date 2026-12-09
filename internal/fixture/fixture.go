@@ -329,11 +329,11 @@ func Line(shape, logName string, n int) string {
 	return fmt.Sprintf("%s %05d", shape, n)
 }
 
-// Transcript renders as charge.Transcript does, `<log> --last N --cap 0 -o
-// <file>` (a handover's, uncapped for its budget to size) or `<log> -o
-// <folder>/` (a restore's): the stand-in while PIPEFALL_TEST_STANDIN is 1,
-// else pipefall's own renderer. The stand-in takes no other arguments, so a
-// handover rendered any other way fails its tests.
+// Transcript renders as charge.Transcript does, `<log> --last N --cap C -o
+// <file>` (a handover's) or `<log> -o <folder>/` (a restore's): the stand-in
+// while PIPEFALL_TEST_STANDIN is 1, else pipefall's own renderer. The
+// stand-in takes no other arguments, so a handover rendered any other way
+// fails its tests.
 func Transcript(args ...string) (transcript.Written, error) {
 	if os.Getenv("PIPEFALL_TEST_STANDIN") != "1" {
 		return transcript.Render(args...)
@@ -344,24 +344,29 @@ func Transcript(args ...string) (transcript.Written, error) {
 	switch {
 	case len(args) == 3 && args[1] == "-o":
 		return standInFolder(args[0], args[2])
-	case len(args) == 7 && args[1] == "--last" && args[3] == "--cap" && args[4] == "0" && args[5] == "-o":
-		return standInFile(args[0], args[2], args[6])
+	case len(args) == 7 && args[1] == "--last" && args[3] == "--cap" && args[5] == "-o":
+		return standInFile(args[0], args[2], args[4], args[6])
 	}
 	return transcript.Written{}, fmt.Errorf("the stand-in does not take %q", args)
 }
 
 // standInFile is a handover's render: it writes a document of
-// PIPEFALL_TEST_LINES lines named for the log, with Windows line ends, and
-// counts its runs in runs.txt beside it.
-func standInFile(log, last, out string) (transcript.Written, error) {
+// PIPEFALL_TEST_LINES lines named for the log, the newest cap of them when it
+// caps (a cap leaves out what is older, never the newest), with Windows line
+// ends, and counts its runs in runs.txt beside it.
+func standInFile(log, last, cap, out string) (transcript.Written, error) {
 	logName := filepath.Base(log)
-	if err := count(filepath.Join(filepath.Dir(out), "runs.txt"), fmt.Sprintf("%s last=%s", logName, last)); err != nil {
+	if err := count(filepath.Join(filepath.Dir(out), "runs.txt"), fmt.Sprintf("%s last=%s cap=%s", logName, last, cap)); err != nil {
 		return transcript.Written{}, err
 	}
 	lines, _ := strconv.Atoi(os.Getenv("PIPEFALL_TEST_LINES"))
 	shape := os.Getenv("PIPEFALL_TEST_LINE")
 	all := []string{fmt.Sprintf("# Context for continuing this work (%s)", logName)}
-	for n := range lines {
+	first := 0
+	if n, err := strconv.Atoi(cap); err == nil && n > 0 && lines > n {
+		first = lines - n
+	}
+	for n := first; n < lines; n++ {
 		all = append(all, Line(shape, logName, n))
 	}
 	all = append(all, "[Claude Resuming...]")

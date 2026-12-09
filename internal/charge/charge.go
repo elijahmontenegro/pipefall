@@ -23,6 +23,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/targs"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
@@ -39,6 +40,11 @@ const Sessions = 3
 // not say: a quarter, as a restore takes of what a session held before it
 // compacted.
 const Share = 0.25
+
+// Lines is the cap on a handover's lines: the renderer's own default, about
+// 3,000, as a restore has it. Transcripts much longer fill a context window
+// fast. The budget may then leave out more, never add.
+const Lines = targs.DefaultAround
 
 // Wait is how long a part waits for the rendering, or for the part before it.
 const Wait = 240 * time.Second
@@ -426,12 +432,11 @@ func ReadPlaced(path string) (string, error) {
 	}
 }
 
-// renderInto renders the log, and puts the rendering in place once it is
-// whole. It renders with no cap on its lines: the budget sizes what goes in
-// (Budget.Count), so a large window with a large share can take more than the
-// renderer's default would leave.
+// renderInto renders the log with the renderer's cap (Lines), and puts the
+// rendering in place once it is whole. The budget then fits what goes in
+// (Budget.Count): a handover is the smaller of the two.
 func renderInto(log string, sessions int, rendering, done string) error {
-	if _, err := Transcript(log, "--last", fmt.Sprint(sessions), "--cap", "0", "-o", rendering); err != nil {
+	if _, err := Transcript(log, "--last", fmt.Sprint(sessions), "--cap", fmt.Sprint(Lines), "-o", rendering); err != nil {
 		return err
 	}
 	return os.Rename(rendering, done)

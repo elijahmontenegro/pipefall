@@ -130,7 +130,7 @@ func TestRenderOnceForEveryoneWhoAsks(t *testing.T) {
 			t.Fatal("the renderings differ, or were not read as text")
 		}
 	}
-	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3"}) {
+	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=3000"}) {
 		t.Errorf("renders: %v", got)
 	}
 	stem, _ := RenderingStem(log, 3)

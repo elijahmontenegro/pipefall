@@ -111,6 +111,7 @@ func TestCheckFindsTheProjectThroughALink(t *testing.T) {
 
 func TestCheckSeesTheFirstAndNewestOfAHandoverThatDidNotFit(t *testing.T) {
 	p := fixture.New(t, 8000)
+	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a long line, ", 16)) // 3,000 of them need more than 64 parts
 	p.Setenv()
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour, fixture.Usage(800000))
