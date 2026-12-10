@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,5 +172,40 @@ func TestTwoRestoresOfOneBuildAreTheSameAndItsPartsGoIn(t *testing.T) {
 	if !same || !strings.Contains(report, "document: same") || !strings.Contains(report, "whole record: same") ||
 		!strings.Contains(report, "joined the document exactly true, in order true, in ") {
 		t.Errorf("%s", report)
+	}
+}
+
+// TestTheModuleIsThisPackagesInput: this package's tests build pipefall from
+// the whole module with go build, in a process Go's test cache doesn't
+// watch, so the cache would keep their result when a file of pipefall
+// changed. Go's cache knows a file a test opens by its size and its time:
+// opening every file of the module here makes each one an input of the
+// result. Hidden folders and the builds in dist/ are no input.
+func TestTheModuleIsThisPackagesInput(t *testing.T) {
+	root := filepath.Join("..", "..")
+	opened := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != root && strings.HasPrefix(name, ".") && name != ".claude-plugin" && name != ".github" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, ".") || filepath.Base(filepath.Dir(path)) == "dist" && name != "pipefall" {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		opened++
+		return f.Close()
+	})
+	if err != nil || opened < 100 {
+		t.Fatalf("opened %d files of the module: %v", opened, err)
 	}
 }

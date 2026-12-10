@@ -14,10 +14,15 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/standing"
 )
 
+// TestMain also leaves the machine's managed settings out: what an
+// organisation set on the machine the tests run on is no input of theirs, and
+// one Go's test cache couldn't see.
 func TestMain(m *testing.M) {
 	charge.Transcript = fixture.Transcript
+	standing.ManagedFiles = func() []string { return nil }
 	os.Exit(m.Run())
 }
 

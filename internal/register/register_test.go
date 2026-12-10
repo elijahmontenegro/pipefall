@@ -487,6 +487,9 @@ func TestInstalledForOneProjectTheOwnCopyStaysButActsOnlyThere(t *testing.T) {
 // under a lock on the person's hooks only an organisation's managed entries
 // do the work; disableAllHooks in managed settings stops even those.
 func TestTheVerdictFollowsWhichHooksRun(t *testing.T) {
+	// A scratch Claude folder: the verdict reads pipefall's install record,
+	// and this machine's own is no input of the test.
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, c := range []struct {
 		name    string
 		r       standing.Records

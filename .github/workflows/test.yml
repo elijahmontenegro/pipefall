@@ -1,17 +1,82 @@
-# The tests, on a native runner of each platform pipefall is built for.
+# The tests, on a native runner of each platform pipefall is built for, run
+# for what changed and nothing else:
+#   - a push to main, or a pull request: what changed since the last commit
+#     whose tests passed (tools/ci changes). Code: every platform, from Go's
+#     cache of earlier runs, so only the packages whose code or inputs
+#     changed test again; the order's tests repeated where what decides the
+#     order changed. Only words: the docs tests, on one Linux runner.
+#     Nothing: nothing. A newer push to the same branch cancels a run.
+#   - every week, and when a release calls it: everything, fresh, with no
+#     cache of an earlier run's builds or results.
+#   - when asked (workflow_dispatch): everything, fresh if asked so.
 name: test
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: Test everything from scratch, with no cache of an earlier run's builds or results
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      fresh:
+        description: Test everything from scratch, with no cache of an earlier run's builds or results
+        type: boolean
+        default: true
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
 
+# A newer push to a branch, or to a pull request, supersedes the run before
+# it. A fresh run (a weekly or a release's) or one asked for is never
+# cancelled, nor cancels.
+concurrency:
+  group: test-${{ github.ref }}${{ (inputs.fresh || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    name: what changed since the tests last passed
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+      wording: ${{ steps.changes.outputs.wording }}
+      order: ${{ steps.changes.outputs.order }}
+      fresh: ${{ steps.changes.outputs.fresh }}
+    steps:
+      # Every commit and tree, no file's content: what git needs to compare
+      # two commits' files by name.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: What this run has to test
+        id: changes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FRESH: ${{ inputs.fresh }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: go run ./tools/ci changes >> "$GITHUB_OUTPUT"
+
   test:
     name: test (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -31,13 +96,41 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Its own cache needs a go.sum, which pipefall, with no dependency, has
+      # none of; Go's cache is kept below.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: The runner is the platform it is named for
         shell: bash
         run: test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.platform }}"
+
+      - name: Where Go keeps its build and test cache
+        id: go
+        shell: bash
+        run: |
+          echo "cache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "version=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+
+      # Go's build and test cache: each run starts from the newest of its
+      # system, machine and Go release, and keeps its own. A fresh run has
+      # none, and keeps none.
+      - name: Go's cache from earlier runs
+        if: needs.changes.outputs.fresh != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.version }}-${{ github.run_id }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.version }}-
+
+      # Go's test cache knows a file a test opens by its size and its time,
+      # and the checkout made every file new: each gets the time its content
+      # gives, so a file that didn't change is known as one.
+      - name: Every file's time from its content
+        if: needs.changes.outputs.fresh != 'true'
+        run: go run ./tools/ci stamp
 
       - name: gofmt
         shell: bash
@@ -57,7 +150,10 @@ jobs:
       # Every part of a handover, and of a restore, started at once in random
       # order, must go in in order; and without the wait they must not. A part
       # missing, or one of two registrations' parts, must not break the order.
+      # Repeated runs are never cached; they run where what decides the order
+      # changed (tools/ci), and in every fresh run.
       - name: Every part started at once finishes in order, three times over
+        if: needs.changes.outputs.order == 'true'
         run: go test -count=3 -run "TestThePreviousAgentGoesInWholeInOrder|TestTakingTheWaitOutBreaksTheOrder|TestAPartThat|TestOneRegistrationDoesTheWork|TestPrepareThenEveryPartInOrder" ./internal/handover ./internal/restore
 
       - name: The launcher under sh
@@ -85,3 +181,20 @@ jobs:
           CLAUDE_CONFIG_DIR="$scratch/claude" CLAUDE_PLUGIN_DATA="$scratch/data" \
             ./dist/pipefall handover --part 1 --parts 40 < "$scratch/event.json" > "$scratch/out"
           test ! -s "$scratch/out"
+
+  # Only words changed: what reads them, on one Linux runner.
+  wording:
+    name: the docs
+    needs: changes
+    if: needs.changes.outputs.code != 'true' && needs.changes.outputs.wording == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: The docs tests
+        run: go test -run "^(TestTheDocumentedCommandsParse|TestEveryOptionIsDocumented|TestNoOutsideRendererIsDocumented|TestTheToolsCONTRIBUTINGNamesAreThere|TestTheDocsLinksAreThere|TestChargeHasOneSenseDefinedBeforeUse)$" .
+      - name: The plugin branch's README
+        run: go test -run "^TestAReleaseAsTheWorkflowMakesIt$" ./tools/releases

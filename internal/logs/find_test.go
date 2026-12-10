@@ -204,6 +204,7 @@ func TestAPathIsTakenAsItIs(t *testing.T) {
 
 func TestNoProjectsFolderFindsNothing(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("CLAUDE_EXPORTS", t.TempDir()) // never a person's own exports
 	if logs := FindSessions("", true); logs != nil {
 		t.Errorf("found %v", logs)
 	}

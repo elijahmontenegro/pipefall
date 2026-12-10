@@ -1,4 +1,7 @@
 # On a tag v<version>, the release:
+#   - the tests on all six platforms, on the tagged commit, fresh: the test
+#     workflow, called with fresh, with no cache of an earlier run's builds
+#     or results. Nothing is built or published unless they pass;
 #   - the six binaries, built reproducibly on three kinds of host that must
 #     agree byte for byte;
 #   - the release index, RELEASES, with this release added, signed with the
@@ -29,8 +32,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The test workflow itself, so that a release is tested as every change
+  # is, and from scratch: a run of it before the tag can't stand in, as it
+  # may have taken results from Go's cache.
+  test:
+    name: the tests, fresh
+    uses: ./.github/workflows/test.yml
+    with:
+      fresh: true
+    # What the test workflow's jobs ask for: it can't be given more.
+    permissions:
+      contents: read
+      actions: read
+
+  refuse:
+    name: no release unless the tests pass
+    needs: test
+    if: ${{ always() && needs.test.result != 'success' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Say so
+        shell: bash
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          echo "::error::The tests did not pass on all six platforms at $GITHUB_SHA (their result: $RESULT), so nothing is built, signed or published. Fix them, then tag a new commit."
+          exit 1
+
   build:
     name: build on ${{ matrix.runner }}
+    needs: test
     strategy:
       matrix:
         runner: [ubuntu-26.04, macos-26, windows-2025]

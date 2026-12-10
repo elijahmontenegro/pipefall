@@ -14,6 +14,21 @@ import (
 
 // Each of these cases is a bug that once shipped, on made-up logs.
 
+// TestMain points the claude.ai exports at an empty folder: a render that
+// looks for a log a transcript names looks among them too, and a person's
+// own exports are no input of these tests, nor one Go's test cache could see.
+func TestMain(m *testing.M) {
+	exports, err := os.MkdirTemp("", "pipefall-render-exports-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv("CLAUDE_EXPORTS", exports)
+	code := m.Run()
+	os.RemoveAll(exports)
+	os.Exit(code)
+}
+
 const nl = "\n"
 
 // prose is long and varied, so that the paste rules sample many shingles.

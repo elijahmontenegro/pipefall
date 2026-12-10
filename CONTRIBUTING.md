@@ -45,6 +45,41 @@ from when it sees each part end: on a busy machine it learns of the ends out of
 order, and a wall clock can step back. The notes say which part each followed,
 in the order they were written.
 
+## What CI runs, and when
+
+CI is for two things: to prove a release on all six platforms, from scratch;
+and, during work, to tell whether a change broke something, above all where a
+developer's machine can't run it, on macOS and on Arm. It never runs to answer
+a question already answered.
+
+- **A push to `main`, or a pull request.** `tools/ci changes` compares the
+  commit with the last one on its branch whose tests passed (a pull request:
+  with its base). A push of several commits is compared whole, and so is one
+  whose run a newer push cancelled. A newer push cancels the run before it.
+  - **Code changed:** the tests on all six platforms, from Go's build and test
+    cache of the runs before (by system, machine and Go release), so only the
+    packages whose code or inputs changed test again. The order's tests repeat
+    three times only where what decides the order changed: `internal/parts`,
+    `handover`, `restore`, `standing`, `proc`, `fixture`, `go.mod` or the test
+    workflow.
+  - **Only words changed** (`*.md`, `docs/`, `skill/`, `templates/`): the docs
+    tests and the plugin branch's README test, on one Linux runner.
+  - **Nothing tested changed:** nothing.
+- **Every Monday:** everything on all six platforms, fresh, with no cache, so a
+  change in the runners themselves shows.
+- **A release** calls the test workflow fresh on the tagged commit, and goes on
+  only if all six platforms pass.
+- **By hand** (`workflow_dispatch`): everything, fresh if asked.
+
+Go's test cache keeps a result while the test binary, its flags, the
+environment variables it read and the files it opened inside the module are
+unchanged; it knows a file by its size and time. So `tools/ci stamp` gives each
+file the time its content gives, since a checkout makes every file new. Go
+can't see what a child process reads: `tools/build` and `tools/compare` build
+pipefall with `go build`, so each opens every file of the module in
+`TestTheModuleIsThisPackagesInput`, making them its inputs. A new test that
+depends on something else Go can't see must do the same, or say so here.
+
 ## How the hooks are laid out
 
 The plugin's `hooks/hooks.json` holds one entry: the upkeep, at a session's
@@ -145,7 +180,8 @@ go run ./tools/compare restore -a HEAD -pick 3
 ## Releasing
 
 A release is a tag, `v` and the version in `.claude-plugin/plugin.json`, on a
-clean commit. The release workflow builds the six binaries on Linux, macOS and
+clean commit. The release workflow runs the tests on all six platforms, fresh,
+and goes on only if they pass. It builds the six binaries on Linux, macOS and
 Windows, and goes on only if all three built the same bytes. Then it:
 
 1. adds the release to the index, `RELEASES`, and signs it with the release key;
@@ -176,8 +212,8 @@ make two releases into a scratch repository.
 | `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its one hook, and the launcher it runs |
 | `skill/`, `templates/`, `docs/` | The skills pipefall installs, and what they carry |
 | `install.sh`, `install.ps1` | The one-line installers |
-| `.github/workflows/` | The tests on every push, and the release on every tag |
-| `tools/` | `build`, `hooksjson`, `releases` (the signed release index, and a release made from a build) and `compare` |
+| `.github/workflows/` | The tests, run for what changed, and the release on every tag |
+| `tools/` | `build`, `hooksjson`, `releases` (the signed release index, and a release made from a build), `compare`, and `ci` (what a CI run has to test, and the files' times) |
 
 The skills pipefall installs are `skill/SKILL.md` (with `templates/charge.md` and
 `docs/case-study.md`) and `skill/transcript/SKILL.md` (with `docs/transcript.md`),

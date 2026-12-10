@@ -391,3 +391,56 @@ func TestTheWorkflowRunsTheToolAsItIs(t *testing.T) {
 		}
 	}
 }
+
+// job is a workflow's job's lines, as far as they are indented under it.
+func job(workflow, name string) string {
+	_, rest, ok := strings.Cut(workflow, "\n  "+name+":\n")
+	if !ok {
+		return ""
+	}
+	var lines []string
+	for _, line := range strings.Split(rest, "\n") {
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "   ") {
+			break
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// TestAReleaseWaitsForTheTestsFresh: nothing is built, signed or published
+// unless the test workflow, called on the tagged commit from scratch, passes
+// on all six platforms; otherwise a job says so and fails.
+func TestAReleaseWaitsForTheTestsFresh(t *testing.T) {
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(data), "\r\n", "\n")
+	}
+	release, tests := read("release.yml"), read("test.yml")
+	_, jobs, _ := strings.Cut(release, "\njobs:\n")
+	jobs = "\n" + jobs
+	for name, want := range map[string][]string{
+		"test":    {"uses: ./.github/workflows/test.yml\n", "with:\n      fresh: true\n", "actions: read\n"},
+		"refuse":  {"needs: test\n", "if: ${{ always() && needs.test.result != 'success' }}\n", "::error::", "exit 1"},
+		"build":   {"needs: test\n"},
+		"agree":   {"needs: build\n"},
+		"publish": {"needs: agree\n"},
+	} {
+		j := job(jobs, name)
+		if j == "" {
+			t.Errorf("release.yml has no job %s", name)
+		}
+		for _, w := range want {
+			if !strings.Contains(j, w) {
+				t.Errorf("release.yml's job %s has no %q", name, w)
+			}
+		}
+	}
+	// What it calls is the test workflow on every platform, fresh when asked.
+	if !strings.Contains(tests, "  workflow_call:\n    inputs:\n      fresh:\n") || !strings.Contains(tests, "FRESH: ${{ inputs.fresh }}") {
+		t.Error("test.yml can't be called to test fresh")
+	}
+}
