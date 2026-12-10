@@ -18,8 +18,10 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/printed"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
@@ -269,6 +271,15 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 	}
 	if left := append(leftBehind(t, p, "*.pid"), leftBehind(t, p, "*.lock")...); len(left) > 0 {
 		t.Errorf("markers left behind: %v", left)
+	}
+	// Each part noted what it printed, for pipefall to know its own texts
+	// whatever Claude Code records of the hooks.
+	p.Setenv()
+	var book printed.Book
+	for part, text := range texts {
+		if found, ok := book.Find([]string{"new"}, "SubagentStart", text); !ok || found.Part != part || found.Kind != logs.HandoverKind || found.Parts != parts.Count {
+			t.Errorf("part %d: pipefall's record has %+v, %v", part, found, ok)
+		}
 	}
 }
 

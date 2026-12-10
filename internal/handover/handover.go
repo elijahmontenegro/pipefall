@@ -45,6 +45,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/printed"
 	"github.com/elijahmontenegro/pipefall/internal/sent"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
 	"github.com/elijahmontenegro/pipefall/internal/text"
@@ -62,6 +63,7 @@ var (
 type hook struct {
 	stdout        io.Writer
 	part          int
+	parts         int // the hook's entries
 	agentID       string
 	isCharge      bool
 	projectFolder string
@@ -92,7 +94,7 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		h.fail(err)
 		return
 	}
-	h.part = part
+	h.part, h.parts = part, count
 	data, err := io.ReadAll(stdin)
 	if err != nil {
 		h.fail(err)
@@ -219,11 +221,15 @@ func flags(args []string) (part, count int, err error) {
 }
 
 // say returns the part's context to Claude Code as JSON, every character
-// outside printable ASCII escaped (QuoteJSON).
+// outside printable ASCII escaped (QuoteJSON), and notes it in pipefall's
+// record of what it printed into the agent (package printed).
 func (h *hook) say(context string) {
 	fmt.Fprintf(h.stdout, `{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": %s}}`,
 		text.QuoteJSON(context))
 	h.said = true
+	if err := printed.Note(h.agentID, printed.Print{Kind: logs.HandoverKind, Event: "SubagentStart", Part: h.part, Parts: h.parts}, context); err != nil {
+		h.log(err)
+	}
 }
 
 // fail records what went wrong, and, for a charge's first part, says in one

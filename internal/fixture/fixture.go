@@ -365,6 +365,25 @@ func Hooked(event, value string, commands, texts []string) []map[string]any {
 			"toolUseID": event, "hookEvent": event}})
 }
 
+// Labelled is records as some interactive sessions write them: each
+// hook_success's command reads "command hook N", N counting those records
+// in order, and every record names the session it is of, and the agent when
+// agent is given (its bare id, as Claude Code writes it).
+func Labelled(records []map[string]any, agent, session string) []map[string]any {
+	n := 0
+	for _, r := range records {
+		if agent != "" {
+			r["agentId"] = agent
+		}
+		r["sessionId"] = session
+		if a, ok := r["attachment"].(map[string]any); ok && a["type"] == "hook_success" {
+			n++
+			a["command"] = fmt.Sprintf("command hook %d", n)
+		}
+	}
+	return records
+}
+
 // Handed is a handover's parts as Claude Code records them, from parts given
 // in the order they went in, numbered from 1, of count entries.
 func Handed(agentType string, count int, texts ...string) []map[string]any {

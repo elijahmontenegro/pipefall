@@ -18,7 +18,9 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/printed"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
@@ -336,6 +338,15 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	}
 	if left := leftBehind(t, p, "*.pid", "*.lock", "*.late", "*.tmp"); len(left) > 0 {
 		t.Errorf("left behind: %v", left)
+	}
+	// Each part noted what it printed into the session, for pipefall to know
+	// its own texts whatever Claude Code records of the hooks.
+	p.Setenv()
+	var book printed.Book
+	for part, text := range texts {
+		if found, ok := book.Find([]string{sessionID}, "SessionStart", text); !ok || found.Part != part || found.Kind != logs.RestoreKind || found.Parts < len(pieces) {
+			t.Errorf("part %d: pipefall's record has %+v, %v", part, found, ok)
+		}
 	}
 
 	// A part that starts once the restore is done adds nothing, and renders

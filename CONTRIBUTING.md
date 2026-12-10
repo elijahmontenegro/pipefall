@@ -93,10 +93,17 @@ byte. Each part finishes only after the one before it. The transcript tool keeps
 a transcript within the parts there are entries for (`--parts`), breaking a
 line too long for one.
 
-A later transcript knows what pipefall put in by Claude Code's record of the
-hook that printed it, never by its words: a `hook_success` record before the
+A later transcript knows what pipefall put in by where it came from, never by a
+person's words (`logs.Hooks`). First by pipefall's own record: each part notes
+a fingerprint of the exact text it printed, with the agent or session and the
+event (`internal/printed`, kept 90 days). Then by Claude Code's record of the
+hook that printed it: a `hook_success` record before the
 `hook_additional_context`, with the hook's event, its command and what it
-printed. `pipefall check` compares what the model was sent, from Claude Code's
+printed. Some interactive sessions, since Claude Code 2.1.330, record only
+`command hook N` for some hooks; where the command isn't recorded and
+pipefall's record has no note, a text is pipefall's by how it opens: the
+transcript's preamble, with the texts after it continuing it. `pipefall check`
+compares what the model was sent, from Claude Code's
 record of the request (`api-request-blob`), with the transcript byte for byte,
 and falls back to joining the parts itself where a log keeps no such record. It
 and the next session's upkeep also read the join Claude Code used there; if it

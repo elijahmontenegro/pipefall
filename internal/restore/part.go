@@ -28,7 +28,7 @@ func (r *run) insertPart(args []string, stdin io.Reader) {
 		r.fail(err)
 		return
 	}
-	r.part = part
+	r.part, r.parts = part, count
 	in, err := readInput(stdin)
 	if err != nil {
 		r.fail(err)

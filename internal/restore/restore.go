@@ -41,7 +41,9 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/health"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/printed"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
@@ -124,6 +126,7 @@ type run struct {
 	started    time.Time
 	what       string // what errors.log calls this run
 	part       int    // the part this run returns, or 0 for prepare
+	parts      int    // the hook's entries
 	session    string
 	sessionLog string
 	project    string // the project's folder of sessions
@@ -234,11 +237,15 @@ func (r *run) begin(in input, event string) bool {
 }
 
 // say returns the part's context to Claude Code, every character outside
-// ASCII escaped, and nothing for the person to see.
+// ASCII escaped, and nothing for the person to see, and notes it in
+// pipefall's record of what it printed into the session (package printed).
 func (r *run) say(context string) {
 	fmt.Fprintf(r.stdout, `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": %s}}`,
 		text.QuoteJSON(context))
 	r.said = true
+	if err := printed.Note(r.session, printed.Print{Kind: logs.RestoreKind, Event: "SessionStart", Part: r.part, Parts: r.parts}, context); err != nil {
+		r.note(err)
+	}
 }
 
 // fail records what went wrong and, when a restore is due, has the first part

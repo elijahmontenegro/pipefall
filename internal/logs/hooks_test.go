@@ -129,10 +129,11 @@ func TestPipefallsInsertionIsKnownByTheHookThatMadeIt(t *testing.T) {
 	if found := readAll(t, added("SubagentStart", pieceOf(otherHook+" %d", handedDoc...)...)); len(found) != 0 {
 		t.Errorf("another hook's transcript was taken for pipefall's: %+v", found)
 	}
-	// With no record of the hooks that printed, nothing is known.
+	// With no record of the hooks that printed, it is known by how it opens:
+	// the transcript's preamble, the items after continuing it.
 	records := added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...)
-	if found := readAll(t, records[len(records)-1:]); len(found) != 0 {
-		t.Error("an added context with no hook records was taken for pipefall's")
+	if found := readAll(t, records[len(records)-1:]); len(found) != 1 || fmt.Sprint(found[0].Parts) != "[1 2 3]" || found[0].Text() != joined {
+		t.Errorf("an added context with no hook records, opening as a transcript: %+v", found)
 	}
 	// A hook of another event is not one of this event's.
 	other := added("SessionStart", pieceOf(restoreCommand, handedDoc...)...)
@@ -262,19 +263,24 @@ func TestAHandoverLinksToTheLogItWasHanded(t *testing.T) {
 	}
 	paste := `{"type":"user","message":{"role":"user","content":` + quote(parts.Join(handedDoc)) + `}}`
 	for name, records := range map[string][]string{
-		"a restore":                   added("SessionStart", pieceOf(restoreCommand, handedDoc...)...),
-		"a person's paste":            {paste},
-		"another hook's transcript":   added("SubagentStart", hookOut{otherHook, parts.Join(handedDoc)}),
-		"a handover with no hook run": added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...)[3:],
+		"a restore":                 added("SessionStart", pieceOf(restoreCommand, handedDoc...)...),
+		"a person's paste":          {paste},
+		"another hook's transcript": added("SubagentStart", hookOut{otherHook, parts.Join(handedDoc)}),
 	} {
 		write(records)
 		if found, ok := HandedFrom(log); ok {
 			t.Errorf("%s was followed as a handover to %s", name, found)
 		}
 	}
-	write(added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...))
-	if found, ok := HandedFrom(log); !ok || filepath.Base(found) != "sess-1.jsonl" {
-		t.Errorf("a handover: %q %v", found, ok)
+	for name, records := range map[string][]string{
+		"a handover":                          added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...),
+		"a handover with no hook run":         added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...)[3:],
+		"a handover whose hooks are labelled": labelled(t, added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...), "agent-x", "s-x"),
+	} {
+		write(records)
+		if found, ok := HandedFrom(log); !ok || filepath.Base(found) != "sess-1.jsonl" {
+			t.Errorf("%s: %q %v", name, found, ok)
+		}
 	}
 }
 

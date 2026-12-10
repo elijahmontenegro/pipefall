@@ -11,6 +11,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/printed"
 	"github.com/elijahmontenegro/pipefall/internal/sent"
 )
 
@@ -127,6 +128,41 @@ func TestARestoresMissingPartsAreTold(t *testing.T) {
 	fixture.WriteLog(t, log, append(before, fixture.Hooked("SessionStart", "compact", commands, texts)...)...)
 	if line := Line(checked(time.Now())); line != "pipefall: the restore of session 0a1b2c3d went in with parts 2 and 5 missing (`pipefall check --restore 0a1b2c3d`)." {
 		t.Errorf("%q", line)
+	}
+}
+
+// TestALabelledInsertionIsToldNothing: where Claude Code records each hook's
+// command as "command hook N", a handover and a restore that went in whole
+// are known by pipefall's record of what its parts printed (their pieces
+// don't open as a transcript, so nothing else could know them), and nothing
+// is told, though the notes have settled.
+func TestALabelledInsertionIsToldNothing(t *testing.T) {
+	p, path, pieces := made(t, 4)
+	const sid = "0a1b2c3d-0000-4000-8000-000000000008"
+	for k, piece := range pieces {
+		for _, n := range []struct{ name, kind, event string }{{"quiet", logs.HandoverKind, "SubagentStart"}, {sid, logs.RestoreKind, "SessionStart"}} {
+			if err := printed.Note(n.name, printed.Print{Kind: n.kind, Event: n.event, Part: k + 1, Parts: parts.Count}, piece); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	noteHandover(t, p, "quiet", path, 0)
+	p.Agent("quiet", "builder", true, nil, 0, fixture.Labelled(handed(pieces, 1, 2, 3, 4), "quiet", "session-1")...)
+	log := filepath.Join(p.Folder, sid+".jsonl")
+	before := []map[string]any{{"type": "user", "message": map[string]any{"role": "user", "content": "a question"}}}
+	fixture.WriteLog(t, log, before...)
+	info, _ := os.Stat(log)
+	if err := Note(Noted{Kind: logs.RestoreKind, Name: "0a1b2c3d", Key: "0a1b2c3d-8", Log: log, Offset: info.Size(), Transcript: path}); err != nil {
+		t.Fatal(err)
+	}
+	var commands []string
+	for n := range pieces {
+		commands = append(commands, fixture.RestoreCommand(n+1, parts.Count))
+	}
+	restored := fixture.Labelled(fixture.Hooked("SessionStart", "compact", commands, pieces), "", sid)
+	fixture.WriteLog(t, log, append(append(before, restored...), before...)...)
+	if found := checked(time.Now().Add(Settle)); len(found) != 0 || Pending() {
+		t.Errorf("told %q, a note left: %v", Line(found), Pending())
 	}
 }
 

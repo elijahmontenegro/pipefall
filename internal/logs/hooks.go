@@ -8,18 +8,32 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/printed"
 )
 
-// What pipefall's hooks put into a session is known by the hook that put it
-// there, as Claude Code records it, never by what it says: a transcript says
-// nothing about itself, and a person may paste one. Handovers made before
-// labels were dropped are known by their labels too (olderLabel), so the
-// chain of handovers still runs through them. Before a hooks' added
-// context (the hook_additional_context attachment, whose items Claude Code
-// joins into the model's input), it writes a hook_success record for each
-// hook that printed: the hook's event, its name, its command with the
-// command's arguments, and what it printed. An item is pipefall's when the
-// hook that printed it ran pipefall's handover or its restore.
+// What pipefall's hooks put into a session is known by where it came from,
+// never by a person's words: a person may paste a transcript. Before a
+// hooks' added context (the hook_additional_context attachment, whose items
+// Claude Code joins into the model's input), Claude Code writes a
+// hook_success record for each hook that printed: the hook's event, its
+// name, what it printed, and its command with the command's arguments, or,
+// in some interactive sessions since 2.1.330, only "command hook N". So an
+// item is pipefall's, in this order of evidence:
+//
+//   - when pipefall's own record (package printed) says one of its parts
+//     printed that exact text into this agent or session, for this event;
+//   - else when the hook that printed it ran pipefall's handover or restore;
+//   - else, for a handover made before labels were dropped, by its label
+//     (olderLabel), whatever printed it, so the chain of handovers still
+//     runs through them;
+//   - else, only where Claude Code did not record the command (a label, or
+//     no record at all), by how pipefall's texts open: an older restore's
+//     label, the restore's late and failed lines, or the transcript's
+//     preamble, the items after which continue it. This is for insertions
+//     older than pipefall's record, or whose record was pruned.
+//
+// A text whose hook Claude Code recorded as another program is never
+// pipefall's, whatever it says, unless pipefall's record names it.
 
 // The kinds of what pipefall puts into a session.
 const (
@@ -167,6 +181,7 @@ type run struct {
 // whose line holds "hook_success" or "hook_additional_context".
 type Hooks struct {
 	runs []run
+	book printed.Book
 }
 
 // Read reads the next record. For a hook's record of success it notes what
@@ -183,14 +198,49 @@ func (h *Hooks) Read(d ordered.Value) (Insertion, bool) {
 			h.runs = append(h.runs, run{a.Get("hookEvent").Str(), a.Get("command").Str(), context})
 		}
 	case "hook_additional_context":
-		return h.added(a)
+		return h.added(d, a)
 	}
 	return Insertion{}, false
 }
 
+// commandLabel is what some sessions record in place of a hook's command.
+var commandLabel = regexp.MustCompile(`^command hook \d+$`)
+
+// opens reports whether a text opens as a transcript pipefall renders: with
+// its preamble's first line.
+func opens(item string) bool {
+	first, _, _ := strings.Cut(item, "\n")
+	first = strings.TrimRight(first, "\r")
+	for _, head := range PreambleHeads {
+		if first == head {
+			return true
+		}
+	}
+	return false
+}
+
+// olderRestoreLabel reads the label a restore put on each part before labels
+// were dropped, "[<RestorePrefix>: part K of N]", and gives K.
+func olderRestoreLabel(line string) (int, bool) {
+	rest, ok := strings.CutPrefix(line, parts.RestorePrefix+": part ")
+	if !ok {
+		return 0, false
+	}
+	k, rest, ok := strings.Cut(rest, " of ")
+	if !ok {
+		return 0, false
+	}
+	n, _, ok := strings.Cut(rest, "]")
+	part, err1 := strconv.Atoi(k)
+	total, err2 := strconv.Atoi(n)
+	return part, ok && err1 == nil && err2 == nil && part >= 1 && part <= total
+}
+
 // added reads a hooks' added context: its items, each matched to the hook
-// that printed it, among those of its event since the last.
-func (h *Hooks) added(a ordered.Value) (Insertion, bool) {
+// that printed it, among those of its event since the last, and to
+// pipefall's record of what it printed into the agent or session the
+// record d is of.
+func (h *Hooks) added(d, a ordered.Value) (Insertion, bool) {
 	event := a.Get("hookEvent").Str()
 	var mine, rest []run
 	for _, r := range h.runs {
@@ -205,25 +255,52 @@ func (h *Hooks) added(a ordered.Value) (Insertion, bool) {
 	if in.Hook == "" {
 		in.Hook = "SessionStart"
 	}
+	// The agent or session the record is of, as pipefall's record names it,
+	// and the kind pipefall puts in at this event.
+	names := []string{d.Get("agentId").Str(), d.Get("sessionId").Str(), d.Get("session_id").Str()}
+	ours := map[string]string{"SubagentStart": HandoverKind, "SessionStart": RestoreKind}[in.Hook]
 	used := make([]bool, len(mine))
-	waiting := 0 // other hooks' texts since one of pipefall's
+	waiting := 0    // other hooks' texts since one of pipefall's
+	opened := false // the insertion was known by its opening: the items after continue it
+	last := 0       // the part taken last
 	for _, item := range contextTexts(a.Get("content")) {
 		in.All = append(in.All, item)
 		kind, part := "", 0
+		recorded := false // Claude Code recorded the command of the hook that printed it
 		for i, r := range mine {
 			if !used[i] && r.context == item {
 				used[i] = true
-				kind, part = HookKind(r.command), HookPart(r.command)
+				if command := strings.TrimSpace(r.command); command != "" && !commandLabel.MatchString(command) {
+					recorded = true
+					kind, part = HookKind(command), HookPart(command)
+				}
 				break
 			}
+		}
+		if p, ok := h.book.Find(names, in.Hook, item); ok && (p.Kind == HandoverKind || p.Kind == RestoreKind) {
+			kind, part = p.Kind, p.Part
 		}
 		// A handover made before pipefall dropped labels is known by its
 		// label, whatever hook printed it, and whether or not the log
 		// records the hook at all.
+		first, _, _ := strings.Cut(item, "\n")
 		if kind == "" {
-			first, _, _ := strings.Cut(item, "\n")
 			if k, ok := olderLabel(first); ok {
 				kind, part = HandoverKind, k
+			}
+		}
+		byOpening := false
+		if kind == "" && !recorded && ours != "" {
+			k, labelled := olderRestoreLabel(first)
+			switch {
+			case ours == RestoreKind && labelled:
+				kind, part = RestoreKind, k
+			case ours == RestoreKind && (strings.HasPrefix(item, parts.RestoreLate) || strings.HasPrefix(item, parts.RestoreFailed)):
+				kind, part = RestoreKind, 1
+			case opens(item):
+				kind, part, byOpening = ours, 1, true
+			case opened && in.Kind == ours:
+				kind, part = ours, last+1
 			}
 		}
 		if kind == "" || (in.Kind != "" && kind != in.Kind) {
@@ -236,6 +313,8 @@ func (h *Hooks) added(a ordered.Value) (Insertion, bool) {
 		in.Kind = kind
 		in.Between += waiting
 		waiting = 0
+		last = part
+		opened = opened || byOpening
 		switch {
 		case kind == RestoreKind && strings.HasPrefix(item, parts.RestoreLate):
 			in.Late = true
