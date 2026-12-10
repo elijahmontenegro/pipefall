@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 	// has the claim, as a part's own read of the rendering could.
 	if fails := os.Getenv("PIPEFALL_TEST_FAIL_PART"); fails != "" && slices.Contains(os.Args, fails) &&
 		slices.Index(os.Args, fails) == slices.Index(os.Args, "--part")+1 {
-		render = func(string, int, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
+		render = func(string, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
 	}
 	switch os.Getenv("PIPEFALL_TEST_ROLE") {
 	case "hook":
@@ -514,13 +514,22 @@ func TestAChargeDefinedForThePersonCountsEverywhere(t *testing.T) {
 	}
 }
 
-func TestAChargeMayAskForMoreSessions(t *testing.T) {
+// TestADefinitionAskingForMoreSessionsStillGetsThree: every handover is the
+// last 3 sessions. A definition that still has the line an earlier pipefall
+// read, pipefall-sessions, is a charge as any is, the line ignored, and
+// nothing says anything of it.
+func TestADefinitionAskingForMoreSessionsStillGetsThree(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Define("builder", "pipefall: true\npipefall-sessions: 5", "")
 	p.Agent("old", "builder", true, nil, 0)
-	start(t, p, "new", "builder", parts.Count, "hook", nil)
-	if got := p.Renders(); !slices.Equal(got, []string{rendered(5)}) {
+	if texts := inserted(t, start(t, p, "new", "builder", parts.Count, "hook", nil)); len(texts) == 0 {
+		t.Error("nothing inserted")
+	}
+	if got := p.Renders(); !slices.Equal(got, []string{rendered(charge.Sessions)}) || charge.Sessions != 3 {
 		t.Errorf("renders: %v", got)
+	}
+	if logged := errorsLogged(p); logged != "" {
+		t.Errorf("errors.log: %s", logged)
 	}
 }
 

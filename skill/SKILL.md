@@ -54,8 +54,8 @@ window is an ordinary subagent's.
    the place of compaction. The template tells it why it must say its findings in
    words: the transcript keeps its words and its failed calls, not what its tools
    printed.
-3. `pipefall-sessions: N` in the definition renders N sessions instead of 3.
-   The transcript is about 2,000 lines at most, as a restore's is, and the
+3. Every handover is the predecessors' last 3 sessions, for every charge; there
+   is nothing to set. The transcript is about 2,000 lines at most, as a restore's is, and the
    handover is all of it: the transcript itself, in parts that Claude Code joins
    back into one, under its own heading line ("SubagentStart hook additional
    context:"). Pipefall adds nothing.

@@ -81,8 +81,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
 	}
-	stem := charge.StemOf(log, info, c.Sessions, parts.Count)
-	rendering, err := charge.Render(log, c.Sessions, parts.Count, folder)
+	stem := charge.StemOf(log, info, parts.Count)
+	rendering, err := charge.Render(log, parts.Count, folder)
 	if err != nil {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
@@ -91,7 +91,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	lines := text.SplitLines(rendering, false)
 	fmt.Fprintf(stdout, "previous agent: %s (session %s)\n", filepath.Base(log), filepath.Base(filepath.Dir(filepath.Dir(log))))
 	fmt.Fprintf(stdout, "parts: %d, lines: %d, sessions: %d, transcript: %s.md\n",
-		len(pieces), len(lines), c.Sessions, stem)
+		len(pieces), len(lines), charge.Sessions, stem)
 	for number, line := range lines {
 		if strings.HasPrefix(line, "# Session:") {
 			fmt.Fprintf(stdout, "  line %d: %s\n", number+1, runes(line, 110))

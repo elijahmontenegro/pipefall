@@ -27,9 +27,10 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
 
-// Sessions is how many sessions of the previous agent's log go in when its
-// definition does not say: one more than a person usually renders, since an
-// agent stopped partway says little. The transcript tool follows the chain
+// Sessions is how many sessions of the previous agent's log a handover
+// renders, for every charge: one more than a person usually renders, since an
+// agent stopped partway says little. How long they are is the transcript's
+// own to keep (Lines). The transcript tool follows the chain
 // through the handover each agent was given, so the sessions can be the
 // previous agent's and the ones before it.
 const Sessions = 3
@@ -48,7 +49,6 @@ const Wait = 240 * time.Second
 type Charge struct {
 	Name       string
 	Definition string
-	Sessions   int
 	Memory     string
 }
 
@@ -147,13 +147,7 @@ func Find(agentType, project string) *Charge {
 			if !marks(fields) {
 				return nil
 			}
-			sessions := Sessions
-			if value, ok := fields["pipefall-sessions"]; ok {
-				if n, ok := text.ParseInt(value); ok {
-					sessions = n
-				}
-			}
-			return &Charge{Name: agentType, Definition: path, Sessions: max(1, sessions), Memory: fields["memory"]}
+			return &Charge{Name: agentType, Definition: path, Memory: fields["memory"]}
 		}
 	}
 	return nil
@@ -260,19 +254,19 @@ func Renderings(projectFolder, data string) (string, error) {
 // now, so a rendering is made once and reused until either changes: the
 // renderer is this program, known by its file's time. count is the parts
 // it is kept within.
-func RenderingStem(log string, sessions, count int) (string, error) {
+func RenderingStem(log string, count int) (string, error) {
 	info, err := os.Stat(log)
 	if err != nil {
 		return "", err
 	}
-	return StemOf(log, info, sessions, count), nil
+	return StemOf(log, info, count), nil
 }
 
 // StemOf is RenderingStem for the log as info found it, so that every part of
 // a start names the same rendering from one look at the log.
-func StemOf(log string, info fs.FileInfo, sessions, count int) string {
+func StemOf(log string, info fs.FileInfo, count int) string {
 	return fmt.Sprintf("%s-%d-%d-%d-parts%d-last%d", claude.Stem(log), info.Size(),
-		info.ModTime().UnixNano(), built(), count, sessions)
+		info.ModTime().UnixNano(), built(), count, Sessions)
 }
 
 // built is when this program's file was written, in Unix nanoseconds, or 0.
@@ -295,8 +289,8 @@ var beforeLock = func() {}
 // Render is the log's transcript, within count parts, rendered once however
 // many parts ask for it: the first to take the lock renders, and the rest
 // wait for its rendering. It is read exactly as written, byte for byte.
-func Render(log string, sessions, count int, folder string) (string, error) {
-	stem, err := RenderingStem(log, sessions, count)
+func Render(log string, count int, folder string) (string, error) {
+	stem, err := RenderingStem(log, count)
 	if err != nil {
 		return "", err
 	}
@@ -332,7 +326,7 @@ func Render(log string, sessions, count int, folder string) (string, error) {
 			os.Remove(lock)
 			break
 		}
-		err = renderInto(log, sessions, count, filepath.Join(folder, stem+".rendering.md"), done)
+		err = renderInto(log, count, filepath.Join(folder, stem+".rendering.md"), done)
 		os.Remove(lock)
 		if err != nil {
 			return "", err
@@ -362,10 +356,11 @@ func ReadPlaced(path string) (string, error) {
 	}
 }
 
-// renderInto renders the log with the renderer's cap (Lines), within count
-// parts, and puts the rendering in place once it is whole.
-func renderInto(log string, sessions, count int, rendering, done string) error {
-	if _, err := Transcript(log, "--last", fmt.Sprint(sessions), "--cap", fmt.Sprint(Lines), "--parts", fmt.Sprint(count), "-o", rendering); err != nil {
+// renderInto renders the log's last Sessions sessions with the renderer's cap
+// (Lines), within count parts, and puts the rendering in place once it is
+// whole.
+func renderInto(log string, count int, rendering, done string) error {
+	if _, err := Transcript(log, "--last", fmt.Sprint(Sessions), "--cap", fmt.Sprint(Lines), "--parts", fmt.Sprint(count), "-o", rendering); err != nil {
 		return err
 	}
 	return os.Rename(rendering, done)

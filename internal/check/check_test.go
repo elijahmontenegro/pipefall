@@ -41,11 +41,11 @@ func handedOver(t *testing.T, p *fixture.Project, log string) ([]string, string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := charge.Render(log, 3, parts.Count, folder)
+	text, err := charge.Render(log, parts.Count, folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stem, _ := charge.RenderingStem(log, 3, parts.Count)
+	stem, _ := charge.RenderingStem(log, parts.Count)
 	return parts.Cut(text), stem + ".md"
 }
 

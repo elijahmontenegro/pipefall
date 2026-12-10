@@ -70,7 +70,7 @@ The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 | Word | What it means |
 | --- | --- |
 | **charge** | A long-running agent: one role, such as a builder, carried by one subagent after another |
-| **handover** | What a new agent of a charge is given before its first word: its predecessors' last sessions, as a transcript (3 sessions, or as many as `pipefall-sessions: N` in its definition says) |
+| **handover** | What a new agent of a charge is given before its first word: its predecessors' last 3 sessions, as a transcript |
 | **restore** | What a compacted session is given back after the summary: its own transcript |
 | **whole record** | The full transcript written beside a handover or a restore: every session word for word, for anything they leave out |
 | **part** | One piece of a handover or a restore, as one hook gives it: Claude Code takes only so much from a hook at once, and joins the parts back into the transcript |

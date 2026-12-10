@@ -48,13 +48,13 @@ func TestFindTakesTheFirstDefinitionThatNamesTheType(t *testing.T) {
 	p.Define("reviewer", "pipefall: true", filepath.Join(p.Claude, "agents"))
 	p.Define("person", "pipefall: ON\npipefall-sessions: five", filepath.Join(p.Claude, "agents"))
 	c := Find("builder", p.Project)
-	if c == nil || c.Sessions != 1 || c.Memory != "local" || !strings.HasPrefix(c.Definition, p.Project) {
+	if c == nil || c.Memory != "local" || !strings.HasPrefix(c.Definition, p.Project) {
 		t.Errorf("builder: %+v", c)
 	}
 	if c := Find("reviewer", p.Project); c != nil {
 		t.Errorf("the project's definition says no charge, and it decides: %+v", c)
 	}
-	if c := Find("person", p.Project); c == nil || c.Sessions != Sessions {
+	if c := Find("person", p.Project); c == nil {
 		t.Errorf("person: %+v", c)
 	}
 	if c := Find("Explore", p.Project); c != nil {
@@ -117,7 +117,7 @@ func TestRenderOnceForEveryoneWhoAsks(t *testing.T) {
 	texts := make([]string, 8)
 	for i := range texts {
 		wg.Go(func() {
-			text, err := Render(log, 3, parts.Count, folder)
+			text, err := Render(log, parts.Count, folder)
 			if err != nil {
 				t.Error(err)
 			}
@@ -126,7 +126,7 @@ func TestRenderOnceForEveryoneWhoAsks(t *testing.T) {
 	}
 	wg.Wait()
 	// Read exactly as written: the stand-in writes Windows line ends.
-	written, _ := os.ReadFile(filepath.Join(folder, func() string { s, _ := RenderingStem(log, 3, parts.Count); return s }()+".md"))
+	written, _ := os.ReadFile(filepath.Join(folder, func() string { s, _ := RenderingStem(log, parts.Count); return s }()+".md"))
 	for _, text := range texts {
 		if text != texts[0] || text != string(written) || !strings.HasSuffix(text, "\r\n") {
 			t.Fatal("the renderings differ, or were not read exactly as written")
@@ -135,7 +135,7 @@ func TestRenderOnceForEveryoneWhoAsks(t *testing.T) {
 	if got := p.Renders(); !slices.Equal(got, []string{"agent-old.jsonl last=3 cap=" + strconv.Itoa(Lines) + " parts=" + strconv.Itoa(parts.Count)}) {
 		t.Errorf("renders: %v", got)
 	}
-	stem, _ := RenderingStem(log, 3, parts.Count)
+	stem, _ := RenderingStem(log, parts.Count)
 	if !strings.HasPrefix(stem, "agent-old-") || !strings.HasSuffix(stem, "-parts40-last3") {
 		t.Errorf("stem: %q", stem)
 	}
@@ -156,7 +156,7 @@ func TestALockFreedAsItIsTakenRendersNothingAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stem, err := RenderingStem(log, 3, parts.Count)
+	stem, err := RenderingStem(log, parts.Count)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestALockFreedAsItIsTakenRendersNothingAgain(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { beforeLock = func() {} })
-	text, err := Render(log, 3, parts.Count, folder)
+	text, err := Render(log, parts.Count, folder)
 	if err != nil || text != "made by the part before\n" {
 		t.Errorf("%q, %v", text, err)
 	}
@@ -199,7 +199,7 @@ func TestTheRendererIsPipefallsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := Render(log, 3, parts.Count, folder)
+	text, err := Render(log, parts.Count, folder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,12 +225,12 @@ func TestARenderingIsNamedForThisBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := RenderingStem(log, 3, parts.Count)
+	before, _ := RenderingStem(log, parts.Count)
 	if err := os.Chtimes(exe, info.ModTime(), info.ModTime().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chtimes(exe, info.ModTime(), info.ModTime()) })
-	after, _ := RenderingStem(log, 3, parts.Count)
+	after, _ := RenderingStem(log, parts.Count)
 	if before == after || !strings.HasSuffix(after, "-last3") {
 		t.Errorf("a new build names its renderings anew: %q, %q", before, after)
 	}

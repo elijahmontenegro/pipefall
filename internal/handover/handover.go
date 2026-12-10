@@ -162,10 +162,10 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		h.fail(err)
 		return
 	}
-	stem := charge.StemOf(log, info, c.Sessions, count)
+	stem := charge.StemOf(log, info, count)
 	// From here a part that fails still keeps the order (fail).
 	h.key = stem + "-" + h.agentID
-	text, err := render(log, c.Sessions, count, h.folder)
+	text, err := render(log, count, h.folder)
 	if err != nil {
 		h.fail(err)
 		return
