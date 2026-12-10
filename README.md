@@ -76,8 +76,9 @@ The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 | **whole record** | The full transcript written beside a handover or a restore: every session word for word, for anything they leave out |
 | **part** | One piece of a handover or a restore. Claude Code takes only so much text from one hook, so pipefall gives a transcript through several hooks, a part each, and Claude Code joins the parts back into the transcript. `pipefall check` counts them |
 
-A *transcript* is a session written out to read: prompts, replies, tool calls and
-what failed, in order.
+A *transcript* is a session written out to read: what was said and decided, in
+order, with what can be read or run again left out.
+[What's in a transcript?](#whats-in-a-transcript) says exactly what.
 
 ## When should a subagent be a charge?
 
@@ -117,6 +118,32 @@ In a transcript, `❯` is a message to the agent, `●` the agent's words, and `
 call and what it returned. The transcript opens by saying how to read the rest,
 and where its whole record is. It ends where the record does, on the last thing
 that happened, with nothing added after it.
+
+## What's in a transcript?
+
+Not the raw log. A session's log holds everything every tool returned. A
+transcript keeps what was said and decided, as it was said, and leaves out what
+can be read or run again. One long session on the machine pipefall was built on
+ran ten weeks: its log is 496 MB, its whole record about 24,000 lines, and its
+restore after its last compaction about 3,200 lines.
+
+| In the session | In the transcript |
+| --- | --- |
+| Prompts, replies, messages between agents, and their reports | Word for word |
+| Thinking | Only where a message said nothing else, since newer sessions keep their running commentary there |
+| A tool call the agent then reported on | Left out: the agent's words say what it found. The session's header still counts every call |
+| The last calls, after the agent's last words | Shown, with up to 40 lines of what they returned: work still in flight |
+| A failed call nothing was said about afterwards | The first 12 lines of what it returned |
+| Reading, searching or listing files | Left out with what they returned: the files can be read again |
+| A long argument, such as a file's new contents | `…`: what was written is on disk |
+| An older shell command | `Bash(…)` and the description it was run with |
+| Reminders Claude Code adds, colour codes, a rewind, an answer generated again | Left out |
+| A handover or a restore it was given, or a pasted transcript it already holds | One line in its place |
+
+The transcript's opening tells its reader all this, and where its whole record
+is. The session's own log is never changed, so everything a tool returned is
+still there. [The renderer's design](docs/transcript.md) gives every rule and its
+reason.
 
 ## Why a transcript and not a summary?
 
