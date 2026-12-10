@@ -55,8 +55,9 @@ window is an ordinary subagent's.
    words: the transcript keeps its words and its failed calls, not what its tools
    printed.
 3. Every handover is the predecessors' last 3 sessions, for every charge; there
-   is nothing to set. The transcript is about 2,000 lines at most, as a restore's is, and the
-   handover is all of it: the transcript itself, in parts that Claude Code joins
+   is nothing to set. Those sessions are kept word for word; only if they run past
+   what the 40 parts carry are their oldest turns left out, marked. The handover is
+   all of the transcript: the transcript itself, in parts that Claude Code joins
    back into one, under its own heading line ("SubagentStart hook additional
    context:"). Pipefall adds nothing.
 4. Claude Code takes up a new or changed subagent definition within the session.

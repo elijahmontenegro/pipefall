@@ -35,7 +35,7 @@ flowchart LR
 
 ## Quick start
 
-1. Install it in Claude Code (2.1.337 or later), then run `/reload-plugins`:
+1. Install it in Claude Code (2.1.337 or later):
 
    ```
    /plugin marketplace add elijahmontenegro/pipefall#plugin
@@ -55,7 +55,8 @@ flowchart LR
    ---
    ```
 
-   Pipefall picks up a new charge when a session starts, so start a new session.
+   Then start a new session: when a session starts, the plugin sets pipefall up,
+   and pipefall picks up its charges.
 
 3. That's all. When a builder's context window fills and you start another
    builder, it picks up where the last one left off. Claude checks each start for
@@ -73,7 +74,7 @@ The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 | **handover** | What a new agent of a charge is given before its first word: its predecessors' last 3 sessions, as a transcript |
 | **restore** | What a compacted session is given back after the summary: its own transcript |
 | **whole record** | The full transcript written beside a handover or a restore: every session word for word, for anything they leave out |
-| **part** | One piece of a handover or a restore, as one hook gives it: Claude Code takes only so much from a hook at once, and joins the parts back into the transcript |
+| **part** | One piece of a handover or a restore. Claude Code takes only so much text from one hook, so pipefall gives a transcript through several hooks, a part each, and Claude Code joins the parts back into the transcript. `pipefall check` counts them |
 
 A *transcript* is a session written out to read: prompts, replies, tool calls and
 what failed, in order.
@@ -202,10 +203,9 @@ the conversation with a summary. Pipefall's restore puts the session's own
 transcript back right after.
 
 1. **Before the compaction,** pipefall starts writing the session out in the
-   background: its earlier summaries, then its recent stretch word for word,
-   about 2,000 lines at most, the oldest summaries left out first.
-   Compacting takes a minute or two, so the transcript is usually ready when it
-   ends.
+   background: its earlier summaries, then its recent stretch word for word, as
+   [How big is a handover?](#how-big-is-a-handover) says. Compacting takes a
+   minute or two, so the transcript is usually ready when it ends.
 2. **After the compaction,** pipefall inserts the transcript in parts, in order,
    which Claude Code joins back into one.
 3. **If the transcript isn't ready 2 minutes after the compaction,** pipefall
@@ -221,9 +221,22 @@ Subagents are skipped (a charge's agents get their handover instead), and so are
 
 ## How big is a handover?
 
-About 2,000 lines at most, and so is a restore. The transcript sets its own
-size: past about 2,000 lines it leaves out the oldest compaction summaries
-first, and says so where it does.
+The transcript sets its own size, the same way for a handover and a restore:
+
+- **The word-for-word stretch is kept whole.** For a handover, that's its
+  predecessors' last 3 sessions. For a restore, it's everything since the
+  session's previous compaction.
+- **Compaction summaries come before it,** for what happened earlier. Past about
+  2,000 lines, the oldest summaries are left out first, and the transcript says
+  so where they were.
+- **The one hard limit is what the hooks can carry:** 40 parts, roughly 3,500 to
+  4,000 lines, depending on how long the lines run. A transcript longer than
+  that leaves out the oldest turns of its word-for-word stretch, and a line
+  says where they are in the whole record.
+
+A charge's agents don't compact, so a handover has no summaries to leave out:
+it's as long as its 3 sessions. On the machine pipefall was built on, real
+handovers ran from about 250 to 2,200 lines.
 
 ## How does pipefall update?
 
@@ -362,8 +375,9 @@ network use is the daily check for a release, and `pipefall update`: plain
 downloads from this repository's releases. A handover or a restore never touches
 the network.
 
-**What does it cost?** In context, a handover or a restore is about 2,000 lines at
-most, about 60,000 tokens, and often less: more fills a context window fast.
+**What does it cost?** In context, a handover or a restore is the transcript
+[How big is a handover?](#how-big-is-a-handover) describes: never more than 40
+parts, roughly 100,000 tokens, and usually much less.
 
 In processes, an agent that isn't a charge starts none. An agent of a charge
 starts 40, which are done in about a fifth of a second when there's nothing to
