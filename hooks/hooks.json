@@ -1,0 +1,13 @@
+{
+  "description": "Pipefall's upkeep at a session's start: it installs pipefall's program, whose own entries in your settings do the rest.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/dist/pipefall","args":["upkeep"],"timeout":60}
+        ]
+      }
+    ]
+  }
+}

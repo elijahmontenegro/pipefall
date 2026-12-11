@@ -1,0 +1,14 @@
+{
+  "name": "pipefall",
+  "description": "Claude Code work that carries on when a context runs out.",
+  "owner": {
+    "name": "elijahmontenegro"
+  },
+  "plugins": [
+    {
+      "name": "pipefall",
+      "source": "./",
+      "description": "Gives each new subagent its predecessor's transcript, and puts a session's own record back after it compacts."
+    }
+  ]
+}
