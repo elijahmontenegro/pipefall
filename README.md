@@ -4,23 +4,23 @@
 
 Keeps Claude Code work going when a context runs out.
 
-When a subagent's context window fills, it stops. The session that started it
-then briefs the next one: instructions, and its own summary of what the last one
-did. When a session's own context window fills, Claude Code compacts it into a
-summary. Either way, what carries forward is a summary, holding only what its
-writer kept: the session, briefing second-hand from what the last agent reported,
-or Claude, cutting a whole session down to a page.
+When a subagent's context window fills, it stops, and the session starts a new
+one. The new one knows only what the session tells it: some instructions, and a
+summary written from what the old one reported. When a session's own context
+window fills, Claude Code compacts it, replacing the conversation with a summary
+Claude writes. Either way, the work carries on from a summary, and a summary
+keeps only what its writer thought to keep.
 
-Pipefall carries forward the record itself. The next subagent starts with its
-predecessors' own words — what they tried, found and decided, and how they
-worked — and a compacted session gets its own record back. It does this by
-itself, in every project.
+Pipefall carries forward the record itself. A new subagent starts with what the
+ones before it actually said: what they tried, what they found, what they
+decided, and how they went about it. A compacted session gets its own record
+back. Pipefall does this by itself, in every project.
 
 When a long-running subagent stops:
 
 ```mermaid
 flowchart LR
-    A["Builder agent 1 works<br>until its context is full"] -->|it stops| P["pipefall renders its last<br>sessions as a transcript"]
+    A["Builder agent 1 works<br>until its context is full"] -->|it stops| P["pipefall writes out its<br>last sessions as a transcript"]
     P -->|before its first word| B["Builder agent 2 starts<br>where agent 1 stopped"]
 ```
 
@@ -28,7 +28,7 @@ When a session compacts:
 
 ```mermaid
 flowchart LR
-    S["A session's<br>context fills"] --> R["pipefall renders the<br>session as a transcript"]
+    S["A session's<br>context fills"] --> R["pipefall writes the<br>session out as a transcript"]
     R --> C["Claude Code compacts<br>it to a summary"]
     C --> B["pipefall puts the transcript<br>back after the summary"]
 ```
@@ -43,9 +43,9 @@ flowchart LR
    ```
 
 2. Make a subagent a **charge**: a long-running agent, one role carried by one
-   agent after another. Each new agent starts where the last stopped, with its
-   predecessors' words, habits and memory. Add one line to its definition. As an
-   example, a builder's, in `.claude/agents/builder.md`:
+   agent after another. Each new agent starts where the last one stopped, with
+   the earlier agents' words, habits and memory. To make one, add a line to the subagent's
+   definition. For example, a builder's, in `.claude/agents/builder.md`:
 
    ```markdown
    ---
@@ -55,54 +55,54 @@ flowchart LR
    ---
    ```
 
-   Then start a new session: when a session starts, the plugin sets pipefall up,
-   and pipefall picks up its charges.
+   Then start a new session. That's when the plugin sets pipefall up, and when
+   pipefall finds your charges.
 
 3. That's all. When a builder's context window fills and you start another
-   builder, it picks up where the last one left off. Claude checks each start for
-   you, as the `/pipefall` skill says, and you can too:
+   builder, the new one picks up where the last one left off. Claude checks each
+   new start for you (the `/pipefall` skill tells it to), and you can too:
    `~/.claude/pipefall/pipefall check` shows what the newest one got.
 
 The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
-[the case](docs/case-study.md) behind each rule.
+[the story](docs/case-study.md) behind each rule.
 
 ## The words pipefall uses
 
 | Word | What it means |
 | --- | --- |
 | **charge** | A long-running agent: one role, such as a builder, carried by one subagent after another |
-| **handover** | What a new agent of a charge is given before its first word: its predecessors' last 3 sessions, as a transcript |
-| **restore** | What a compacted session is given back after the summary: its own transcript |
-| **whole record** | The full transcript written beside a handover or a restore: every session word for word, for anything they leave out |
-| **part** | One piece of a handover or a restore. Claude Code takes only so much text from one hook, so pipefall gives a transcript through several hooks, a part each, and Claude Code joins the parts back into the transcript. `pipefall check` counts them |
+| **handover** | What a new agent of a charge gets before its first word: the last 3 sessions of the agents before it, as a transcript |
+| **restore** | What a compacted session gets back after its summary: its own transcript |
+| **whole record** | A longer transcript saved next to every handover and restore, with every session in full, for anything they left out |
+| **part** | A piece of a handover or restore. Claude Code accepts only so much text from one hook, so pipefall sends a transcript through several hooks, a piece each, and Claude Code joins the pieces back together. You'll see the word in `pipefall check` |
 
-A *transcript* is a session written out to read: what was said and decided, in
-order, with what can be read or run again left out.
-[What's in a transcript?](#whats-in-a-transcript) says exactly what.
+A *transcript* is a session written out as readable text: what was said and
+done, in order. It leaves out what can be looked up again, such as file contents
+and command output. [What's in a transcript?](#whats-in-a-transcript) lists
+exactly what.
 
 ## When should a subagent be a charge?
 
-Make a subagent a charge when its work outlasts one context window, and give
+Make a subagent a charge when its work won't fit in one context window, and give
 each charge one role: a builder, a front-end engineer, a reviewer, someone
 drafting contracts.
 
-The role is the point. What carries forward in a transcript is more than facts:
-it's habits — how this agent tests, what it checks before it commits, the
-corrections it took on. Those habits are strongest when every session in the
-transcript is the same kind of work. A charge that does everything, engineering
-one day and design the next, hands on a mix of habits that pull different ways,
-and each is weaker for it. Several charges, one per role, each keep their own.
+The role matters. A transcript passes on more than facts. It passes on habits:
+how the agent tests, what it checks before it commits, the corrections it was
+given. Those habits come through strongest when every session in the transcript
+is the same kind of work. A charge that does everything, engineering one day and
+design the next, passes on a mix of habits that pull different ways, and each
+comes through weaker. Several charges, one per role, each keep their own.
 
-A short task that fits in one context window doesn't need a charge: an ordinary
+A short task that fits in one context window doesn't need a charge. An ordinary
 subagent is fine.
 
 ## What does the next agent see?
 
-A new agent of a charge gets its handover before its first word: the transcript
-itself, under one line Claude Code puts in front of any hook's text
-("SubagentStart hook additional context:"). Pipefall adds nothing. Claude Code
-takes the transcript in parts and joins them back into one. The end of a made-up
-one:
+A new agent of a charge gets its handover before its first word. The handover is
+the transcript itself, under one line that Claude Code puts in front of any
+hook's text ("SubagentStart hook additional context:"). Pipefall adds nothing.
+Here's the end of a made-up one:
 
 ```text
 ❯ Next step: the exported file should be named after the recipe.
@@ -114,58 +114,59 @@ one:
   ⎿ ok  	example.com/recipes/web	0.41s
 ```
 
-In a transcript, `❯` is a message to the agent, `●` the agent's words, and `⎿` a
-call and what it returned. The transcript opens by saying how to read the rest,
-and where its whole record is. It ends where the record does, on the last thing
-that happened, with nothing added after it.
+In a transcript, `❯` marks a message to the agent, `●` the agent's own words, and
+`⎿` a tool call and what it returned. A transcript starts with a short note on
+how to read it and where its whole record is. It ends with the last thing that
+happened, and nothing after that.
 
 ## What's in a transcript?
 
-Not the raw log. A session's log holds everything every tool returned. A
-transcript keeps what was said and decided, as it was said, and leaves out what
-can be read or run again. One long session on the machine pipefall was built on
-ran ten weeks: its log is 496 MB, its whole record about 24,000 lines, and its
-restore after its last compaction about 3,200 lines.
+It isn't the raw session log, which holds every byte every tool returned. A
+transcript keeps what was said, as it was said, and drops what can be looked up
+again. For a sense of scale: one long session on the machine pipefall was built
+on ran for ten weeks. Its log is 496 MB, its whole record about 24,000 lines, and
+the restore after its last compaction about 3,200 lines.
 
 | In the session | In the transcript |
 | --- | --- |
 | Prompts, replies, messages between agents, and their reports | Word for word |
-| Thinking | Only where a message said nothing else, since newer sessions keep their running commentary there |
-| A tool call the agent then reported on | Left out: the agent's words say what it found. The session's header still counts every call |
-| The last calls, after the agent's last words | Shown, with up to 40 lines of what they returned: work still in flight |
-| A failed call nothing was said about afterwards | The first 12 lines of what it returned |
-| Reading, searching or listing files | Left out with what they returned: the files can be read again |
-| A long argument, such as a file's new contents | `…`: what was written is on disk |
-| An older shell command | `Bash(…)` and the description it was run with |
-| Reminders Claude Code adds, colour codes, a rewind, an answer generated again | Left out |
-| A handover or a restore it was given, or a pasted transcript it already holds | One line in its place |
+| Claude's thinking | Only at points where Claude wrote nothing else. In newer sessions Claude often works through tool calls without writing anything, and there its thinking is the only account of what it was doing |
+| A tool call Claude went on to talk about | Left out. What Claude said about it takes its place. The session's header still counts every call |
+| The last few tool calls, when the record ends before Claude said anything about them | Shown, with up to 40 lines of what each returned |
+| A failed tool call Claude never mentioned | The first 12 lines of what it returned |
+| Reading, searching or listing files | Left out, along with what they returned: the files are still there to read |
+| A long input to a tool, such as a file's new contents | Shown as `…`: the file itself has it |
+| A shell command from earlier in the session | Shortened to `Bash(…)`, with the short description Claude gave it |
+| Reminders Claude Code adds to messages, terminal colour codes, rewound turns and regenerated answers | Left out |
+| A handover or restore the session was given, or a pasted transcript it already holds | One line in its place, saying what it was |
 
-The transcript's opening tells its reader all this, and where its whole record
-is. The session's own log is never changed, so everything a tool returned is
-still there. [The renderer's design](docs/transcript.md) gives every rule and its
-reason.
+The note at the start of each transcript tells the reader all this. The session's
+own log is never changed, so everything a tool returned is still there.
+[How the transcript is made](docs/transcript.md) gives every rule and the reason
+for it.
 
 ## Why a transcript and not a summary?
 
-A summary keeps conclusions and loses patterns. A transcript carries the agent's
-own words, so what it learned in context comes forward with it: how it tests, the
-corrections it took on, its voice.
+A summary keeps conclusions and loses patterns. A transcript keeps the agent's
+own words, so what it learned along the way comes forward with it: how it tests,
+the corrections it was given, its voice.
 
-That is how a model learns in context. Given instructions and a few examples in
-its context, a language model takes up a task with no change to its weights: what
-Brown and colleagues call *in-context learning* ([2020][brown]). A transcript is
-that context, written by the agent before.
+That's how a model learns in context. Given instructions and a few examples, a
+language model can take up a task without any change to its weights. Brown and
+colleagues called this *in-context learning* ([2020][brown]). A transcript is
+that context, written by the agent that came before.
 
-People have something like it. Recall tends to be better in the setting where
+People have something like it. Memory tends to work better in the setting where
 something was learned: a review and meta-analysis of the studies found the effect
-reliable ([Smith & Vela, 2001][smith]). And a cue helps recall to the extent it
-matches how the memory was stored, which Tulving and Thomson called *encoding
+holds up ([Smith & Vela, 2001][smith]). And a cue helps recall to the extent it
+matches how the memory was laid down, which Tulving and Thomson called *encoding
 specificity* ([1973][tulving]). A transcript gives the next agent the setting it
-learned in, not only what it concluded.
+learned in, not only its conclusions.
 
-A tendency each agent keeps acting out carries itself forward past the sessions it
-began in, but nothing guarantees it. What must last goes in the charge's memory,
-which Claude Code keeps by itself (`memory:` in the subagent's definition).
+A habit an agent keeps showing turns up again in each new transcript, so it can
+outlast the sessions it started in. Nothing guarantees that, though. Anything
+that must last belongs in the charge's memory, which Claude Code keeps on its own
+(`memory:` in the subagent's definition).
 
 [brown]: https://arxiv.org/abs/2005.14165
 [smith]: https://doi.org/10.3758/BF03196157
@@ -173,8 +174,8 @@ which Claude Code keeps by itself (`memory:` in the subagent's definition).
 
 ## Running a command
 
-Where pipefall came as a plugin, run a command through pipefall's installed
-program:
+If you installed pipefall as a plugin, run its commands through the program it
+installed:
 
 ```
 ~/.claude/pipefall/pipefall <command>
@@ -187,19 +188,19 @@ The first is for macOS and Linux, the second for Windows. A direct install puts
 | Command | What it does |
 | --- | --- |
 | `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, and why |
-| `pipefall check [AGENT_ID]` | After: whether it started with its handover, whole and in order. With no id, the newest agent of a charge to start in this project |
-| `pipefall check --restore [SESSION_ID]` | After a session compacts: whether its restore went in as it should. With no id, the session pipefall restored last here |
-| `pipefall status` | Whether pipefall does the work in this project, and if not, why |
+| `pipefall check [AGENT_ID]` | After it starts: whether it got its whole handover, in order. With no id, it checks the newest agent of a charge in this project |
+| `pipefall check --restore [SESSION_ID]` | After a session compacts: whether its restore went in correctly. With no id, it checks the last restore in this project |
+| `pipefall status` | Whether pipefall is working in this project, and if not, why not |
 | `pipefall transcript [SESSION]` | Writes a session out as a transcript: [its options](docs/transcript.md) |
 | `pipefall update` | Updates pipefall now |
-| `pipefall install`, `pipefall uninstall` | Installs pipefall's program from this binary, or takes out everything pipefall put in |
-| `pipefall hooks --managed` | For an organisation: the hook entries to add to its managed settings, as the part on organisations below says |
-| `pipefall version` | Says which version this is |
+| `pipefall install`, `pipefall uninstall` | Installs pipefall's program from this binary, or removes everything pipefall added |
+| `pipefall hooks --managed` | For organisations: the hook entries to add to managed settings (see the section on organisations below) |
+| `pipefall version` | Shows which version this is |
 
 ### How do I know it worked?
 
-After a new agent of a charge starts, run `pipefall check` in the project. A
-made-up start, its long lines cut:
+After a new agent of a charge starts, run `pipefall check` in the project. Here's
+a made-up example, with its long lines cut short:
 
 ```
 $ pipefall check
@@ -214,56 +215,57 @@ model: ['claude-opus-5-5']; hook errors in its log: 0; pipefall errors for…
 memory index lines: 9; found in what the agent was given: 9
 ```
 
-Every line should hold. If one doesn't, stop that agent before it works on a
-handover in doubt. A part that didn't go in is named there, and the next
-session's start tells you too.
+Every line should say `true`, or show matching numbers. If one doesn't, stop that
+agent before it does any work: its handover may be incomplete. If a part didn't
+go in, `check` names it, and you'll also get a notice when your next session
+starts.
 
-The heading is Claude Code's own line before what the hooks gave, and the line
-after it compares, byte for byte, what Claude Code sent the model with the
-transcript, from Claude Code's own record of the request. `pipefall check --show`
-says only those two lines, for an agent or, with `--restore`, a session.
+The heading is the line Claude Code puts in front of any hook's text. The line
+after it is the real test. It takes what Claude Code actually sent the model,
+from Claude Code's own record of the request, and compares it byte for byte with
+the transcript. `pipefall check --show` prints just those two lines, for an
+agent, or with `--restore`, for a session.
 
 ## What happens when a session compacts?
 
 When a session's context window fills, or you run `/compact`, Claude Code replaces
-the conversation with a summary. Pipefall's restore puts the session's own
-transcript back right after.
+the conversation with a summary. Pipefall then puts the session's own transcript
+back, right after the summary.
 
 1. **Before the compaction,** pipefall starts writing the session out in the
-   background: its earlier summaries, then its recent stretch word for word, as
-   [How big is a handover?](#how-big-is-a-handover) says. Compacting takes a
-   minute or two, so the transcript is usually ready when it ends.
-2. **After the compaction,** pipefall inserts the transcript in parts, in order,
-   which Claude Code joins back into one.
+   background. Compacting takes a minute or two, so the transcript is usually
+   ready by the time it finishes.
+2. **After the compaction,** pipefall inserts the transcript, in parts and in
+   order, and Claude Code joins them back into one.
 3. **If the transcript isn't ready 2 minutes after the compaction,** pipefall
    doesn't hold your session up. It inserts one line saying where the transcript
    will be, and the session carries on while it finishes.
 
-Beside the transcript, pipefall writes its whole record. Both stay in
-`~/.claude/pipefall/state/` for 30 days, then pipefall deletes them.
+Pipefall also saves the session's whole record next to the transcript. Both stay
+in `~/.claude/pipefall/state/` for 30 days, then pipefall deletes them.
 
-Subagents are skipped (a charge's agents get their handover instead), and so are
-`claude -p` and the Agent SDK. To turn the restore off, see
+Subagents don't get a restore (a charge's agents get their handover instead), and
+neither do `claude -p` and the Agent SDK. To turn restores off, see
 [Turning it off](#turning-it-off).
 
 ## How big is a handover?
 
-The transcript sets its own size, the same way for a handover and a restore:
+A handover and a restore are sized the same way:
 
-- **The word-for-word stretch is kept whole.** For a handover, that's its
-  predecessors' last 3 sessions. For a restore, it's everything since the
-  session's previous compaction.
-- **Compaction summaries come before it,** for what happened earlier. Past about
-  2,000 lines, the oldest summaries are left out first, and the transcript says
-  so where they were.
-- **The one hard limit is what the hooks can carry:** 40 parts, roughly 3,500 to
-  4,000 lines, depending on how long the lines run. A transcript longer than
-  that leaves out the oldest turns of its word-for-word stretch, and a line
-  says where they are in the whole record.
+- **The recent work is always kept in full.** For a handover, that's the last 3
+  sessions of the agents before it. For a restore, it's everything since the
+  session last compacted.
+- **Before that come the summaries** Claude Code wrote at each earlier
+  compaction, covering older work. If the transcript runs past about 2,000
+  lines, the oldest summaries are dropped first, with a note where they were.
+- **The only hard limit is how much the hooks can carry:** 40 parts, roughly
+  3,500 to 4,000 lines, depending on how long the lines are. Past that, the
+  oldest of the recent turns are dropped, with a note pointing to them in the
+  whole record.
 
-A charge's agents don't compact, so a handover has no summaries to leave out:
-it's as long as its 3 sessions. On the machine pipefall was built on, real
-handovers ran from about 250 to 2,200 lines.
+A charge's agents don't compact, so a handover has no summaries to drop: it's as
+long as those 3 sessions. On the machine pipefall was built on, real handovers
+ran from about 250 to 2,200 lines.
 
 ## How does pipefall update?
 
@@ -272,7 +274,7 @@ without making the session wait. Most days there's nothing new, and it does
 nothing. When there is a new release, pipefall:
 
 1. downloads it, and checks it's signed with pipefall's release key;
-2. installs it beside the current version, and runs it once on your machine;
+2. installs it next to the current version, and runs it once on your machine;
 3. switches to it. If the new version then fails, pipefall switches back by
    itself, and never takes that version again.
 
@@ -296,34 +298,35 @@ themselves if you turn on auto-update for its marketplace.
 | --- | --- |
 | Pipefall in one project | `claude plugin disable pipefall@pipefall --scope local`, or `"enabledPlugins": { "pipefall@pipefall": false }` in the project's `.claude/settings.local.json` |
 | One charge's handover | Take `pipefall: true` out of its definition |
-| The restore | `"env": { "PIPEFALL_RESTORE": "off" }` in a settings file |
+| Restores | `"env": { "PIPEFALL_RESTORE": "off" }` in a settings file |
 | Pipefall for everyone in an organisation | `"enabledPlugins": { "pipefall@pipefall": false }` in managed settings |
-| Pipefall altogether | `claude plugin uninstall pipefall@pipefall`; pipefall's installed program removes itself at the next session start. A direct install: `pipefall uninstall` |
+| Pipefall altogether | `claude plugin uninstall pipefall@pipefall`; pipefall's program removes itself when the next session starts. For a direct install: `pipefall uninstall` |
 
-Uninstalling takes out exactly what pipefall put in, and leaves a copy of
+Uninstalling removes exactly what pipefall added, and keeps a copy of your
 `settings.json` from before in `~/.claude/backups/`.
 
 <details>
 <summary><b>Accounts where plugins can't load, and organisations</b></summary>
 
-An organisation can allow plugins only from the marketplaces it lists. There,
-pipefall's plugin doesn't load, and Claude Code says so only in `/plugin`'s
-Errors tab. Install pipefall directly instead, with the first line on macOS and
-Linux, or the second in PowerShell on Windows:
+An organisation can allow plugins only from marketplaces it lists. There,
+pipefall's plugin doesn't load, and Claude Code mentions it only in `/plugin`'s
+Errors tab. Install pipefall directly instead: the first line is for macOS and
+Linux, the second for PowerShell on Windows.
 
 ```
 curl -fsSL https://github.com/elijahmontenegro/pipefall/releases/latest/download/install.sh | sh
 irm https://github.com/elijahmontenegro/pipefall/releases/latest/download/install.ps1 | iex
 ```
 
-Each checks the signed list of releases and the binary's checksum, then runs
-`pipefall install`. The first needs `curl` or `wget`, and `openssl` or `perl`.
-`PIPEFALL_VERSION` picks the release: `latest`, `stable`, or a version such as
-`0.4.0`.
+Each one checks the signed list of releases and the program's checksum, then
+runs `pipefall install`. The first needs `curl` or `wget`, and `openssl` or
+`perl`. `PIPEFALL_VERSION` picks the release: `latest`, `stable`, or a version
+such as `0.4.0`.
 
-The plugin works the same way. Its one hook, at a session's start, installs that
-same program and puts its hook entries in your `settings.json`, and those do the
-work. So pipefall works wherever your own settings' hooks run.
+The plugin ends up in the same place. Its only hook, when a session starts,
+installs that same program and adds its hook entries to your `settings.json`, and
+those entries do the work. So pipefall works anywhere the hooks in your own
+settings run.
 
 To allow pipefall in an organisation, add its marketplace to the allowlist in
 your managed settings:
@@ -336,7 +339,7 @@ your managed settings:
 }
 ```
 
-To switch it on for everyone, register the marketplace and turn the plugin on:
+To switch it on for everyone, add the marketplace and turn the plugin on:
 
 ```json
 {
@@ -349,33 +352,32 @@ To switch it on for everyone, register the marketplace and turn the plugin on:
 }
 ```
 
-Some settings lock the hooks in people's own settings, and with them
-pipefall's:
+Some settings block the hooks in people's own settings, and pipefall's with them:
 
-| Under | Pipefall |
+| Setting | Pipefall |
 | --- | --- |
 | `allowManagedHooksOnly` | Runs from your managed settings, as below |
 | `strictPluginOnlyCustomization` over hooks | Runs from your managed settings, as below |
-| `strictPluginOnlyCustomization` over skills | Runs, but the `/pipefall` skill doesn't load; Claude is told where its text is |
+| `strictPluginOnlyCustomization` over skills | Runs, but the `/pipefall` skill doesn't load; Claude is told where to find its text |
 | `disableAllHooks` in managed settings | Can't run |
 | `disableAllHooks` anywhere else | Runs from your managed settings, as below |
 
-Hooks in managed settings still run under all of these, unless managed settings
-themselves set `disableAllHooks`. Install pipefall on each machine with the
-one-line install, which puts `pipefall` on the PATH. Then add the entries this
-prints to your managed settings:
+Hooks in managed settings still run under all of these, unless the managed
+settings themselves set `disableAllHooks`. Install pipefall on each machine with
+the one-line install, which puts `pipefall` on the PATH. Then add the entries
+this command prints to your managed settings:
 
 ```
 pipefall hooks --managed --charges builder,reviewer
 ```
 
-`--charges` names the charges whose agents' starts run pipefall. Without it, every
-agent's start does, at a cost of 40 short-lived processes each. `--command` names
-the program the entries run, if it isn't `pipefall` on the PATH. These entries
-don't update pipefall: install the version you want.
+`--charges` lists the charges pipefall should run for. Without it, pipefall runs
+whenever any agent starts, which costs 40 short-lived processes each time.
+`--command` sets the program the entries run, if it isn't `pipefall` on the PATH.
+These entries don't update pipefall, so install the version you want.
 
-Your managed update settings apply to pipefall too. `pipefall status` says which
-of these hold on a machine.
+Your managed update settings apply to pipefall too. `pipefall status` shows which
+of these apply on a machine.
 
 </details>
 
@@ -386,33 +388,35 @@ wherever `CLAUDE_CONFIG_DIR` points.
 
 | What | Where |
 | --- | --- |
-| Its own folder | `~/.claude/pipefall/`: its program, the handovers and restores it writes, its working files, and a copy of `settings.json` before each change |
-| Its hooks | One in the plugin, at a session's start. In `~/.claude/settings.json`: 40 for each start of an agent of a charge, which name the charges (an agent that isn't one starts none), 41 for a compaction and 1 for a session's start |
-| Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` if no skill of yours has that name |
+| Its own folder | `~/.claude/pipefall/`: its program, the handovers and restores it writes, its working files, and a copy of `settings.json` from before each change it makes |
+| Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 82: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 41 that run around a compaction, and 1 that runs when a session starts |
+| Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` unless you already have a skill by that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
-| What it reads | Claude Code's session logs, subagent definitions and memory indexes, plugin records, and settings at every scope; when it installs or updates, the list of projects in Claude Code's `.claude.json`, to find their charges |
-| `pipefall transcript` | Writes where you tell it, `~/Documents` by default |
+| What it reads | Claude Code's session logs, subagent definitions and memory indexes, plugin records, and settings at every level; when it installs or updates, the list of projects in Claude Code's `.claude.json`, to find their charges |
+| `pipefall transcript` | Writes wherever you tell it, `~/Documents` by default |
 
-It never writes in a project: a charge's definition and memory are the project's own.
+It never writes inside a project: a charge's definition and memory belong to the
+project.
 
 ## Questions
 
-**Does it send anything anywhere?** Nothing about you or your sessions. Its only
-network use is the daily check for a release, and `pipefall update`: plain
-downloads from this repository's releases. A handover or a restore never touches
-the network.
+**Does it send anything anywhere?** Nothing about you or your sessions. It only
+uses the network for the daily release check and `pipefall update`, which are
+plain downloads from this repository's releases. Handovers and restores never
+touch the network.
 
-**What does it cost?** In context, a handover or a restore is the transcript
-[How big is a handover?](#how-big-is-a-handover) describes: never more than 40
+**What does it cost?** In context, a handover or restore is the transcript
+described in [How big is a handover?](#how-big-is-a-handover): never more than 40
 parts, roughly 100,000 tokens, and usually much less.
 
 In processes, an agent that isn't a charge starts none. An agent of a charge
-starts 40, which are done in about a fifth of a second when there's nothing to
-hand over. A compaction starts 41, and a session's start one or two.
+starts 40, which finish in about a fifth of a second when there's nothing to
+hand over. A compaction starts 41, and a session start one or two.
 
-**Can I see what an agent got?** Yes: `pipefall next` before it starts, `pipefall
-check` after, and the handover itself in `~/.claude/pipefall/state/`, one folder
-per project. `pipefall transcript` writes out any session the same way.
+**Can I see what an agent got?** Yes: `pipefall next` before it starts,
+`pipefall check` after, and the handover itself in `~/.claude/pipefall/state/`,
+in a folder per project. `pipefall transcript` writes out any session the same
+way.
 
 ## Licence
 
