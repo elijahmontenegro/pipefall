@@ -60,10 +60,6 @@ the result. A charge still needs someone looking at what it makes.
 - **Never fork, never start an agent.** An agent near its limit forked itself
   twice. A fork carries the whole context, and both died on their first turn with
   nothing done.
-- **A large step goes to a new agent once the running one is past about 300K.** A
-  step that took about 600K was given to an agent already at 404K, and it died
-  mid-step. A small step still resumes the running agent, which keeps its raw
-  context.
 - **Wait for your own runs in the foreground.** An agent that ends its turn while
   its tests run is handed back before their result, and the result reaches no one.
 - **Check every start.** Two faults were found only by checking:
@@ -91,7 +87,7 @@ For each step it:
 - wrote a brief naming the branch, the decisions the step builds, what to read
   first, and the checks to run;
 - checked the handover before starting a new agent, and the start after;
-- resumed a running agent with the next step when the step was small;
+- resumed a running agent with the next step;
 - told a running agent when the ground moved under it;
 - merged the step, recorded its choices, and tried the result before the next.
 
