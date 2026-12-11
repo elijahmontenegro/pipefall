@@ -321,7 +321,7 @@ irm https://github.com/elijahmontenegro/pipefall/releases/latest/download/instal
 Each one checks the signed list of releases and the program's checksum, then
 runs `pipefall install`. The first needs `curl` or `wget`, and `openssl` or
 `perl`. `PIPEFALL_VERSION` picks the release: `latest`, `stable`, or a version
-such as `0.4.0`.
+such as `0.4.1`.
 
 The plugin ends up in the same place. Its only hook, when a session starts,
 installs that same program and adds its hook entries to your `settings.json`, and

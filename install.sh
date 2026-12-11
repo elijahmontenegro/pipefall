@@ -15,7 +15,7 @@
 # startup file is touched.
 #
 # PIPEFALL_VERSION chooses the release: latest (the default), stable (the
-# newest a week old or more), or a version such as 0.4.0, which is installed
+# newest a week old or more), or a version such as 0.4.1, which is installed
 # even over a newer one. A withdrawn release is never installed.
 set -eu
 
