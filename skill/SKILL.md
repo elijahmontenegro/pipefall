@@ -93,10 +93,8 @@ PowerShell, start each with `& `.
   `"${PIPEFALL}" status` says whether pipefall does the work in this project, and
   if not, why: turned off, locked by the organisation, or not installed. It also
   says which charges the hook names.
-- **The next step goes to the running agent** by message, whatever its size: it
-  keeps its whole context. Don't start a new agent early to make room. If the
-  running one fills its context partway through a step, it stops there, and the
-  next agent carries on from that point.
+- **A running agent takes a next step by message,** with its whole context. A new
+  agent starts with the handover instead.
 - **When one stops** (its context full, a restart, a usage limit): look at what it
   left (its work-in-progress commits, what is uncommitted, anything of its still
   running). Let a running test batch finish, so its result is in the record. Then
