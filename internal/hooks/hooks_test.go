@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/restore"
@@ -245,7 +245,7 @@ func TestManagedEntries(t *testing.T) {
 // wait for, or Claude Code kills it before it goes in.
 func TestTheTimeoutsCoverTheWaits(t *testing.T) {
 	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
-	handover := charge.Wait + time.Duration(parts.Count-1)*parts.AfterExit
+	handover := carry.Wait + time.Duration(parts.Count-1)*parts.AfterExit
 	if seconds(HandoverTimeout) < handover+30*time.Second {
 		t.Errorf("a handover's parts may take %s, and their timeout is %d s", handover, HandoverTimeout)
 	}

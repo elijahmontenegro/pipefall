@@ -12,8 +12,9 @@
 //
 // The rendering is pipefall's own, in this process, as a person renders a
 // session: the log, in the default mode, into a folder, within the parts
-// there are entries for (the renderer's --parts). It reads the log only as
-// far as it stood when the event began. An earlier restore in the log is one
+// there are entries for (the renderer's --parts). So it holds the session's
+// newest work whole, up to around 2,000 lines, as a handover holds a charge's.
+// It reads the log only as far as it stood when the event began. An earlier restore in the log is one
 // line in it, as the renderer never renders a restore, so restores never
 // nest.
 //
@@ -38,7 +39,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/health"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
@@ -223,7 +224,7 @@ func (r *run) begin(in input, event string) bool {
 		}
 	}
 	r.project = filepath.Dir(r.sessionLog)
-	folder, err := charge.Renderings(r.project, charge.DataRoot(""))
+	folder, err := carry.Renderings(r.project, carry.DataRoot(""))
 	if err != nil {
 		r.fail(err)
 		return false
@@ -261,11 +262,11 @@ func (r *run) fail(err error) {
 // project is known, as the handover's, else in pipefall's data folder.
 func (r *run) errorsLog() string {
 	if r.project != "" {
-		if folder, err := charge.Renderings(r.project, charge.DataRoot("")); err == nil {
+		if folder, err := carry.Renderings(r.project, carry.DataRoot("")); err == nil {
 			return filepath.Join(folder, "errors.log")
 		}
 	}
-	root := charge.DataRoot("")
+	root := carry.DataRoot("")
 	os.MkdirAll(root, 0o755)
 	return filepath.Join(root, "errors.log")
 }

@@ -62,6 +62,10 @@ func (p Process) Alive() bool {
 	return err == nil && event == syscall.WAIT_TIMEOUT
 }
 
+// startedAs is for a start in words, which only systems with ps have: on
+// Windows a process's start is recorded in digits, its creation time.
+func startedAs(int, string) bool { return false }
+
 // createNoWindow is CREATE_NO_WINDOW, which the syscall package does not name:
 // the process gets a console no one sees, which the programs it runs share.
 const createNoWindow = 0x08000000

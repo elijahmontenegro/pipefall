@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
@@ -27,15 +27,14 @@ import (
 // pipefall's files, it checks the newest restore inserted, known by the hooks
 // Claude Code records as having printed it:
 //   - its parts in order and none missing, and joined as Claude Code joins
-//     them, equal byte for byte to the restore's rendering, ending at the
-//     line the transcript tool ends with; or the one line said instead, when
-//     the rendering came too late or could not be made;
+//     them, equal byte for byte to the restore's rendering; or the one line
+//     said instead, when the rendering came too late or could not be made;
 //   - the hook failures recorded around it, by their records, and pipefall's
 //     own, from its errors.log.
 func checkRestore(stdout, stderr io.Writer, session, projectDir, data string, show bool) int {
 	project := claude.ProjectDir(projectDir)
 	projectFolder := claude.SessionsFolder(project)
-	folder := filepath.Join(charge.DataRoot(data), filepath.Base(projectFolder))
+	folder := filepath.Join(carry.DataRoot(data), filepath.Base(projectFolder))
 	restores := filepath.Join(folder, "restore")
 	if session == "" {
 		if session = newestRestore(restores); session == "" {

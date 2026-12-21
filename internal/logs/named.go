@@ -99,3 +99,29 @@ func isFile(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().IsRegular()
 }
+
+// SessionIDs are the ids of the sessions a transcript holds, as its
+// "- session: `ID`" lines name them, each once, in order. A line counts at its
+// start only: what a session said of another is indented.
+func SessionIDs(doc string) []string {
+	const lead = "- session: `"
+	var ids []string
+	end := 0
+	for at := 0; at < len(doc); {
+		if at >= end && strings.HasPrefix(doc[at:], lead) {
+			rest := doc[at+len(lead):]
+			if i := strings.IndexByte(rest, '`'); i > 0 {
+				if id := rest[:i]; !slices.Contains(ids, id) {
+					ids = append(ids, id)
+				}
+				end = at + len(lead) + i + 1
+			}
+		}
+		i := strings.IndexByte(doc[at:], '\n')
+		if i < 0 {
+			break
+		}
+		at += i + 1
+	}
+	return ids
+}

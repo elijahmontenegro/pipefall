@@ -26,8 +26,10 @@ render more: run that as `"${PIPEFALL}" transcript ...`.
 
 - With no session named, the newest session of the project you are in.
 - A session by its id, the start of its id, or the path of its `.jsonl`. A
-  subagent by its `agent-...` id the same way, whichever session started it.
-  Several render as one transcript, oldest first.
+  subagent by its `agent-...` id the same way, whichever session started it. An
+  agent of a charge renders with the charge's agents that ended before it, as the
+  agent after it was given them. Several render as one transcript, oldest first,
+  just those named.
 - `-p NAME` (`--project`) looks in another project: its folder, or a fragment of
   its name. `-a` (`--all-projects`) looks in every project.
 - A claude.ai conversation exported as `.jsonl` (in `~/Downloads`, or the folder
@@ -63,10 +65,12 @@ where it wrote.
 ## The transcript
 
 A long session compacts many times. The default keeps the last stretch, since the
-last compaction, word for word, and puts the session's own compaction summaries in
-front of it, oldest first, under `### N of M`: what the session itself wrote down
-as it went. Each session has a header: its title, project and branch, id, how many
-summaries stand in, when, the tools used and the files changed.
+last compaction, word for word, then the stretches before it, whole, newest first,
+as many as bring the transcript to around 2,000 lines. In front come the session's
+own compaction summaries of what is older, oldest first, under `### N of M`: what
+the session itself wrote down as it went. Each session has a header: its title,
+project and branch, id, how many summaries stand in, when, the tools used and the
+files changed.
 
 Calls are one line each. A call that failed shows its output; the last few calls
 show what they returned. Calls the assistant reported on afterwards are left out:
@@ -77,12 +81,12 @@ records, with nothing added after it: whoever reads it picks up there.
 
 | Flag | What it does |
 | --- | --- |
-| `--last N` | keep the last N sessions word for word (default 1). A compaction is a boundary between sessions; N counts back across the whole transcript, and into the agent a log was handed from |
+| `--last N` | keep the last N sessions word for word (default: as many as `--cap`'s size holds). A compaction is a boundary between sessions; N counts back across the whole transcript, and through a charge's agents before the one named |
 | `--verbose` | every session word for word, every call with its full command |
 | `--no-summaries` | the same cut as the default, with nothing in front of it |
 | `--rungs N` | keep only the newest N summaries in front |
-| `--cap N` | bring the transcript to around N lines (default 2000; 0 for no limit) by leaving out older summaries; never the verbatim stretch, the first summary or the newest. `--around N` is the same option |
-| `--parts N` | keep the transcript within N parts of 10,000 UTF-16 units, as pipefall's hooks insert it: when the cap isn't enough, the oldest turns of the word-for-word stretch are left out, marked |
+| `--cap N` | bring the transcript to around N lines (default 2000): as many of the last sessions word for word as fit, unless `--last` says how many, then as many older summaries; never without the last session, the first summary or the newest. 0 turns it off: the last session and every summary. `--around N` is the same option |
+| `--parts N` | keep the transcript within N parts of 10,000 UTF-16 units, as pipefall's hooks insert it: when the last session alone is longer, its oldest turns are left out, marked |
 | `--no-tools` | the conversation alone: no calls or their outcomes |
 | `--full-commands` | every shell command whole; by default only the last 10 exchanges keep theirs |
 | `--since-gap [DAYS]` | count a silence of DAYS or more (default 7) as a boundary too |

@@ -97,7 +97,7 @@ func write(t *testing.T, path string, rows ...row) string {
 }
 
 // defaults are the command's: tools shown, the reported calls left out.
-var defaults = Options{ShowTools: true, DropReported: true, GistCommands: true, Summarize: true, Ladder: true, Resuming: true}
+var defaults = Options{ShowTools: true, DropReported: true, GistCommands: true, Keep: 1, Ladder: true, Resuming: true}
 
 func renderWith(t *testing.T, o Options, rows ...row) string {
 	t.Helper()
@@ -195,6 +195,24 @@ func TestAnAbandonedBranchDoesNotMakeTheLiveOneARestatement(t *testing.T) {
 		rec("assistant", "a1", "live", words("go on")))
 	if !strings.Contains(out, "word500") {
 		t.Error("the live block was elided against a dead branch")
+	}
+}
+
+// TestAMessageWrittenAgainUnderItsIdIsSaidOnce: Claude Code once wrote a
+// resumed session's messages again, under the ids they had. The repeat is cut
+// as one, and the first stays: its mark goes by the id both have.
+func TestAMessageWrittenAgainUnderItsIdIsSaidOnce(t *testing.T) {
+	long := rec("user", "u1", "", words(marked("the note in the middle")))
+	o := defaults
+	o.Keep = All
+	out := renderWith(t, o,
+		long,
+		rec("assistant", "a1", "u1", words("On it.")),
+		rec("user", "s1", "a1", words(summarised("1. The note."))),
+		long,
+		rec("assistant", "a2", "s1", words("Still on it.")))
+	if n := strings.Count(out, "the note in the middle"); n != 1 || strings.Index(out, "the note in the middle") > strings.Index(out, "On it.") {
+		t.Errorf("the message is there %d times, not once, where it was first said", n)
 	}
 }
 
@@ -459,7 +477,7 @@ func TestABlockThatIsAllSystemReminderDoesNotKillTheRender(t *testing.T) {
 const summary = "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. Work:\n   - the kappa finding, said once"
 
 func TestAnAPIRequestBlobIsALogOfWhatWasSent(t *testing.T) {
-	out := renderWith(t, Options{ShowTools: true, Ladder: true, Resuming: true},
+	out := renderWith(t, Options{ShowTools: true, Keep: All, Ladder: true, Resuming: true},
 		rec("user", "u0", "", words("open")),
 		rec("assistant", "a0", "u0", words("ack "+prose[:200])),
 		rec("user", "s1", "a0", words(summary)),
@@ -860,12 +878,13 @@ func TestALongSilenceIsACutInALogThatNeverCompacted(t *testing.T) {
 		!strings.Contains(out, "which no compaction summary covers") {
 		t.Errorf("%s", out)
 	}
-	o.Extra = 1
+	o.Keep = 2
 	if out := renderWith(t, o, rows...); !strings.Contains(out, "Done before.") || strings.Contains(out, silenceTail) {
 		t.Errorf("--last 2 did not walk back past the silence:\n%s", out)
 	}
-	if n := Gaps(write(t, filepath.Join(t.TempDir(), "s.jsonl"), rows...), 7); n != 1 {
-		t.Errorf("Gaps counts %d silences, want 1", n)
+	l, err := Read(write(t, filepath.Join(t.TempDir(), "s.jsonl"), rows...), o)
+	if err != nil || l.Epochs(o) != 2 {
+		t.Errorf("the silence does not part two epochs: %d, %v", l.Epochs(o), err)
 	}
 	if out := renderWith(t, defaults, rows...); !strings.Contains(out, "Done before.") {
 		t.Errorf("without --since-gap the silence cut:\n%s", out)

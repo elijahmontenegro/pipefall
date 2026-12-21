@@ -27,12 +27,13 @@ import (
 //
 // A charge whose name the entries don't hold yet loses nothing at its first
 // agent's start: that agent has no agent of the charge before it, so there is
-// nothing to hand over (handover returns when PreviousLog finds no log, before
-// anything else). Claude Code takes up a new definition, and changed entries,
+// nothing to hand over (charge.LineageOf holds none that has ended). A type
+// whose agents ran before it was made a charge has some, and its next start
+// needs the name. Claude Code takes up a new definition, and changed entries,
 // within the session; the entries are brought up to date at every session's
 // start, and by `pipefall next`, which the skill has Claude run before it
 // starts an agent of a charge, so a charge made in the middle of a session has
-// its name in them before its second agent starts. An install or an update
+// its name in them before its next agent starts. An install or an update
 // looks at every project Claude Code lists, so that a charge defined before
 // pipefall's program was, or before this version kept a record of charges, is
 // named from the start.

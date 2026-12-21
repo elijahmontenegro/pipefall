@@ -166,7 +166,7 @@ func (r *renderer) standIn(s string) (string, bool) {
 		}
 	}
 	doc := strings.Join(lines[start:end+1], "\n")
-	ids := sessionIDs(doc)
+	ids := logs.SessionIDs(doc)
 	if len(ids) == 0 {
 		return s, false
 	}
@@ -241,34 +241,6 @@ func isAre(n int) string {
 // anywhere a session id is looked for (logs.Named).
 func (r *renderer) locate(id string) (string, bool) { return logs.Named(r.path, id) }
 
-// sessionIDs are the ids a document's "- session:" lines name, each once,
-// in order.
-func sessionIDs(doc string) []string {
-	const lead = "- session: `"
-	var ids []string
-	seen := map[string]bool{}
-	end := 0
-	for pos := 0; pos < len(doc); {
-		if pos >= end && strings.HasPrefix(doc[pos:], lead) {
-			rest := doc[pos+len(lead):]
-			if j := strings.IndexByte(rest, '`'); j > 0 {
-				id := rest[:j]
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
-				}
-				end = pos + len(lead) + j + 1
-			}
-		}
-		k := strings.IndexByte(doc[pos:], '\n')
-		if k < 0 {
-			break
-		}
-		pos += k + 1
-	}
-	return ids
-}
-
 // queued is a message that arrived while the session was busy, as the user
 // record it is, and whether the record was one. A background task's notice
 // is not one, nor a message also written as an ordinary one; of a queue
@@ -282,9 +254,6 @@ func (r *renderer) queued(d ordered.Value) (ordered.Value, bool) {
 	s := text.TrimSpace(a.Get("prompt").Text)
 	if s == "" || text.HasPrefixLower(s, "<task-notification>") {
 		return d, false
-	}
-	if r.sent == nil {
-		r.sent = userTexts(r.path)
 	}
 	framed := "\n" + s + "\n"
 	if r.sent.has[s] {
@@ -337,68 +306,42 @@ func (t *texts) add(s string) {
 	}
 }
 
-// userTexts are the texts of every user message in the log, as written,
-// trimmed, to know a queued copy when it recurs.
-func userTexts(path string) *texts {
-	t := &texts{has: map[string]bool{}}
-	logs.EachRaw(path, func(rec logs.Record) error {
-		d := rec.Value
-		if d.Get("type").Str() != "user" {
-			return nil
-		}
-		c := d.Get("message").Get("content")
-		var all []string
-		switch c.Kind {
-		case ordered.String:
-			all = []string{c.Text}
-		case ordered.Array:
-			for _, b := range c.Arr {
-				if b.Kind == ordered.Object && b.Get("type").Str() == "text" {
-					all = append(all, b.Get("text").Str())
-				}
-			}
-		}
-		for _, s := range all {
-			if s = text.TrimSpace(s); s != "" {
+// addUser takes in what a record says when it is a user's message, trimmed, to
+// know a queued copy when it recurs. What a hook put in is no user's.
+func (t *texts) addUser(d ordered.Value) {
+	if d.Get("type").Str() != "user" || truthy(d.Get("hookContext")) {
+		return
+	}
+	for _, b := range blocksOf(d.Get("message").Get("content")) {
+		if b.Kind == ordered.Object && b.Get("type").Str() == "text" {
+			if s := text.TrimSpace(b.Get("text").Str()); s != "" {
 				t.add(s)
 			}
 		}
-		return nil
-	})
-	return t
+	}
 }
 
-// wordedMessages are the assistant messages that have words of their own,
-// by message id: a message is written as several records, its thinking,
-// its text and its calls, so whether it said anything beyond its thinking
-// is known only across them.
-func wordedMessages(path string) map[string]bool {
-	found := map[string]bool{}
-	logs.Each(path, func(rec logs.Record) error {
-		d := rec.Value
-		if d.Get("type").Str() != "assistant" {
-			return nil
-		}
-		m := d.Get("message")
-		c := m.Get("content")
-		worded := false
-		switch c.Kind {
-		case ordered.String:
-			worded = text.TrimSpace(c.Text) != ""
-		case ordered.Array:
-			for _, b := range c.Arr {
-				if b.Kind == ordered.Object && b.Get("type").Str() == "text" && text.TrimSpace(b.Get("text").Str()) != "" {
-					worded = true
-					break
-				}
+// worded reports whether a record is an assistant message's with words, and
+// names the message: one is written as several records, its thinking, its
+// text and its calls, so whether it said anything beyond its thinking is
+// known only across them.
+func worded(d ordered.Value) (string, bool) {
+	if d.Get("type").Str() != "assistant" {
+		return "", false
+	}
+	m := d.Get("message")
+	c := m.Get("content")
+	switch c.Kind {
+	case ordered.String:
+		return messageKey(d, m), text.TrimSpace(c.Text) != ""
+	case ordered.Array:
+		for _, b := range c.Arr {
+			if b.Kind == ordered.Object && b.Get("type").Str() == "text" && text.TrimSpace(b.Get("text").Str()) != "" {
+				return messageKey(d, m), true
 			}
 		}
-		if worded {
-			found[messageKey(d, m)] = true
-		}
-		return nil
-	})
-	return found
+	}
+	return "", false
 }
 
 // messageKey is what names an assistant message across its records: its

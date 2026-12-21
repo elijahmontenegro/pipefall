@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
@@ -29,7 +29,7 @@ import (
 // pipefall's restore: `restore prepare` or `restore --part K --parts N`, with
 // PIPEFALL_TEST_DEADLINE shortening the deadline.
 func TestMain(m *testing.M) {
-	charge.Transcript = fixture.Transcript
+	carry.Transcript = fixture.Transcript
 	if len(os.Args) > 1 && os.Args[1] == "restore" && os.Getenv("PIPEFALL_TEST_ROLE") == "restore" {
 		if d, err := time.ParseDuration(os.Getenv("PIPEFALL_TEST_DEADLINE")); err == nil {
 			Deadline = d

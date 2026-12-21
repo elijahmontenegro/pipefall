@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,18 +12,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/made"
 )
 
 // The comparison is held on made-up logs, with this module's pipefall built
 // once: two runs of one build are the same, in each mode; a difference
 // planted in one side's document is reported by kind and position, and
-// never by what it says; a revision is exported whole; and a restore
-// compares, its parts going in whole.
+// never by what it says; a revision is exported whole; a restore compares, its
+// parts going in whole; and a charge's past starts are replayed as they stood.
 
 var testBin string
 
 func TestMain(m *testing.M) {
+	idle() // a replay's sessions run as this binary
 	dir, err := os.MkdirTemp("", "pipefall-compare-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -172,6 +176,110 @@ func TestTwoRestoresOfOneBuildAreTheSameAndItsPartsGoIn(t *testing.T) {
 	if !same || !strings.Contains(report, "document: same") || !strings.Contains(report, "whole record: same") ||
 		!strings.Contains(report, "joined the document exactly true, in order true, in ") {
 		t.Errorf("%s", report)
+	}
+}
+
+// orchard writes a made-up project with a charge into a scratch Claude Code
+// folder, which it points the environment at, and gives its folder of sessions
+// and the project.
+func orchard(t *testing.T) (folder, project string) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, "claude"))
+	t.Setenv("CLAUDE_EXPORTS", filepath.Join(root, "downloads"))
+	project = filepath.Join(root, "work", "orchard")
+	agents := filepath.Join(project, ".claude", "agents")
+	if err := os.MkdirAll(agents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agents, "builder.md"), []byte("---\nname: builder\npipefall: true\n---\nBuild.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	project = claude.RealPath(project)
+	return claude.SessionsFolder(project), project
+}
+
+func clock(hour, minute int) time.Time { return time.Date(2026, 3, 1, hour, minute, 0, 0, time.UTC) }
+
+// TestEveryPastStartOfAChargeIsReplayedAsItStood: for each agent that started,
+// what the charge's logs held then is handed on: agents side by side are all
+// there, one in the middle of a run is not, and nothing written later is. The
+// report gives counts and short ids, never a word of the logs.
+func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
+	folder, project := orchard(t)
+	builder := func(id string, at time.Time) *made.Log {
+		return made.Agent(t, folder, "s1", id, "builder", project).At(at).Asked("Secret step of " + id + ".")
+	}
+	main := made.Session(t, folder, "s1", project).At(clock(8, 0)).Asked("Secret.")
+	builder("zero0000", clock(9, 0)).At(clock(9, 30)).HandedBack("Secret report.")
+	builder("aaaa0000", clock(10, 0)).At(clock(11, 0)).HandedBack("Secret report.")
+	builder("bbbb0000", clock(10, 1)).At(clock(11, 30)).HandedBack("Secret report.")
+	builder("long0000", clock(10, 2)).Said("Secret start.").At(clock(13, 0)).HandedBack("Secret report.")
+	// Cut off with its session, which says so when it is opened again.
+	builder("cuts0000", clock(10, 3)).Said("Secret half.").At(clock(15, 0)).Asked("Go on.").HandedBack("Secret report.")
+	main.At(clock(11, 45)).Notified("cuts0000", "stopped")
+	builder("cccc0000", clock(12, 0)).At(clock(12, 30)).HandedBack("Secret report.")
+	builder("dddd0000", clock(14, 0)).At(clock(14, 30)).HandedBack("Secret report.")
+	made.Agent(t, folder, "s1", "look0000", "Explore", project).At(clock(11, 0)).Asked("Look.").HandedBack("Seen.")
+
+	charges, err := chargesOf([]string{project})
+	if err != nil || len(charges) != 1 || len(charges[0].agents) != 7 {
+		t.Fatalf("%d charges, %v", len(charges), err)
+	}
+	a, b := &side{name: "A", bin: testBin}, &side{name: "B", bin: testBin}
+	report, ok := charges[0].run(testOptions(t), a, b, 0, true)
+	if !ok {
+		t.Errorf("the build loses work, or hands on some still running")
+	}
+	for _, want := range []string{
+		": 7 agents, 7 starts replayed\n",
+		"start 1 of 7, zero0000: A 0 agents, 0 lines, 0 parts; B 0 agents, 0 lines, 0 parts;\n",
+		"start 2 of 7, aaaa0000: A 1 agents, ",
+		"start 5 of 7, cuts0000: A 1 agents, ",
+		"start 6 of 7, cccc0000: A 4 agents, ", // zero, aa, bb and the one cut off; not the one that goes on till one
+		"; 1 still running\n",
+		"start 7 of 7, dddd0000: A 6 agents, ",
+		"  B: 6 starts handed on work: 1 (1 to 6) agents, ",
+		"     finished agents left out of every later start: 0\n     starts handed the work of an agent still running: 0\n",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("no %q in:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "Secret") || strings.Contains(report, "orchard") || strings.Contains(report, "failed") {
+		t.Errorf("the report says what a log holds, or a start failed:\n%s", report)
+	}
+	// The newest starts alone: what ended before them was for others to hand on.
+	report, ok = charges[0].run(testOptions(t), a, b, 1, false)
+	if !ok || !strings.Contains(report, ": 7 agents, 1 starts replayed\n") || strings.Contains(report, "start 7 of 7") {
+		t.Errorf("the newest start alone:\n%s", report)
+	}
+}
+
+// TestTheReplaySaysWhatABuildLoses: an agent that ended and is in none of the
+// later starts, and a start handed the work of an agent still running, are
+// each named, and held against the build.
+func TestTheReplaySaysWhatABuildLoses(t *testing.T) {
+	folder, project := orchard(t)
+	for i, id := range []string{"one00000", "two00000", "six00000"} {
+		l := made.Agent(t, folder, "s1", id, "builder", project).At(clock(9+i, 0)).Asked("Build.").Said("Half.")
+		l.At(clock(9+i, 30)).HandedBack("Built.")
+	}
+	made.Agent(t, folder, "s1", "busy0000", "builder", project).At(clock(9, 45)).Asked("Build.").Said("Half.").At(clock(16, 0)).HandedBack("Built.")
+	charges, err := chargesOf([]string{project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := charges[0]
+	got := []handed{{}, {ids: []string{"agent-one00000"}, lines: 60}, {ids: []string{"agent-one00000", "agent-busy0000"}, lines: 90}, {ids: []string{"agent-one00000"}, lines: 70}}
+	text, ok := r.sum(&side{name: "B"}, r.starts, got)
+	if ok || !strings.Contains(text, "left out of every later start: 1: two00000\n") || !strings.Contains(text, "agent still running: 1: two00000\n") ||
+		!strings.Contains(text, "3 starts handed on work: 1 (1 to 2) agents, 70 (60 to 90) lines") {
+		t.Errorf("%v:\n%s", ok, text)
+	}
+	got[3] = handed{err: errors.New("exit status 1")}
+	if text, ok := r.sum(&side{name: "B"}, r.starts, got); ok || !strings.Contains(text, "starts that failed: 1: 4 (exit status 1)\n") {
+		t.Errorf("a failure is not said:\n%s", text)
 	}
 }
 

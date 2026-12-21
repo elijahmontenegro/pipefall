@@ -1,11 +1,11 @@
 // Package next says, before an agent of a charge starts, what its handover
-// will be: the charge's previous agent (the latest by its log's time), how
-// many parts its handover's transcript cuts into, its lines, the sessions it
-// covers, and its last lines, so a wrong or missing handover is seen before an
-// agent starts on it.
+// will be: which of the charge's agents go in, whole, and which are left out
+// because they are still running; how many parts its transcript cuts into, its
+// lines, the sessions it covers, and its last lines, so a wrong or missing
+// handover is seen before an agent starts on it.
 //
 // It renders through the hook's own code into the hook's own folder, so the
-// hook reuses the rendering as long as the previous agent's log does not change
+// hook reuses the rendering as long as no agent of the charge ends, or goes on,
 // before the start.
 //
 // First it brings pipefall's settings entries up to date with the charges
@@ -20,14 +20,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/register"
@@ -66,32 +68,32 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	entries(stdout, name, project)
 	projectFolder := claude.SessionsFolder(project)
-	log := charge.PreviousLog(projectFolder, name, "")
-	if log == "" {
-		fmt.Fprintf(stdout, "no earlier agent of %s in %s: the next one starts with no handover\n", name, project)
+	lineage := charge.LineageOf(projectFolder, name, "", time.Time{})
+	if len(lineage.Ended) == 0 {
+		fmt.Fprintf(stdout, "no earlier agent of %s has ended in %s: the next one starts with no handover\n", name, project)
+		running(stdout, lineage)
 		return 0
 	}
-	folder, err := charge.Renderings(projectFolder, charge.DataRoot(a.Options["data"]))
+	folder, err := carry.Renderings(projectFolder, carry.DataRoot(a.Options["data"]))
 	if err != nil {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
 	}
-	info, err := os.Stat(log)
+	rendering, err := carry.Render(lineage.Logs(), parts.Count, folder)
 	if err != nil {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
 	}
-	stem := charge.StemOf(log, info, parts.Count)
-	rendering, err := charge.Render(log, parts.Count, folder)
-	if err != nil {
-		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
-		return 1
+	held := logs.SessionIDs(rendering)
+	fmt.Fprintf(stdout, "agents handed on: %d of the %d that have ended, in the order they ended:\n", len(held), len(lineage.Ended))
+	for _, agent := range lineage.Ended {
+		if slices.Contains(held, agent.ID()) {
+			fmt.Fprintf(stdout, "  %s (session %s), ended %s\n", agent.ID(), agent.Session(), agent.Ended.UTC().Format("2006-01-02 15:04 UTC"))
+		}
 	}
-	pieces := parts.Cut(rendering)
+	running(stdout, lineage)
 	lines := text.SplitLines(rendering, false)
-	fmt.Fprintf(stdout, "previous agent: %s (session %s)\n", filepath.Base(log), filepath.Base(filepath.Dir(filepath.Dir(log))))
-	fmt.Fprintf(stdout, "parts: %d, lines: %d, sessions: %d, transcript: %s.md\n",
-		len(pieces), len(lines), charge.Sessions, stem)
+	fmt.Fprintf(stdout, "parts: %d, lines: %d, transcript: %s.md\n", len(parts.Cut(rendering)), len(lines), carry.Stem(lineage.Logs(), parts.Count))
 	for number, line := range lines {
 		if strings.HasPrefix(line, "# Session:") {
 			fmt.Fprintf(stdout, "  line %d: %s\n", number+1, runes(line, 110))
@@ -102,6 +104,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  %s\n", line)
 	}
 	return 0
+}
+
+// running names the charge's agents still at work, whose work goes to no one
+// until they end.
+func running(stdout io.Writer, lineage charge.Lineage) {
+	for _, agent := range lineage.Running {
+		fmt.Fprintf(stdout, "left out, still running: %s (session %s): it is handed on once it ends\n", agent.ID(), agent.Session())
+	}
 }
 
 // entries brings the settings entries up to date, and says what they do for

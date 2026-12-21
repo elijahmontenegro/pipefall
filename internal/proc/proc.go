@@ -21,6 +21,21 @@ func (p Process) String() string {
 	return fmt.Sprintf("%d %d", p.PID, p.Start)
 }
 
+// Recorded reports whether the process pid is running and is the one that
+// started at start, as Claude Code records it (procStart in its list of
+// sessions): in digits, the system's own units, as Process.Start holds them;
+// or in words, as `ps -o lstart=` prints it in UTC. A start it can't compare
+// is no match.
+func Recorded(pid int, start string) bool {
+	if pid <= 0 || start == "" {
+		return false
+	}
+	if n, err := strconv.ParseUint(start, 10, 64); err == nil {
+		return n > 0 && Process{PID: pid, Start: n}.Alive()
+	}
+	return Process{PID: pid}.Alive() && startedAs(pid, start)
+}
+
 // Parse reads a marker's "pid start", or a bare "pid".
 func Parse(s string) (Process, bool) {
 	fields := strings.Fields(s)

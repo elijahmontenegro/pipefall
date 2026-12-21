@@ -278,15 +278,18 @@ func (g *Rewinds) answered(u string) bool {
 	return false
 }
 
-// Abandoned are the records of the log at path its pruning rule leaves out:
-// a claude.ai export's regenerated answers, a Claude Code log's rewinds.
-func Abandoned(path string) map[string]bool {
-	if IsExport(path) {
-		var g Regenerations
-		Each(path, func(r Record) error { g.Add(r.Value); return nil })
-		return g.Dropped()
+// Pruner gathers a log's tree by the rule for its kind, and gives the records
+// to leave out: Regenerations for a claude.ai export, Rewinds for a Claude
+// Code log.
+type Pruner interface {
+	Add(d ordered.Value)
+	Dropped() map[string]bool
+}
+
+// PrunerOf is the Pruner for a log, an export or not.
+func PrunerOf(export bool) Pruner {
+	if export {
+		return &Regenerations{}
 	}
-	var g Rewinds
-	Each(path, func(r Record) error { g.Add(r.Value); return nil })
-	return g.Dropped()
+	return &Rewinds{}
 }

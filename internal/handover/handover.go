@@ -1,21 +1,21 @@
-// Package handover is the SubagentStart hook: it puts the previous agent of a
-// charge into the next one's context.
+// Package handover is the SubagentStart hook: it puts the work of a charge's
+// agents before into the next one's context.
 //
 // Claude Code runs the hook once per part, each hook entry with its own
 // --part, when an agent of a charge starts: the entries' matcher names the
 // charges (internal/hooks). It acts only for an agent whose definition takes
 // a charge here, and only when the agent is new rather than resumed. Then the
-// latest earlier agent of that charge in the project is rendered as a
-// transcript, in this process, once however many entries ask, and each entry
-// returns its part of it as additionalContext, finishing only after the part
-// before it, so that Claude Code inserts the parts in order before the
-// agent's first word.
+// charge's lineage, every agent of it in the project whose work has ended, in
+// the order they ended (charge.LineageOf), is rendered as a transcript, in
+// this process, once however many entries ask, and each entry returns its part
+// of it as additionalContext, finishing only after the part before it, so that
+// Claude Code inserts the parts in order before the agent's first word.
 //
 // The parts are the transcript and nothing else: no label, no note. Joined as
 // Claude Code joins them, they are the transcript file byte for byte
-// (parts.Cut). Its size is the transcript's own: the renderer's cap of about
-// 2,000 lines (charge.Lines), as a restore's has, and within the parts there
-// are entries for (the renderer's --parts).
+// (parts.Cut). How much of the lineage it holds is the transcript's own to
+// settle, as a restore's is: the newest work whole, up to around 2,000 lines,
+// within the parts there are entries for (the renderer's --parts).
 //
 // Each part notes the handover for the next session's upkeep, which reads
 // Claude Code's record of what went in and tells the person of any part
@@ -39,6 +39,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/health"
@@ -52,11 +53,11 @@ import (
 )
 
 // The steps a test replaces: the wait for the parts before, the rendering,
-// and the search for the previous agent.
+// and the search for the agents before.
 var (
-	follow      = parts.Follow
-	render      = charge.Render
-	previousLog = charge.PreviousLog
+	follow    = parts.Follow
+	render    = carry.Render
+	lineageOf = charge.LineageOf
 )
 
 // hook is one part's run.
@@ -68,7 +69,7 @@ type hook struct {
 	isCharge      bool
 	projectFolder string
 	folder        string
-	key           string // the order's key, once this registration does the work
+	key           string // the order's key, once this registration does the work: the agent's own
 	entered       bool   // in the order: the parts after it follow it
 	said          bool
 }
@@ -136,10 +137,6 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	if resumed {
 		return
 	}
-	log := previousLog(h.projectFolder, agentType, h.agentID)
-	if log == "" {
-		return
-	}
 	// Every registration that fires runs this; the one that claims the start
 	// does it.
 	works, err := standing.Works(project, "agent-"+h.agentID, 24*time.Hour)
@@ -151,21 +148,24 @@ func (h *hook) run(args []string, stdin io.Reader) {
 		h.isCharge = false // the other registration speaks for this start
 		return
 	}
-	if h.folder, err = charge.Renderings(h.projectFolder, charge.DataRoot("")); err != nil {
+	if h.folder, err = carry.Renderings(h.projectFolder, carry.DataRoot("")); err != nil {
 		h.fail(err)
 		return
 	}
-	// One look at the log names the rendering, so every part of the start
-	// names the same.
-	info, err := os.Stat(log)
+	// From here a part that fails still keeps the order (fail).
+	h.key = "start-" + h.agentID
+	lineage, err := carry.Lineage(h.folder, h.agentID, func() charge.Lineage {
+		return lineageOf(h.projectFolder, agentType, h.agentID, time.Time{})
+	})
 	if err != nil {
 		h.fail(err)
 		return
 	}
-	stem := charge.StemOf(log, info, count)
-	// From here a part that fails still keeps the order (fail).
-	h.key = stem + "-" + h.agentID
-	text, err := render(log, count, h.folder)
+	if len(lineage.Ended) == 0 {
+		return
+	}
+	stem := carry.Stem(lineage.Logs(), count)
+	text, err := render(lineage.Logs(), count, h.folder)
 	if err != nil {
 		h.fail(err)
 		return
@@ -265,10 +265,10 @@ func (h *hook) fail(err error) {
 func (h *hook) log(err error) {
 	folder := h.folder
 	if folder == "" && h.projectFolder != "" {
-		folder, _ = charge.Renderings(h.projectFolder, charge.DataRoot(""))
+		folder, _ = carry.Renderings(h.projectFolder, carry.DataRoot(""))
 	}
 	if folder == "" {
-		folder = charge.DataRoot("")
+		folder = carry.DataRoot("")
 		os.MkdirAll(folder, 0o755)
 	}
 	entry := fmt.Sprintf("%s part %d, %s\n%v\n\n", h.agentID, h.part, time.Now().UTC().Format(time.RFC3339), err)

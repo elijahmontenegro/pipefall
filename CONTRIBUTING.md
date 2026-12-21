@@ -145,12 +145,38 @@ and the next session's upkeep also read the join Claude Code used there; if it
 is ever not one line end, pipefall keeps the join seen in its state, cuts the
 parts to come for it (`parts.CutWith`), and tells the person once. A handover
 made before labels were dropped is also known by its parts'
-labels, `[The transcript of ... before you, part K of N]`, so the chain of
-handovers runs through older logs. A handover or a restore stands there as one
-line. `pipefall check`
+labels, `[The transcript of ... before you, part K of N]`. A handover or a restore
+stands there as one line. `pipefall check`
 reads the same records to compare the parts with the transcript, and the next
 session's upkeep tells the person, in a `systemMessage` the model never sees,
 of any that went in with parts missing.
+
+## What a handover holds
+
+`charge.LineageOf` finds the work a new agent goes on from: every agent of the
+charge in the project that has ended, in the order they ended, by the last record
+in each one's log. It never goes by which agent was handed which: agents of one
+charge run side by side, and following such links loses all but one of them. Nor
+does it go by a file's modification time, which backups and scanners move.
+
+An agent is still running, and so left out, only when three things all hold:
+
+1. its own log shows no end: no report handed back, no turn ended, no API failure
+   and no interruption, or one after which it was messaged again;
+2. the log of the session that started it has recorded no end for it since;
+3. that session is running, by Claude Code's list in `~/.claude/sessions`: the
+   process is there, and started when the list says.
+
+Where any of these can't be told, the agent has ended. So work cut off by a restart
+is handed on, never lost. Nothing is decided by how long ago something was written.
+
+The first of a start's parts to come finds the lineage, and keeps it for the rest
+(`carry.Lineage`): an agent can end while the parts are starting, and parts of two
+transcripts would make neither. The transcript tool then takes the work from the
+newest back, up to its size, for handovers and restores alike (`draft.walk` in
+`internal/transcript`). How long a stretch is can only be known by rendering it, so
+the renderer reads each log once (`render.Read`) and writes it as often as asked
+(`Log.Write`).
 
 ## Checking a change to the renderer
 
@@ -160,6 +186,7 @@ of any that went in with parts missing.
 go run ./tools/compare render -a HEAD -pick 6 -agents 4
 go run ./tools/compare render -a HEAD -all -j 4 -- --verbose
 go run ./tools/compare restore -a HEAD -pick 3
+go run ./tools/compare handover -a HEAD -j 4
 ```
 
 - `-a` names the build to compare against: a pipefall binary, or any revision of
@@ -171,6 +198,13 @@ go run ./tools/compare restore -a HEAD -pick 3
 - `restore` does the same for what pipefall puts back after a compaction, then
   starts the parts as Claude Code does, and checks that they insert the transcript
   whole and in order.
+- `handover` replays every past start of your charges, in the projects you name by
+  their folders or in all of them: it lays the charge's logs out in a scratch folder
+  as they stood when each agent started, and has both builds hand them on. It says
+  how many agents and lines the starts were handed, which finished agents each build
+  leaves out of every later start, and which starts it hands the work of an agent
+  that was still running. It names agents by the first eight characters of their
+  ids, and `-each` prints a line for every start.
 - Each difference is reported by kind (a block missing, extra, moved or reworded,
   spacing, an elision, the transcript's structure) and by position, never by what a
   log says, so a run can be shared.
@@ -208,7 +242,7 @@ make two releases into a scratch repository.
 | Where | What |
 | --- | --- |
 | `cmd/pipefall/` | The command, and the tests that run it whole |
-| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), the hooks (`handover`, `restore`, `parts`, `charge`, `check`), installing and updating (`register`, `settings`, `update`, `own`) |
+| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), the hooks (`handover`, `restore`, `carry`, `parts`, `charge`, `check`), installing and updating (`register`, `settings`, `update`, `own`) |
 | `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its one hook, and the launcher it runs |
 | `skill/`, `templates/`, `docs/` | The skills pipefall installs, and what they carry |
 | `install.sh`, `install.ps1` | The one-line installers |

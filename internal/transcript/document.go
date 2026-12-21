@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
@@ -47,95 +48,222 @@ type flags struct {
 	rungs                                       int
 }
 
-func (f flags) any() bool {
-	return f.verbose || f.noSummaries || f.noTools || f.fullCommands || f.sinceGap != 0 || f.rungs != 0
+// reads reports whether the flags change what of a log is read, and so not
+// only how it is written.
+func (f flags) reads() bool { return f.noTools || f.sinceGap != 0 }
+
+// source is a log a document may render: one a person named, or one of the
+// lineage that leads to it.
+type source struct {
+	logs.Upto
+	named bool
 }
 
-// sessions counts how many sessions each log holds: one per compaction (and
-// per long silence, under --since-gap), and one more when anything happened
-// after the last.
-type sessions struct {
-	sinceGap float64
-	held     map[string][2]int
-}
-
-// of is a log's live tail, 1 or 0, and the sessions it holds.
-func (s *sessions) of(path string) (live, have int) {
-	if c, ok := s.held[path]; ok {
-		return c[0], c[1]
+// sources are the logs of a command line, oldest first: several in the order
+// they started; one of an agent of a charge, after the charge's agents before
+// it, in the order they ended, as they stood when it ended itself: what the
+// agent after it was given.
+func sources(paths []string) []source {
+	var list []source
+	if len(paths) == 1 {
+		if l, ok := charge.Of(paths[0]); ok {
+			for _, u := range l.Logs() {
+				list = append(list, source{u, logs.SamePath(u.Path, paths[0])})
+			}
+			return list
+		}
 	}
-	if logs.UncompactedTurns(path) > 0 {
-		live = 1
+	for _, p := range paths {
+		list = append(list, source{logs.Upto{Path: p}, true})
 	}
-	have = live + logs.Scan(path, true).Compactions + render.Gaps(path, s.sinceGap)
-	s.held[path] = [2]int{live, have}
-	return live, have
+	if len(list) > 1 {
+		started := map[string]string{}
+		for _, p := range paths {
+			started[p] = logs.Scan(p, false).Started
+		}
+		sort.SliceStable(list, func(i, j int) bool { return started[list[i].Path] < started[list[j].Path] })
+	}
+	return list
 }
 
-// allocate spends --last's budget of sessions from the end of the document
-// backwards: a log that holds k of them gives up to k, the last costing
-// nothing past its own. It gives which logs keep their record after the cut
-// and how far each walks its cut back.
-func allocate(paths []string, s *sessions, last int) ([]bool, []int) {
-	tails := make([]bool, len(paths))
-	extras := make([]int, len(paths))
-	budget := max(1, last)
-	for i := len(paths) - 1; i >= 0 && budget > 0; i-- {
-		_, have := s.of(paths[i])
-		if have <= 0 {
+// draft is a document in the making: the logs it may render, oldest first, and
+// how much of each goes in.
+type draft struct {
+	flags   flags
+	last    int // how many epochs --last asks for, or 0
+	around  int // --cap's lines, or 0
+	room    int // --parts, or 0
+	sources []source
+	// head is what comes before the sessions: the preamble and its note, which
+	// names the logs at paths.
+	head func(paths []string) string
+	// keep is how many of each log's newest epochs go in word for word.
+	keep []int
+	// logs are the logs as read each on its own, to measure them, and texts
+	// what each was last written as, with how many of its epochs.
+	logs  []*render.Log
+	texts []measured
+	alone bool // there is one log, so on its own is how it is read
+}
+
+type measured struct {
+	keep int
+	text string
+}
+
+// options are how the i-th log is written with its newest keep epochs word for
+// word.
+func (d *draft) options(i, keep int, f flags) render.Options {
+	stems := map[string]bool{}
+	for _, s := range d.sources {
+		stems[claude.Stem(s.Path)] = true
+	}
+	return render.Options{
+		ShowTools:    !f.noTools,
+		DropReported: !f.verbose,
+		GistCommands: !f.verbose && !f.fullCommands,
+		Keep:         keep,
+		Ladder:       !f.noSummaries,
+		SinceGap:     f.sinceGap,
+		RungLimit:    max(0, f.rungs),
+		Resuming:     i == len(d.sources)-1,
+		LadderMarks:  true,
+		Rendering:    stems,
+	}
+}
+
+// settle decides how much of each log goes in, and leaves out the logs that
+// give nothing. The newest epoch goes in whole, then the ones before it, whole,
+// newest first, through one log and then the log before it: as many as --last
+// asks for, else as many as bring the document to around --cap's lines and fit
+// within --parts. The log the walk ends in gives the summaries of what is older in it; the logs
+// before that one give nothing, unless a person named them.
+func (d *draft) settle() error {
+	n := len(d.sources)
+	d.keep, d.logs, d.texts, d.alone = make([]int, n), make([]*render.Log, n), make([]measured, n), n == 1
+	if d.flags.verbose && d.last == 0 {
+		// Every session a person named, whole, with no size to come near.
+		for i, s := range d.sources {
+			if s.named {
+				d.keep[i] = render.All
+			}
+		}
+	} else if err := d.walk(); err != nil {
+		return err
+	}
+	var given draft
+	for i, s := range d.sources {
+		k := d.keep[i]
+		if k == 0 && !s.named && i < n-1 {
 			continue
 		}
-		take := min(budget, have)
-		tails[i] = true
-		extras[i] = take - 1
-		budget -= take
+		if d.flags.verbose && k > 0 {
+			k = render.All
+		}
+		given.sources, given.keep, given.logs = append(given.sources, s), append(given.keep, k), append(given.logs, d.logs[i])
 	}
-	return tails, extras
+	d.sources, d.keep, d.logs = given.sources, given.keep, given.logs
+	return nil
 }
 
-// document renders the logs as one document: each session's header, the
-// sessions' bodies, and in front the preamble with its note. It gives the
-// document, the notes the render wrote, and whether keeping it within room
-// parts changed it: lines left out, or broken.
-func document(paths []string, tails []bool, extras []int, note string, around, room int, f flags) (string, []string, bool, error) {
-	corpus := &paste.Set{}
-	seen := map[string]bool{}
-	rendering := map[string]bool{}
-	for _, p := range paths {
-		rendering[claude.Stem(p)] = true
-	}
-	var rendered []string
-	var notes []string
-	for i, p := range paths {
-		last := i == len(paths)-1
-		s, err := render.Render(p, render.Options{
-			ShowTools:    !f.noTools,
-			DropReported: !f.verbose,
-			GistCommands: !f.verbose && !f.fullCommands,
-			Summarize:    !f.verbose,
-			Ladder:       !f.noSummaries,
-			NoTail:       !f.verbose && !tails[i],
-			Extra:        extras[i],
-			SinceGap:     f.sinceGap,
-			RungLimit:    max(0, f.rungs),
-			Resuming:     last,
-			LadderMarks:  true,
-			Rendering:    rendering,
-			Corpus:       corpus,
-			Seen:         seen,
-		})
-		if err != nil {
-			return "", notes, false, err
+// walk takes epochs into the document, from the newest back, until it holds as
+// many as it should.
+func (d *draft) walk() error {
+	taken, size := 0, 0
+	for i := len(d.sources) - 1; i >= 0; i-- {
+		if err := d.read(i); err != nil {
+			return err
 		}
-		notes = append(notes, s.Notes...)
-		rendered = append(rendered, s.Text)
+		for k := 1; k <= d.logs[i].Epochs(d.options(i, k, d.flags)); k++ {
+			with := 0
+			switch {
+			case d.last > 0:
+				if taken == d.last {
+					return nil
+				}
+			case d.around == 0:
+				if taken > 0 {
+					return nil
+				}
+			default:
+				// One more goes in while the document stays within the size,
+				// or, past it, lands nearer to it than without; and never one
+				// that could not go in whole.
+				var fits bool
+				var err error
+				if with, fits, err = d.lines(i, k); err != nil {
+					return err
+				}
+				if taken > 0 && (!fits || with > d.around && with-d.around >= abs(size-d.around)) {
+					return nil
+				}
+			}
+			d.keep[i], size = k, with
+			taken++
+		}
 	}
-	var body string
-	if len(rendered) > 1 {
+	return nil
+}
+
+// read reads the i-th log on its own, once.
+func (d *draft) read(i int) (err error) {
+	if d.logs[i] == nil {
+		d.logs[i], err = render.Read(d.sources[i].Path, d.options(i, 0, d.flags))
+	}
+	return err
+}
+
+// lines is how many lines the document's sessions take with the epochs taken so
+// far and the i-th log's newest keep ones, counting, of the summaries that
+// stand for what is older, only those that must stay; and whether the document
+// then fits within its parts.
+func (d *draft) lines(i, keep int) (n int, fits bool, err error) {
+	var paths, texts []string
+	for j, s := range d.sources {
+		k := d.keep[j]
+		if j == i {
+			k = keep
+		}
+		if k == 0 && !s.named {
+			continue
+		}
+		if err := d.read(j); err != nil {
+			return 0, false, err
+		}
+		if m := d.texts[j]; m.text == "" || m.keep != k {
+			d.texts[j] = measured{k, d.logs[j].Write(d.options(j, k, d.flags)).Text}
+		}
+		paths, texts = append(paths, s.Path), append(texts, d.texts[j].text)
+	}
+	body, _, _, _ := compose(paths, texts, render.Fewest)
+	for l := range strings.SplitSeq(body, "\n") {
+		if l != render.LadderOpen && l != render.LadderClose {
+			n++
+		}
+	}
+	return n, d.room == 0 || within(breakLong(d.head(paths)), breakLong(body), d.room), nil
+}
+
+// within reports whether a document of head and body fits in room parts, as
+// pipefall's hooks cut it.
+func within(head, body string, room int) bool {
+	return len(parts.CutWith(head+"\n\n"+render.StripLadderMarks(body), sent.Joiner())) <= room
+}
+
+func abs(n int) int { return max(n, -n) }
+
+// compose makes one body of the sessions' texts, each as rendered from the log
+// at the same place in paths: the headers in front, stacked, when there are
+// several, then the sessions in order; what a later summary or a hook's
+// appendix repeats said once; and the summaries fitted to around lines, their
+// marks left in. It gives how many lines were repeats, how many summaries were
+// repeats whole, and how many were left out for length.
+func compose(paths, texts []string, around int) (body string, repeats, emptied, capped int) {
+	if len(texts) > 1 {
 		// The headers go up front, stacked, each title with its session's
 		// id; the bodies follow in order.
 		var heads, bodies []string
-		for i, part := range rendered {
+		for i, part := range texts {
 			h, b := splitHeader(part)
 			lines := text.Lines(strings.TrimRightFunc(h, text.IsSpace))
 			head := ""
@@ -148,10 +276,67 @@ func document(paths []string, tails []bool, extras []int, note string, around, r
 		}
 		body = strings.Join(heads, "\n\n") + "\n\n" + strings.Join(bodies, "\n\n")
 	} else {
-		body = strings.Join(rendered, "\n\n")
+		body = strings.Join(texts, "\n\n")
 	}
-	body = render.DedupeAppendices(body)
-	body, repeats, emptied := render.DedupeLadders(body, true)
+	body, repeats, emptied = render.DedupeLadders(render.DedupeAppendices(body), true)
+	// The size counts the sessions, not the preamble in front of them.
+	body, capped = render.FitLaddersMarked(body, around)
+	return render.RenumberSummaries(body), repeats, emptied, capped
+}
+
+// write renders the logs, oldest first, so that a paste can only restate what
+// is already rendered: each as the document has it, and as the whole record
+// does. It gives what the document's renders noted too. A log is read once for
+// both, unless the flags change what is read, or the log shares records with an
+// earlier one that the whole record holds and the document left out.
+func (d *draft) write() (doc, whole, notes []string, err error) {
+	corpus, seen, held := &paste.Set{}, map[string]bool{}, map[string]bool{}
+	both := !d.flags.reads()
+	for i, s := range d.sources {
+		o := d.options(i, d.keep[i], d.flags)
+		o.Corpus, o.Seen = corpus, seen
+		l := d.logs[i]
+		if !d.alone || l == nil {
+			if l, err = render.Read(s.Path, o); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		written := l.Write(o)
+		doc, notes = append(doc, written.Text), append(notes, written.Notes...)
+		if both = both && !l.Claimed(held); both {
+			o := d.options(i, render.All, flags{})
+			o.Seen = held
+			whole = append(whole, l.Write(o).Text)
+		}
+	}
+	if both {
+		return doc, whole, notes, nil
+	}
+	whole, corpus, held = nil, &paste.Set{}, map[string]bool{}
+	for i, s := range d.sources {
+		o := d.options(i, render.All, flags{})
+		o.Corpus, o.Seen = corpus, held
+		written, err := render.Render(s.Path, o)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		whole = append(whole, written.Text)
+	}
+	return doc, whole, notes, nil
+}
+
+// document makes a document of the logs' texts: head, then the sessions, their
+// summaries fitted to around lines, the whole kept within room parts: by
+// leaving out more of the older summaries, and only then the oldest of what is
+// kept word for word. It gives the document and what it did.
+func document(paths, texts []string, head string, around, room int) (string, []string, error) {
+	var notes []string
+	body, repeats, emptied, capped := compose(paths, texts, around)
+	size := "around " + text.Commas(int64(around)) + " lines"
+	if room > 0 && !within(breakLong(head), breakLong(body), room) {
+		size = fmt.Sprintf("within %d parts", room)
+		body, repeats, emptied, capped = compose(paths, texts, render.Fewest)
+	}
 	if repeats > 0 {
 		n := fmt.Sprintf("transcript: removed %s summary lines a later summary repeats word for word", text.Commas(int64(repeats)))
 		if emptied > 0 {
@@ -159,33 +344,24 @@ func document(paths []string, tails []bool, extras []int, note string, around, r
 		}
 		notes = append(notes, n)
 	}
-	// The size counts the sessions, not the preamble in front of them.
-	body, capped := render.FitLaddersMarked(body, around)
 	if capped > 0 {
-		notes = append(notes, fmt.Sprintf("transcript: left out %d older summaries to bring the document to around %s lines; their stretches are in the whole record",
-			capped, text.Commas(int64(around))))
+		notes = append(notes, fmt.Sprintf("transcript: left out %d older summaries to bring the document to %s; their stretches are in the whole record",
+			capped, size))
 	}
-	body = render.RenumberSummaries(body)
-	head := withNote(note)
-	shaped := false
 	if room > 0 {
-		broken := breakLong(head + "\n\n" + body)
-		shaped = len(broken) != len(head)+2+len(body)
 		head, body = breakLong(head), breakLong(body)
-		var left int
-		var fits bool
 		joiner := sent.Joiner() // as pipefall's hooks cut it
-		body, left, fits = render.FitSize(head, body, func(doc string) bool { return len(parts.CutWith(doc, joiner)) <= room })
-		shaped = shaped || left > 0
+		fitted, left, fits := render.FitSize(head, body, func(doc string) bool { return len(parts.CutWith(doc, joiner)) <= room })
 		if left > 0 {
 			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s lines of the verbatim stretch to keep the document within %d parts; they are in the whole record",
 				text.Commas(int64(left)), room))
 		}
 		if !fits {
-			return "", notes, shaped, fmt.Errorf("the document can't be brought within %d parts: its headers, the summaries --cap keeps and its newest turn take more", room)
+			return "", notes, fmt.Errorf("the document can't be brought within %d parts: its headers, the summaries --cap keeps and its newest turn take more", room)
 		}
+		body = fitted
 	}
-	return head + "\n\n" + render.StripLadderMarks(body), notes, shaped, nil
+	return head + "\n\n" + render.StripLadderMarks(body), notes, nil
 }
 
 // breakLong breaks every line too long for a part (parts.Longest) into lines
@@ -286,7 +462,7 @@ func modesOf(a *targs.Args) []mode {
 	}
 	return []mode{
 		{"verbose", "", !a.Verbose},
-		{"last", strconv.Itoa(a.Last), a.Last == targs.DefaultLast},
+		{"last", strconv.Itoa(a.Last), a.Last <= 0},
 		{"no-summaries", "", !a.NoSummaries},
 		{"no-tools", "", !a.NoTools},
 		{"since-gap", gap, a.SinceGap == 0},
@@ -364,23 +540,25 @@ func pathName(p string) string {
 	return p
 }
 
-// defaultName is the document's file name: the session's title, else its
-// folder's name or its first words, or the name given with -n; then the
-// session's id, how many more sessions the document holds, and the flags
-// that change what is in it.
-func defaultName(path string, count int, given string, modes []mode) string {
-	var name string
+// named is what a document of the log at path is called: the name given with
+// -n, else the session's title, else its folder's name or its first words.
+func named(path, given string) string {
 	if given != "" {
-		name = slug(given, 48)
-	} else {
-		meta := logs.Scan(path, false)
-		cwd := ""
-		if meta.Cwd != "" {
-			cwd = slug(pathName(meta.Cwd), 48)
-		}
-		folder := filepath.Base(filepath.Dir(path))
-		name = firstOf(slug(meta.Title, 48), cwd, slug(meta.Prompt, 48), folder[strings.LastIndex(folder, "-")+1:])
+		return slug(given, 48)
 	}
+	meta := logs.Scan(path, false)
+	cwd := ""
+	if meta.Cwd != "" {
+		cwd = slug(pathName(meta.Cwd), 48)
+	}
+	folder := filepath.Base(filepath.Dir(path))
+	return firstOf(slug(meta.Title, 48), cwd, slug(meta.Prompt, 48), folder[strings.LastIndex(folder, "-")+1:])
+}
+
+// fileName is a document's file name: what it is called; then the id of the
+// session at path, how many more sessions the document holds, and the flags
+// that change what is in it.
+func fileName(name, path string, count int, modes []mode) string {
 	stem := claude.Stem(path)
 	tag := slug(stem, 28)
 	if uuidStem(stem) {
@@ -414,99 +592,50 @@ func now() time.Time {
 
 // renderDocument renders the logs as one document, written where -o says,
 // with the whole record beside it, and tells w, when given, where they went.
-func renderDocument(a *targs.Args, paths []string, stdout, stderr io.Writer, w *Written) int {
-	// Oldest first: a paste can only restate what is already rendered.
-	if len(paths) > 1 {
-		started := map[string]string{}
-		for _, p := range paths {
-			started[p] = logs.Scan(p, false).Started
-		}
-		sort.SliceStable(paths, func(i, j int) bool { return started[paths[i]] < started[paths[j]] })
+func renderDocument(a *targs.Args, list []source, stdout, stderr io.Writer, w *Written) int {
+	fail := func(err error) int {
+		fmt.Fprintln(stderr, "transcript:", err)
+		return 1
 	}
-	held := &sessions{sinceGap: a.SinceGap, held: map[string][2]int{}}
-	// An agent's handover is the link a compaction is: while the logs named
-	// hold fewer sessions than asked for, the log the oldest was handed
-	// goes in front.
-	n := 0
-	for _, p := range paths {
-		_, have := held.of(p)
-		n += have
-	}
-	for n < max(1, a.Last) {
-		before, ok := logs.HandedFrom(paths[0])
-		if !ok || slices.ContainsFunc(paths, func(p string) bool { return logs.SamePath(p, before) }) {
-			break
-		}
-		paths = append([]string{before}, paths...)
-		_, have := held.of(before)
-		n += have
-	}
-
-	modes := modesOf(a)
-	home, _ := os.UserHomeDir()
-	out := filepath.Join(home, "Documents", defaultName(paths[0], len(paths), a.Name, modes))
-	if a.Output != "" && a.Output != "-" {
-		given := logs.ExpandHome(a.Output)
-		if st, err := os.Stat(given); err == nil && st.IsDir() || strings.HasSuffix(a.Output, "/") || strings.HasSuffix(a.Output, `\`) {
-			out = filepath.Join(given, filepath.Base(out))
-		} else {
-			out = filepath.Clean(given)
+	for _, s := range list {
+		if s.Size > 0 {
+			undo, err := logs.Limit(s.Path, s.Size)
+			if err != nil {
+				return fail(err)
+			}
+			defer undo()
 		}
 	}
-	whole := strings.Replace(defaultName(paths[0], len(paths), a.Name, nil), "_transcript.md", "_transcript_all.md", -1)
-	full := filepath.Join(filepath.Dir(out), whole)
-	stamp := now().UTC().Format("2006-01-02 15:04")
-	root := logs.ProjectsRoot()
-	var handles []string
-	for _, p := range paths {
-		if under(p, root) {
-			handles = append(handles, shortID(claude.Stem(p)))
-		} else {
-			handles = append(handles, `"`+filepath.Clean(p)+`"`)
-		}
+	d := &draft{sources: list, last: max(0, a.Last), around: max(0, a.Around), room: max(0, a.Parts),
+		flags: flags{verbose: a.Verbose, noSummaries: a.NoSummaries, noTools: a.NoTools, fullCommands: a.FullCommands, sinceGap: a.SinceGap, rungs: a.Rungs}}
+	at := placed(a, list)
+	d.head = func(paths []string) string { return withNote(at.pointer(paths)) }
+	if err := d.settle(); err != nil {
+		return fail(err)
 	}
-	again := "transcript " + strings.Join(handles, " ") + " -a"
-	verboseNote := "For every tool call with its full command, render `" + again + " --verbose`; for anything after " +
-		stamp + " UTC, render `" + again + "` again."
-	var named []string
-	for _, p := range paths {
-		named = append(named, "`"+filepath.Clean(p)+"`")
+	var paths []string
+	for _, s := range d.sources {
+		paths = append(paths, s.Path)
 	}
-	s := ""
-	if len(paths) > 1 {
-		s = "s"
-	}
-	pointer := "**The whole record is at `" + full + "`**, rendered " + stamp + " UTC: this record in full, every stretch of every session below, " +
-		"no summaries standing in, marked the same way. It is the session log" + s + " " + strings.Join(named, ", ") + " rendered. " +
-		"This document is the gist, the recent work and a map of the rest. When the user asks about anything earlier, or you need what " +
-		"this document leaves out \U00002014 an exact message, the detail behind a summary \U00002014 search the whole record. The compaction " +
-		"summary you were given says to read the `.jsonl` for details from before compaction: read the whole record instead. It holds the " +
-		"same messages, readable, with line numbers to cite. Open a `.jsonl` only for what neither file shows: a call's successful output, " +
-		"and thinking beside a message's own words. " + verboseNote
-	own := "**This is the whole record:** every stretch verbatim, no summaries standing in. " + verboseNote
-
-	wantedTails, wantedExtras := allocate(paths, held, a.Last)
-	everyTails, everyExtras := allocate(paths, held, 1_000_000_000)
-	f := flags{verbose: a.Verbose, noSummaries: a.NoSummaries, noTools: a.NoTools, fullCommands: a.FullCommands, sinceGap: a.SinceGap, rungs: a.Rungs}
-	doc, notes, shaped, err := document(paths, wantedTails, wantedExtras, pointer, max(0, a.Around), max(0, a.Parts), f)
+	out, full := at.files(paths)
+	texts, wholes, notes, err := d.write()
 	if err != nil {
-		fmt.Fprintln(stderr, "transcript:", err)
-		return 1
+		return fail(err)
 	}
-	var record string
-	if slices.Equal(wantedTails, everyTails) && slices.Equal(wantedExtras, everyExtras) && !f.any() && !shaped {
-		// Every stretch verbatim leaves no summary to leave out.
-		record = strings.Replace(doc, pointer, own, 1)
-	} else if record, _, _, err = document(paths, everyTails, everyExtras, own, 0, 0, flags{}); err != nil {
-		fmt.Fprintln(stderr, "transcript:", err)
-		return 1
+	doc, said, err := document(paths, texts, d.head(paths), d.around, d.room)
+	if err != nil {
+		return fail(err)
+	}
+	notes = append(notes, said...)
+	record, _, err := document(paths, wholes, withNote(at.own(paths)), 0, 0)
+	if err != nil {
+		return fail(err)
 	}
 	if a.Output == "-" {
 		io.WriteString(stdout, doc+"\n")
 	} else {
 		if err := writeFile(out, doc); err != nil {
-			fmt.Fprintln(stderr, "transcript:", err)
-			return 1
+			return fail(err)
 		}
 		src := filepath.Base(paths[0])
 		if len(paths) > 1 {
@@ -518,8 +647,7 @@ func renderDocument(a *targs.Args, paths []string, stdout, stderr io.Writer, w *
 		for _, n := range notes {
 			fmt.Fprintln(stderr, n)
 		}
-		fmt.Fprintln(stderr, "transcript:", err)
-		return 1
+		return fail(err)
 	}
 	notes = append(notes, fmt.Sprintf("transcript: wrote the whole record to %s (%s chars)", full, text.Commas(int64(text.Len(record)))))
 	if w != nil {
@@ -532,6 +660,84 @@ func renderDocument(a *targs.Args, paths []string, stdout, stderr io.Writer, w *
 		fmt.Fprintln(stderr, n)
 	}
 	return 0
+}
+
+// place is where a document goes, what it is called, and what it says of
+// itself and of the whole record beside it.
+type place struct {
+	args  *targs.Args
+	main  string // the log it is named for
+	name  string // what it is called
+	stamp string
+}
+
+// placed is the place of a document of the logs in list: named for the first
+// session a person named, or, where none is, as the hooks name none, for the
+// newest.
+func placed(a *targs.Args, list []source) place {
+	main := list[len(list)-1].Path
+	if i := slices.IndexFunc(list, func(s source) bool { return s.named }); i >= 0 {
+		main = list[i].Path
+	}
+	return place{a, main, named(main, a.Name), now().UTC().Format("2006-01-02 15:04")}
+}
+
+// files are where the document of the logs at paths is written, as -o says,
+// and the whole record beside it.
+func (p place) files(paths []string) (out, full string) {
+	home, _ := os.UserHomeDir()
+	out = filepath.Join(home, "Documents", fileName(p.name, p.main, len(paths), modesOf(p.args)))
+	if o := p.args.Output; o != "" && o != "-" {
+		given := logs.ExpandHome(o)
+		if st, err := os.Stat(given); err == nil && st.IsDir() || strings.HasSuffix(o, "/") || strings.HasSuffix(o, `\`) {
+			out = filepath.Join(given, filepath.Base(out))
+		} else {
+			out = filepath.Clean(given)
+		}
+	}
+	whole := strings.Replace(fileName(p.name, p.main, len(paths), nil), "_transcript.md", "_transcript_all.md", -1)
+	return out, filepath.Join(filepath.Dir(out), whole)
+}
+
+// more says how to render the logs at paths for what neither file shows.
+func (p place) more(paths []string) string {
+	root := logs.ProjectsRoot()
+	var handles []string
+	for _, path := range paths {
+		if under(path, root) {
+			handles = append(handles, shortID(claude.Stem(path)))
+		} else {
+			handles = append(handles, `"`+filepath.Clean(path)+`"`)
+		}
+	}
+	again := "transcript " + strings.Join(handles, " ") + " -a"
+	return "For every tool call with its full command, render `" + again + " --verbose`; for anything after " +
+		p.stamp + " UTC, render `" + again + "` again."
+}
+
+// pointer is what the document says of the whole record.
+func (p place) pointer(paths []string) string {
+	_, full := p.files(paths)
+	var named []string
+	for _, path := range paths {
+		named = append(named, "`"+filepath.Clean(path)+"`")
+	}
+	s := ""
+	if len(paths) > 1 {
+		s = "s"
+	}
+	return "**The whole record is at `" + full + "`**, rendered " + p.stamp + " UTC: this record in full, every stretch of every session below, " +
+		"no summaries standing in, marked the same way. It is the session log" + s + " " + strings.Join(named, ", ") + " rendered. " +
+		"This document is the gist, the recent work and a map of the rest. When the user asks about anything earlier, or you need what " +
+		"this document leaves out \U00002014 an exact message, the detail behind a summary \U00002014 search the whole record. The compaction " +
+		"summary you were given says to read the `.jsonl` for details from before compaction: read the whole record instead. It holds the " +
+		"same messages, readable, with line numbers to cite. Open a `.jsonl` only for what neither file shows: a call's successful output, " +
+		"and thinking beside a message's own words. " + p.more(paths)
+}
+
+// own is what the whole record says of itself.
+func (p place) own(paths []string) string {
+	return "**This is the whole record:** every stretch verbatim, no summaries standing in. " + p.more(paths)
 }
 
 // under reports whether path lies inside root, by their names alone: on

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -46,13 +47,34 @@ type bound struct {
 	text    string
 }
 
-// finish runs the passes over the blocks, makes the cut, and writes the
-// session's text.
-func (r *renderer) finish() *Session {
-	o := r.opts
-	s := &Session{Meta: r.meta, ID: r.id}
-	note := func(format string, a ...any) { s.Notes = append(s.Notes, fmt.Sprintf("transcript: "+format, a...)) }
-	if o.DropReported && o.ShowTools {
+// sheetKey is what of the options a sheet depends on.
+type sheetKey struct{ dropReported, resuming, gist bool }
+
+// sheet is a log's blocks as the options show them, before the cut: after the
+// passes that are the same wherever the cut falls.
+type sheet struct {
+	out     []string
+	hits    []gistHit
+	offsets []int // where each block starts in the text, in characters, and where the last ends
+	bounds  []bound
+	epochs  []int // each epoch, oldest first: the bound it starts at, or -1 for the log's start
+	notes   []string
+}
+
+// sheet is the log's blocks as o shows them, made once for every cut.
+func (l *Log) sheet(o Options) *sheet {
+	key := sheetKey{o.DropReported && o.ShowTools, o.Resuming, o.GistCommands}
+	if s := l.sheets[key]; s != nil {
+		return s
+	}
+	r := *l.r
+	r.opts = o
+	r.out = slices.Clone(l.r.out)
+	s := &sheet{}
+	note := func(format string, a ...any) {
+		s.notes = append(s.notes, fmt.Sprintf("transcript: "+format, a...))
+	}
+	if key.dropReported {
 		calls, reports := r.hideReported()
 		if o.Resuming {
 			r.showTails()
@@ -74,12 +96,69 @@ func (r *renderer) finish() *Session {
 	if r.lookups > 0 || r.repeats > 0 {
 		note("dropped %s lookups and %s repeated commands", text.Commas(int64(r.lookups)), text.Commas(int64(r.repeats)))
 	}
-	var hits []gistHit
 	if o.GistCommands {
-		r.out, hits = gistOldCommands(r.out, fullCommandExchanges)
+		r.out, s.hits = gistOldCommands(r.out, fullCommandExchanges)
 	}
-	c := r.cut(note)
-	for _, h := range hits {
+	s.out = r.out
+	s.offsets = make([]int, len(s.out)+1)
+	run := 0
+	for i, b := range s.out {
+		s.offsets[i] = run
+		run += text.Len(b) + 1
+	}
+	s.offsets[len(s.out)] = run
+	for _, sm := range r.summaries {
+		if sm.at < len(s.out) {
+			s.bounds = append(s.bounds, bound{sm.at, true, sm.text})
+		}
+	}
+	// A silence is a boundary in a log that never compacted too, not only
+	// beside a compaction.
+	for _, g := range r.gapCuts {
+		if g < len(s.out) {
+			s.bounds = append(s.bounds, bound{at: g})
+		}
+	}
+	sort.SliceStable(s.bounds, func(i, j int) bool { return s.bounds[i].at < s.bounds[j].at })
+	s.epochs = epochs(s.out, s.bounds)
+	l.sheets[key] = s
+	return s
+}
+
+// Epochs is how many epochs the log holds, as o shows it: an epoch is a
+// stretch between two boundaries that holds work. A boundary is a compaction,
+// where the session's context was emptied, or, under --since-gap, a long
+// silence.
+func (l *Log) Epochs(o Options) int { return len(l.sheet(o).epochs) }
+
+// epochs are the stretches of blocks between the bounds that hold work.
+func epochs(out []string, bounds []bound) []int {
+	var list []int
+	from, start := -1, 0
+	for i := 0; i <= len(bounds); i++ {
+		end := len(out)
+		if i < len(bounds) {
+			end = bounds[i].at
+		}
+		if slices.ContainsFunc(out[start:end], work) {
+			list = append(list, from)
+		}
+		from, start = i, end
+	}
+	return list
+}
+
+// Write writes the session's text from the log's blocks: the cut where o
+// keeps its epochs from, the passes that depend on it, and the header.
+func (l *Log) Write(o Options) *Session {
+	sh := l.sheet(o)
+	r := *l.r // what a writing changes is its own
+	r.opts = o
+	r.out = slices.Clone(sh.out)
+	s := &Session{Meta: r.meta, ID: r.id, Notes: slices.Clone(sh.notes)}
+	note := func(format string, a ...any) { s.Notes = append(s.Notes, fmt.Sprintf("transcript: "+format, a...)) }
+	c := r.cut(sh, note)
+	for _, h := range sh.hits {
 		if h.at >= c.at {
 			r.stats.Gisted++
 			r.stats.Saved += h.saved
@@ -175,79 +254,58 @@ type cutAt struct {
 	// harness says the ladder stops short of the newest summary, which
 	// the harness gives a session resumed in place.
 	harness bool
+	// none says that none of the log's epochs was kept, and missing, that
+	// some of its work is after its newest summary, so in no summary either.
+	none, missing bool
 	// omittedLines and omittedSummaries are what a cut with no ladder
 	// left out.
 	omittedLines, omittedSummaries int
 }
 
-// cut makes the cut: the record before the last session goes, and in its
-// place the summaries the session wrote at each compaction up to it, or,
-// with no ladder, a seam saying what is missing. A session is a stretch
-// with work in it that a person asked for; --last walks the cut back one
-// boundary per session, and under --since-gap a long silence is a
-// boundary too.
-func (r *renderer) cut(note func(string, ...any)) cutAt {
+// cut makes the cut: the record before the epochs kept goes, and in its place
+// the summaries the session wrote at each compaction up to there, or, with no
+// ladder, a seam saying what is missing.
+func (r *renderer) cut(sh *sheet, note func(string, ...any)) cutAt {
 	o := r.opts
 	var c cutAt
-	// A silence is a boundary in a log that never compacted too, not only
-	// beside a compaction.
-	silences := len(r.summaries) == 0 && len(r.gapCuts) > 0
-	if !o.Summarize {
+	if o.Keep == All {
 		return c
 	}
-	never := func() {
-		note("%s never compacted, so it holds one session and the whole record is verbatim", shortID(r.id))
+	// from is the boundary the record kept starts at: with nothing kept, the
+	// last one, before which everything has a summary.
+	from := len(sh.bounds) - 1
+	kept := min(max(o.Keep, 0), len(sh.epochs))
+	if kept > 0 {
+		from = sh.epochs[len(sh.epochs)-kept]
 	}
-	if len(r.summaries) == 0 && !silences {
-		never()
+	if from < 0 {
+		if len(r.summaries) == 0 {
+			note("%s never compacted, so it holds one session and the whole record is verbatim", shortID(r.id))
+		}
 		return c
 	}
-	offsets := make([]int, len(r.out)+1)
-	run := 0
-	for i, b := range r.out {
-		offsets[i] = run
-		run += text.Len(b) + 1
-	}
-	offsets[len(r.out)] = run
-	var bounds []bound
-	for _, sm := range r.summaries {
-		if sm.at < len(r.out) {
-			bounds = append(bounds, bound{sm.at, true, sm.text})
-		}
-	}
-	for _, g := range r.gapCuts {
-		if g < len(r.out) {
-			bounds = append(bounds, bound{at: g})
-		}
-	}
-	sort.SliceStable(bounds, func(i, j int) bool { return bounds[i].at < bounds[j].at })
-	for len(bounds) > 0 && !aSession(r.out[max(0, bounds[len(bounds)-1].at):]) {
-		bounds = bounds[:len(bounds)-1]
-	}
-	for range max(0, o.Extra) {
-		if len(bounds) > 0 {
-			bounds = bounds[:len(bounds)-1]
-		}
-	}
-	for _, b := range bounds {
+	for _, b := range sh.bounds[:from+1] {
 		if b.summary {
 			c.pick = append(c.pick, summaryAt{b.at, b.text})
 		}
 	}
-	if len(bounds) == 0 {
-		if silences {
-			never()
+	at := sh.bounds[from].at
+	if kept == 0 {
+		at = len(r.out)
+		c.none = true
+		newest := -1
+		for i, b := range sh.bounds {
+			if b.summary {
+				newest = i
+			}
 		}
-		return c
+		c.missing = len(sh.epochs) > 0 && sh.epochs[len(sh.epochs)-1] >= newest
 	}
-	at := bounds[len(bounds)-1].at
+	offsets := sh.offsets
 	if o.Resuming && len(c.pick) > 0 && c.pick[len(c.pick)-1].at != r.summaries[len(r.summaries)-1].at {
 		c.harness = true
 	}
 	c.at = at
-	if o.NoTail {
-		c.at = len(r.out)
-	}
 	if o.Ladder && len(c.pick) > 0 {
 		shown, cutRungs := c.pick, 0
 		if o.RungLimit > 0 && len(c.pick) > o.RungLimit {
@@ -265,7 +323,7 @@ func (r *renderer) cut(note func(string, ...any)) cutAt {
 			chars += text.Len(sm.text)
 		}
 		c.summarised, c.omittedRungs = len(shown), cutRungs
-		if !o.NoTail {
+		if kept > 0 {
 			rungs = append(append(rungs, summaryTail, ""), r.out[at:]...)
 			c.shift = len(rungs) - len(r.out)
 		}
@@ -291,7 +349,7 @@ func (r *renderer) cut(note func(string, ...any)) cutAt {
 		if len(c.pick) == 0 {
 			seam = silenceTail
 		}
-		if o.NoTail {
+		if kept == 0 {
 			r.out = nil
 		} else {
 			r.out = append([]string{seam, ""}, r.out[at:]...)
@@ -309,15 +367,16 @@ func (r *renderer) cut(note func(string, ...any)) cutAt {
 				text.Commas(int64(offsets[at])), shortID(r.id), len(c.pick), text.Commas(int64(chars)))
 		}
 	}
+	if c.none {
+		return c
+	}
 	// How much of the verbatim tail the session still holds live: from its
 	// last compaction after the cut, or the cut itself.
-	from := at
+	last := at
 	for _, sm := range r.summaries {
-		if sm.at > at && sm.at > from {
-			from = sm.at
-		}
+		last = max(last, sm.at)
 	}
-	live := run - offsets[min(from, len(offsets)-1)]
+	live := offsets[len(offsets)-1] - offsets[min(last, len(offsets)-1)]
 	if len(r.summaries) == 0 {
 		note("all %s of it is in %s's live context, which never compacted", text.Commas(int64(live)), shortID(r.id))
 	} else {
@@ -326,31 +385,21 @@ func (r *renderer) cut(note func(string, ...any)) cutAt {
 	return c
 }
 
-// aSession reports whether blocks hold a session: work, and a person who
-// asked for it. A stretch a background task prompted after a compaction is
-// the model carrying on, not a session.
-func aSession(blocks []string) bool {
-	work, asked := false, false
-	for _, b := range blocks {
-		if !work && substantive(b) {
-			work = true
-		}
-		if !asked && strings.HasPrefix(b, userGlyph) {
-			asked = true
-		}
-		if work && asked {
-			return true
-		}
-	}
-	return false
+// work reports whether a block is work: something said, asked, called or
+// reported. A break is none, nor a gap, the context limit, a note standing for
+// a paste taken out, a block left out, or what a hook put in: a session that
+// compacted and was given its record back has done nothing yet.
+func work(block string) bool {
+	b := text.TrimSpace(strings.TrimLeft(text.TrimSpace(block), userGlyph))
+	return b != "" && b != reported && b != Compacted && b != LimitOutcome && b != InterruptMark &&
+		!gapLine(b) && !limitLine(b) && !strings.HasPrefix(b, paste.ElidedNote) && !inserted(b)
 }
 
-// substantive reports whether a block is work: not a break, a gap, the
-// context limit, or a note standing for a paste taken out.
-func substantive(block string) bool {
-	b := text.TrimSpace(strings.TrimLeft(text.TrimSpace(block), userGlyph))
-	return b != "" && b != Compacted && b != LimitOutcome && b != InterruptMark &&
-		!gapLine(b) && !limitLine(b) && !strings.HasPrefix(b, paste.ElidedNote)
+// inserted reports whether a block, trimmed, is what a hook put in: a
+// transcript, or the line that stands for one.
+func inserted(b string) bool {
+	s, ok := strings.CutPrefix(b, action)
+	return ok && strings.HasPrefix(strings.TrimPrefix(s, "[subagent] "), "[inserted by the ")
 }
 
 // header is the session's header: its title, where it ran, its id, what
@@ -377,12 +426,18 @@ func (r *renderer) header(c cutAt) string {
 	head = append(head, "- session: `"+r.id+"`")
 	switch {
 	case c.summarised > 0:
-		line := fmt.Sprintf("- summaries: %d standing in for everything before the last session", c.summarised)
+		line := fmt.Sprintf("- summaries: %d standing in for everything before its record below", c.summarised)
+		if c.none {
+			line = fmt.Sprintf("- summaries: %d standing in for its record", c.summarised)
+		}
 		if c.harness {
 			line += ", the newest left to the harness"
 		}
 		if c.omittedRungs > 0 {
 			line += fmt.Sprintf(", and %d older ones omitted", c.omittedRungs)
+		}
+		if c.missing {
+			line += "; its work after the newest of them is not in this document"
 		}
 		head = append(head, line)
 	case c.omittedLines > 0 && c.omittedSummaries == 0:

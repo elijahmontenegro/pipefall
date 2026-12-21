@@ -33,51 +33,56 @@ type Session struct {
 func Scan(path string, deep bool) Session {
 	s := Session{Path: path}
 	Each(path, func(r Record) error {
-		d := r.Value
-		if d.Kind != ordered.Object {
-			return nil
-		}
-		t := d.Get("type").Str()
-		switch {
-		case t == "ai-title" && Truthy(d.Get("aiTitle")):
-			s.Title = plain(d.Get("aiTitle"))
-		case t == "last-prompt" && Truthy(d.Get("lastPrompt")):
-			s.Prompt = plain(d.Get("lastPrompt"))
-		}
-		if s.Cwd == "" && Truthy(d.Get("cwd")) {
-			s.Cwd = plain(d.Get("cwd"))
-		}
-		if s.Branch == "" && Truthy(d.Get("gitBranch")) {
-			s.Branch = plain(d.Get("gitBranch"))
-		}
-		if ts := d.Get("timestamp"); Truthy(ts) {
-			if s.Started == "" {
-				s.Started = plain(ts)
-			}
-			s.Ended = plain(ts)
-		}
-		if Truthy(d.Get("compactionSummary")) {
-			s.Compactions++
-		}
-		if t == "user" || t == "assistant" {
-			s.Turns++
-			if t == "user" {
-				content := d.Get("message").Get("content")
-				if IsCompactionSummary(strings.Join(texts(content), "\n")) {
-					s.Compactions++
-				}
-				// What a hook put in is no one's prompt.
-				if s.Prompt == "" && !Truthy(d.Get("hookContext")) {
-					s.Prompt = firstWords(content)
-				}
-			}
-		}
+		s.Add(r.Value)
 		if !deep && s.Title != "" && s.Cwd != "" {
 			return text.ErrStop
 		}
 		return nil
 	})
 	return s
+}
+
+// Add takes in what the next record of the log, normalised, says about it.
+func (s *Session) Add(d ordered.Value) {
+	if d.Kind != ordered.Object {
+		return
+	}
+	t := d.Get("type").Str()
+	switch {
+	case t == "ai-title" && Truthy(d.Get("aiTitle")):
+		s.Title = plain(d.Get("aiTitle"))
+	case t == "last-prompt" && Truthy(d.Get("lastPrompt")):
+		s.Prompt = plain(d.Get("lastPrompt"))
+	}
+	if s.Cwd == "" && Truthy(d.Get("cwd")) {
+		s.Cwd = plain(d.Get("cwd"))
+	}
+	if s.Branch == "" && Truthy(d.Get("gitBranch")) {
+		s.Branch = plain(d.Get("gitBranch"))
+	}
+	if ts := d.Get("timestamp"); Truthy(ts) {
+		if s.Started == "" {
+			s.Started = plain(ts)
+		}
+		s.Ended = plain(ts)
+	}
+	if Truthy(d.Get("compactionSummary")) {
+		s.Compactions++
+	}
+	if t != "user" && t != "assistant" {
+		return
+	}
+	s.Turns++
+	if t == "user" {
+		content := d.Get("message").Get("content")
+		if IsCompactionSummary(strings.Join(texts(content), "\n")) {
+			s.Compactions++
+		}
+		// What a hook put in is no one's prompt.
+		if s.Prompt == "" && !Truthy(d.Get("hookContext")) {
+			s.Prompt = firstWords(content)
+		}
+	}
 }
 
 // texts are the texts of a message's content: the whole of it when it is a

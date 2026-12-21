@@ -10,15 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
+	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/register"
 	"github.com/elijahmontenegro/pipefall/internal/release"
 )
 
 func TestMain(m *testing.M) {
-	charge.Transcript = fixture.Transcript
+	carry.Transcript = fixture.Transcript
 	os.Exit(m.Run())
 }
 
@@ -40,15 +41,37 @@ func TestNextSaysWhatTheNextAgentWillBeGiven(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
 	pieces := len(parts.Cut(p.Rendering()))
-	for _, want := range []string{"previous agent: agent-old.jsonl (session session-1)\n",
-		fmt.Sprintf("parts: %d, lines: 401, sessions: 3, transcript: agent-old-", pieces),
+	for _, want := range []string{"agents handed on: 2 of the 2 that have ended, in the order they ended:\n  agent-older (session session-1), ended ",
+		" UTC\n  agent-old (session session-1), ended ",
+		fmt.Sprintf("\nparts: %d, lines: 403, transcript: agent-old-", pieces),
 		"last lines:", "  " + fixture.Line("", "agent-old.jsonl", 399) + "\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "budget") {
-		t.Errorf("a budget is said:\n%s", out)
+	if strings.Contains(out, "still running") {
+		t.Errorf("an agent is said to be running:\n%s", out)
+	}
+}
+
+// TestNextNamesAnAgentStillRunning: an agent of the charge still at work is left
+// out of the handover, and next says so, also when nothing else is there to
+// hand on.
+func TestNextNamesAnAgentStillRunning(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	p.Define("builder", "", "")
+	p.Live("s1")
+	made.Agent(t, p.Folder, "s1", "busy", "builder", p.Real).Asked("Build the gate.").Said("Starting on it.")
+	left := "left out, still running: agent-busy (session s1): it is handed on once it ends\n"
+	if code, out, _ := run(t, "builder", "--project", p.Project); code != 0 ||
+		!strings.Contains(out, "no earlier agent of builder has ended in "+p.Real+": the next one starts with no handover\n"+left) {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	p.Agent("old", "builder", true, nil, time.Minute)
+	if code, out, _ := run(t, "builder", "--project", p.Project); code != 0 ||
+		!strings.Contains(out, "agents handed on: 1 of the 1 that have ended") || !strings.Contains(out, left) || strings.Contains(out, "  agent-busy") {
+		t.Errorf("exit %d:\n%s", code, out)
 	}
 }
 

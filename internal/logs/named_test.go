@@ -3,6 +3,7 @@ package logs
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -70,19 +71,16 @@ func TestResolveFindsAnAgentByItsID(t *testing.T) {
 	}
 }
 
-// TestHandedFromFollowsAHandoverFromAnotherSession: an agent started by one
-// session follows the handover it was given to the agent another session
-// started.
-func TestHandedFromFollowsAHandoverFromAnotherSession(t *testing.T) {
-	w := newWorld(t)
-	_, logs := agents(w)
-	doc := []string{
-		"# Context for continuing this work\n\nmade up\n\n# Session: count fruit\n- session: `agent-aaaa1111`",
-		"\n\U0000276F count the apples\n\U000025CF Seven apples.\n",
+// TestSessionIDsAreTheSessionsATranscriptHolds: each session a transcript's
+// headers name, once, in order; not one named in what a session said, which is
+// indented, or in the middle of a line.
+func TestSessionIDsAreTheSessionsATranscriptHolds(t *testing.T) {
+	doc := "# Session: a\n- session: `agent-aaaa1111`\n- when: now\n\n# Session: b\r\n- session: `s2`\r\n\n\U0000276F see\n  - session: `quoted`\n" +
+		"the line - session: `inside`\n- session: ``\n- session: `agent-aaaa1111`\n- session: `last`"
+	if got := SessionIDs(doc); !slices.Equal(got, []string{"agent-aaaa1111", "s2", "last"}) {
+		t.Errorf("%q", got)
 	}
-	records := added("SubagentStart", pieceOf(settingsHandover, doc...)...)
-	log := w.log(logs["agent-bbbb2222"], 6, records...)
-	if found, ok := HandedFrom(log); !ok || !SamePath(found, logs["agent-aaaa1111"]) {
-		t.Errorf("handed from %q %v", found, ok)
+	if got := SessionIDs(""); len(got) != 0 {
+		t.Errorf("of nothing: %q", got)
 	}
 }

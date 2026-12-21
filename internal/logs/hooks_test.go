@@ -249,27 +249,21 @@ func TestTwoRestoresInOneLogAreEachKnown(t *testing.T) {
 	}
 }
 
-// TestAHandoverLinksToTheLogItWasHanded: the chain follows pipefall's
-// handover, never a restore, a person's paste, or another hook's transcript.
-func TestAHandoverLinksToTheLogItWasHanded(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	folder := filepath.Join(dir, "projects", "p")
-	os.MkdirAll(folder, 0o755)
-	os.WriteFile(filepath.Join(folder, "sess-1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"hi"}}`+"\n"), 0o644)
-	log := filepath.Join(folder, "sess-2.jsonl")
-	write := func(records []string) {
-		os.WriteFile(log, []byte(strings.Join(records, "\n")+"\n"), 0o644)
-	}
+// TestOnlyAHandoverIsTakenForOne: a restore, a person's paste and another
+// hook's transcript are no handover; one whose hooks the log doesn't record, or
+// records under a label, is one all the same.
+func TestOnlyAHandoverIsTakenForOne(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	paste := `{"type":"user","message":{"role":"user","content":` + quote(parts.Join(handedDoc)) + `}}`
 	for name, records := range map[string][]string{
 		"a restore":                 added("SessionStart", pieceOf(restoreCommand, handedDoc...)...),
 		"a person's paste":          {paste},
 		"another hook's transcript": added("SubagentStart", hookOut{otherHook, parts.Join(handedDoc)}),
 	} {
-		write(records)
-		if found, ok := HandedFrom(log); ok {
-			t.Errorf("%s was followed as a handover to %s", name, found)
+		for _, in := range readAll(t, records) {
+			if in.Kind == HandoverKind {
+				t.Errorf("%s was taken for a handover", name)
+			}
 		}
 	}
 	for name, records := range map[string][]string{
@@ -277,9 +271,9 @@ func TestAHandoverLinksToTheLogItWasHanded(t *testing.T) {
 		"a handover with no hook run":         added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...)[3:],
 		"a handover whose hooks are labelled": labelled(t, added("SubagentStart", pieceOf(settingsHandover, handedDoc...)...), "agent-x", "s-x"),
 	} {
-		write(records)
-		if found, ok := HandedFrom(log); !ok || filepath.Base(found) != "sess-1.jsonl" {
-			t.Errorf("%s: %q %v", name, found, ok)
+		found := readAll(t, records)
+		if len(found) != 1 || found[0].Kind != HandoverKind || found[0].Text() != parts.Join(handedDoc) {
+			t.Errorf("%s: %+v", name, found)
 		}
 	}
 }
@@ -321,21 +315,5 @@ func TestAnOlderLabelledHandoverIsStillKnown(t *testing.T) {
 	nonsense := []string{"[The transcript of the planner before you, part 3 of 2]\n" + doc}
 	if found := readAll(t, added("SubagentStart", hookOut{otherHook, nonsense[0]})); len(found) != 0 {
 		t.Errorf("a label whose numbers make no sense was taken for one: %+v", found)
-	}
-}
-
-// TestTheChainRunsThroughAnOlderLabelledHandover: --last follows a handover
-// made before labels were dropped, though the log records no hook for it.
-func TestTheChainRunsThroughAnOlderLabelledHandover(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	folder := filepath.Join(dir, "projects", "p")
-	os.MkdirAll(folder, 0o755)
-	os.WriteFile(filepath.Join(folder, "sess-1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"hi"}}`+"\n"), 0o644)
-	log := filepath.Join(folder, "sess-2.jsonl")
-	records := added("SubagentStart", hookOut{otherHook, olderLabelled(parts.Join(handedDoc))[0]})
-	os.WriteFile(log, []byte(records[len(records)-1]+"\n"), 0o644)
-	if found, ok := HandedFrom(log); !ok || filepath.Base(found) != "sess-1.jsonl" {
-		t.Errorf("an older labelled handover: %q %v", found, ok)
 	}
 }

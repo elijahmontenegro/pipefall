@@ -430,11 +430,14 @@ func DedupeAppendices(doc string) string {
 	return splice(lines, sp, repl, false, func(l string) bool { return isOpen(l) || isClose(l) })
 }
 
+// Fewest, as FitLadders' size, leaves out every summary it can.
+const Fewest = -1
+
 // FitLadders brings a document to around `around` lines by leaving out
 // older summaries, while each one left out brings it nearer the size: never
-// the record after the cut, the first summary or the newest. It expects
-// the rungs' marks, and gives the text without them and how many summaries
-// it left out.
+// the record after the cut, the first summary or the newest. With a size of 0
+// none goes. It expects the rungs' marks, and gives the text without them and
+// how many summaries it left out.
 func FitLadders(doc string, around int) (string, int) {
 	return fitLadders(doc, around, false)
 }
@@ -471,7 +474,7 @@ func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 		}
 	}
 	drop := map[int]bool{}
-	if around > 0 && total > around && len(sp) > 2 {
+	if (around == Fewest || around > 0 && total > around) && len(sp) > 2 {
 		for k := 1; k < len(sp)-1; k++ {
 			s, e := sp[k][0], sp[k][1]
 			opens := !drop[k-1] || group[k-1] != group[k]
@@ -479,7 +482,7 @@ func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 			if opens {
 				without += 2
 			}
-			if abs(without-around) >= abs(total-around) {
+			if around != Fewest && abs(without-around) >= abs(total-around) {
 				break
 			}
 			total = without
@@ -490,6 +493,10 @@ func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 	for k, s := range sp {
 		starts[s[0]] = k
 	}
+	size := "around " + text.Commas(int64(around)) + " lines"
+	if around == Fewest {
+		size = "within the size it was given"
+	}
 	var out []string
 	for i := 0; i < len(lines); {
 		if k, ok := starts[i]; ok && drop[k] {
@@ -498,8 +505,8 @@ func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 				for drop[k+run] && group[k+run] == group[k] {
 					run++
 				}
-				out = append(out, fmt.Sprintf("%s %d of the %d summaries the session headers count are not in this document, to keep it around %s lines; the stretches they stood in for are verbatim in the whole record.",
-					cappedNote, run, len(sp), text.Commas(int64(around))), "")
+				out = append(out, fmt.Sprintf("%s %d of the %d summaries the session headers count are not in this document, to keep it %s; the stretches they stood in for are verbatim in the whole record.",
+					cappedNote, run, len(sp), size), "")
 			}
 			i = sp[k][1] + 1 + after(sp[k][1])
 			continue

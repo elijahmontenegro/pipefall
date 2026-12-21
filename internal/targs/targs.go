@@ -22,7 +22,6 @@ import (
 // The defaults, which the help states.
 const (
 	DefaultLimit         = 20
-	DefaultLast          = 1
 	DefaultSinceGap      = 7.0
 	DefaultAround        = 2000
 	FullCommandExchanges = 10
@@ -39,7 +38,7 @@ type Args struct {
 	Output      string // "" when not given; "-" is the standard output
 	Name        string
 	NoTools     bool
-	Last        int
+	Last        int     // 0 when not given: as many as Around's size holds
 	SinceGap    float64 // days; 0 when not given
 	// SinceGapBare says --since-gap was given with no number, so its days
 	// are the default's.
@@ -122,7 +121,8 @@ func options(a *Args) []option {
 			"keep the last N sessions verbatim and summarise the ones before them. A session id names a " +
 				"super-session: the compactions inside it are the boundaries between the sessions it holds, and N " +
 				"is counted across the whole document from the end backwards, crossing into the previous file when " +
-				"one runs out (default 1)",
+				"one runs out (default: the last one, then the ones before it, whole, as many as bring the document " +
+				"to around --cap's lines)",
 			whole(&a.Last)},
 		{[]string{"--since-gap"}, gap, "DAYS",
 			"treat a silence of DAYS or more (default 7) as a session boundary, so the cut can land there instead " +
@@ -149,25 +149,26 @@ func options(a *Args) []option {
 				"many are gone",
 			whole(&a.Rungs)},
 		{[]string{"--no-summaries"}, flag, "",
-			"make the same cut as the default but put nothing in the gap: the last N sessions verbatim, and the " +
+			"make the same cut as the default but put nothing in the gap: the last sessions verbatim, and the " +
 				"compaction summaries covering everything before them left out. The smallest mode there is, and " +
 				"the only one where a span of the work has no account anywhere in the document",
 			on(&a.NoSummaries)},
 		{[]string{"--verbose"}, flag, "",
-			"render every session in the file verbatim. The default keeps the last one and replaces what came " +
-				"before it with the compaction summaries written at the time",
+			"render every session in the file verbatim. The default keeps the last ones and replaces what came " +
+				"before them with the compaction summaries written at the time",
 			on(&a.Verbose)},
 		{[]string{"--cap"}, number, "N",
-			fmt.Sprintf("bring the document to around N lines by leaving out older compaction summaries -- never "+
-				"the verbatim tail, the first summary or the newest -- stopping at the count nearest N, over or "+
-				"under (default %d; 0 turns it off). The stretches they stood in for are verbatim in the whole "+
-				"record written beside the document", DefaultAround),
+			fmt.Sprintf("bring the document to around N lines: as many of the last sessions verbatim as come "+
+				"nearest N, unless --last says how many, then as many of the older compaction summaries, never "+
+				"leaving out the last session, the first summary or the newest (default %d; 0 turns it off: the "+
+				"last session and every summary). What is left out is verbatim in the whole record written beside "+
+				"the document", DefaultAround),
 			whole(&a.Around)},
 		{[]string{"--parts"}, number, "N",
 			fmt.Sprintf("keep the document within N parts of at most %s UTF-16 units, cut between lines, as "+
 				"pipefall's hooks put a transcript into a session: a line too long for a part is broken in two, "+
-				"and when --cap is not enough, the oldest turns of the verbatim stretch are left out, each run "+
-				"of them marked. The whole record keeps everything (default 0: no limit)", "10,000"),
+				"and when --cap is not enough, the oldest verbatim turns are left out, each run of them marked. "+
+				"The whole record keeps everything (default 0: no limit)", "10,000"),
 			whole(&a.Parts)},
 		{[]string{"--full-commands"}, flag, "",
 			fmt.Sprintf("render every shell command whole. By default the last %d exchanges keep theirs and "+
@@ -185,7 +186,7 @@ var aliases = map[string]string{"--around": "--cap"}
 // Parse reads argv. It returns ErrHelp for -h or --help, and a *UsageError
 // for anything it cannot read.
 func Parse(argv []string) (Args, error) {
-	a := Args{Limit: DefaultLimit, Last: DefaultLast, Around: DefaultAround}
+	a := Args{Limit: DefaultLimit, Around: DefaultAround}
 	byName := map[string]*option{}
 	opts := options(&a)
 	for i := range opts {

@@ -3,10 +3,10 @@
 // project. It waits for the agent's first reply, then checks, from its own
 // log and pipefall's errors.log:
 //   - the handover the hook inserted, known by the hooks Claude Code records
-//     as having printed it: its parts in order and none missing, and joined
-//     as Claude Code joins them, equal byte for byte to a transcript the hook
-//     rendered (and which one), ending at the line the transcript tool ends
-//     with; or, when none went in, whether one was due;
+//     as having printed it: which of the charge's agents it holds, its parts
+//     in order and none missing, and joined as Claude Code joins them, equal
+//     byte for byte to a transcript the hook rendered (and which one); or,
+//     when none went in, whether one was due;
 //   - the model it runs on, and what failed;
 //   - its memory: every line of its memory's index among what it was given.
 //
@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
@@ -133,20 +134,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	records := decode(raw)
 	given := attachments(records)
 	started := start(records, log)
-	folder := filepath.Join(charge.DataRoot(a.Options["data"]), filepath.Base(projectFolder))
+	folder := filepath.Join(carry.DataRoot(a.Options["data"]), filepath.Base(projectFolder))
 
 	if in, ok := insertion(raw, logs.HandoverKind); !ok {
 		line := "handover: NONE was inserted"
 		if c != nil {
-			if earlier := charge.PreviousLogBefore(projectFolder, agentType, id, started); earlier != "" {
-				line += fmt.Sprintf(", though %s (session %s) was there to hand over: see the errors below",
-					filepath.Base(earlier), filepath.Base(filepath.Dir(filepath.Dir(earlier))))
-			} else {
-				line += " (its first agent: none earlier)"
-			}
+			line += due(charge.LineageOf(projectFolder, agentType, id, started))
 		}
 		fmt.Fprintln(stdout, line)
 	} else {
+		if held := logs.SessionIDs(in.Text()); !show && len(held) > 0 {
+			fmt.Fprintf(stdout, "agents handed on: %d, the newest last: %s\n", len(held), strings.Join(held, ", "))
+		}
 		report(stdout, in, renderings(folder), "a transcript", log, show)
 	}
 	if show {
@@ -191,6 +190,20 @@ func Main(args []string, stdout, stderr io.Writer) int {
 
 	memory(stdout, c, project, given, started)
 	return 0
+}
+
+// due says, of an agent that was given no handover, whether one was due: what
+// of its charge had ended when it started.
+func due(lineage charge.Lineage) string {
+	switch n := len(lineage.Ended); {
+	case n > 0:
+		newest := lineage.Ended[n-1]
+		return fmt.Sprintf(", though %d of the charge's agents had ended, the newest %s (session %s): see the errors below",
+			n, newest.ID(), newest.Session())
+	case len(lineage.Running) > 0:
+		return " (none of the charge's agents had ended: those there were, were still running)"
+	}
+	return " (its first agent: none earlier)"
 }
 
 // firstReply is the agent's log once it holds a reply, or "" after wait.
@@ -446,7 +459,8 @@ func renderings(folder string) []string {
 	var all []found
 	for _, entry := range entries {
 		name := entry.Name()
-		if !claude.MatchName(name, "", ".md") || !strings.Contains(name, "-last") || strings.HasSuffix(name, ".rendering.md") {
+		// Until 0.5 a rendering's name ended in the number of sessions it held.
+		if !claude.MatchName(name, "", ".md") || !strings.Contains(name, "-parts") && !strings.Contains(name, "-last") || strings.HasSuffix(name, ".rendering.md") {
 			continue
 		}
 		path := filepath.Join(folder, name)

@@ -37,7 +37,7 @@ const PluginCommand = "${CLAUDE_PLUGIN_ROOT}/dist/pipefall"
 // The hooks' timeouts, in seconds, as Claude Code takes them.
 const (
 	// HandoverTimeout is one part of a handover's: it waits up to
-	// charge.Wait for the rendering, then the parts go in one after another,
+	// carry.Wait for the rendering, then the parts go in one after another,
 	// AfterExit apart, about 250 s in all for 40 parts.
 	HandoverTimeout = 300
 

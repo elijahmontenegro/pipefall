@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -93,6 +95,53 @@ func TestWaitPassesOverAReusedID(t *testing.T) {
 		t.Error("a process with the id and another start time is taken for the one recorded")
 	}
 }
+
+// TestRecordedKnowsTheProcessByItsStart: a session Claude Code lists is alive
+// while the process it names runs, and that process is the one that started
+// when the list says: a new process given the same id is not it, and a start
+// that can't be compared is no match.
+func TestRecordedKnowsTheProcessByItsStart(t *testing.T) {
+	me := Self()
+	if me.Start != 0 {
+		start := strconv.FormatUint(me.Start, 10)
+		if !Recorded(me.PID, start) {
+			t.Errorf("this process, by the start the system gives it (%s), is not running", start)
+		}
+		if other := strconv.FormatUint(me.Start+1, 10); Recorded(me.PID, other) {
+			t.Error("another process with this id is taken for this one")
+		}
+	}
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(me.PID))
+		cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("ps: %v", err)
+		}
+		start := strings.TrimSpace(string(out))
+		if !Recorded(me.PID, start) {
+			t.Errorf("this process, by the start ps gives it (%q), is not running", start)
+		}
+		at, err := time.Parse(psLayout, start)
+		if err != nil {
+			t.Fatalf("ps gives %q: %v", start, err)
+		}
+		if Recorded(me.PID, at.Add(-time.Hour).Format(psLayout)) {
+			t.Error("a process that started an hour before is taken for this one")
+		}
+	}
+	for _, start := range []string{"", "0", "yesterday", "-5"} {
+		if Recorded(me.PID, start) {
+			t.Errorf("a start of %q is taken for this process's", start)
+		}
+	}
+	if Recorded(0, "1") || Recorded(-1, "1") {
+		t.Error("no process has the id 0 or -1")
+	}
+}
+
+// psLayout is how ps prints a start in the C locale.
+const psLayout = "Mon Jan _2 15:04:05 2006"
 
 func TestAliveUntilTheProcessEnds(t *testing.T) {
 	if !Self().Alive() {

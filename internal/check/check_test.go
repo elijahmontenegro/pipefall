@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
+	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
 )
@@ -21,7 +23,7 @@ import (
 // organisation set on the machine the tests run on is no input of theirs, and
 // one Go's test cache couldn't see.
 func TestMain(m *testing.M) {
-	charge.Transcript = fixture.Transcript
+	carry.Transcript = fixture.Transcript
 	standing.ManagedFiles = func() []string { return nil }
 	os.Exit(m.Run())
 }
@@ -33,20 +35,27 @@ func run(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-// handedOver renders the old agent's log as the hook does, and gives the
+// handedOver renders the old agents' logs as the hook does, and gives the
 // parts the hook would insert, and the rendering's name.
-func handedOver(t *testing.T, p *fixture.Project, log string) ([]string, string) {
+func handedOver(t *testing.T, p *fixture.Project, paths ...string) ([]string, string) {
 	t.Helper()
-	folder, err := charge.Renderings(p.Folder, charge.DataRoot(""))
+	folder, err := carry.Renderings(p.Folder, carry.DataRoot(""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := charge.Render(log, parts.Count, folder)
+	var lineage []logs.Upto
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lineage = append(lineage, logs.Upto{Path: path, Size: info.Size()})
+	}
+	text, err := carry.Render(lineage, parts.Count, folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stem, _ := charge.RenderingStem(log, parts.Count)
-	return parts.Cut(text), stem + ".md"
+	return parts.Cut(text), carry.Stem(lineage, parts.Count) + ".md"
 }
 
 // handed is a handover's parts as Claude Code records them, numbered as
@@ -69,16 +78,17 @@ func TestCheckSeesAWholeHandoverInOrder(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Setenv()
 	p.Define("builder", "", "")
+	older := p.Agent("older", "builder", true, nil, 2*time.Hour)
 	old := p.Agent("old", "builder", true, nil, time.Hour)
-	pieces, rendering := handedOver(t, p, old)
+	pieces, rendering := handedOver(t, p, older, old)
 	p.Agent("new", "builder", true, nil, 0, handed(pieces)...)
 	code, out, errs := run(t, "new", "--project", p.Project, "--wait", "0")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
 	n := len(pieces)
-	for _, want := range []string{"agent new: builder\n", fmt.Sprintf("parts in order: true, whole: true (%d of %d parts)\n", n, n),
-		"joined parts equal a transcript: " + rendering + "\n", "\nlines: 401\n",
+	for _, want := range []string{"agent new: builder\n", "agents handed on: 2, the newest last: agent-older, agent-old\n", fmt.Sprintf("parts in order: true, whole: true (%d of %d parts)\n", n, n),
+		"joined parts equal a transcript: " + rendering + "\n", "\nlines: 403\n",
 		"model: ['test-model']; hook errors in its log: 0; pipefall errors for it: 0", "memory: no index yet at "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
@@ -98,7 +108,7 @@ func TestCheckSeesAnOlderHandoverEndingWithTheResumeLineWhole(t *testing.T) {
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour)
 	_, rendering := handedOver(t, p, old)
-	folder, err := charge.Renderings(p.Folder, charge.DataRoot(""))
+	folder, err := carry.Renderings(p.Folder, carry.DataRoot(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +129,36 @@ func TestCheckSeesAnOlderHandoverEndingWithTheResumeLineWhole(t *testing.T) {
 	}
 	n := len(pieces)
 	wants(t, out, fmt.Sprintf("parts in order: true, whole: true (%d of %d parts)\n", n, n),
-		"joined parts equal a transcript: "+rendering+"\n", "\nlines: 403\n")
+		"joined parts equal a transcript: "+rendering+"\n", "\nlines: 404\n")
+}
+
+// TestCheckFindsAHandoverAnEarlierVersionRendered: until 0.5 a rendering's name
+// ended in the number of sessions it held. An agent that started then is
+// checked against it still.
+func TestCheckFindsAHandoverAnEarlierVersionRendered(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	pieces, rendering := handedOver(t, p, old)
+	folder, err := carry.Renderings(p.Folder, carry.DataRoot(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := "agent-old-1234-5678-9012-parts40-last3.md"
+	if err := os.Rename(filepath.Join(folder, rendering), filepath.Join(folder, earlier)); err != nil {
+		t.Fatal(err)
+	}
+	p.Agent("new", "builder", true, nil, 0, handed(pieces)...)
+	for _, name := range []string{earlier, "agent-old-1234-5678-9012-last3.md"} {
+		if name != earlier {
+			if err := os.Rename(filepath.Join(folder, earlier), filepath.Join(folder, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
+		wants(t, out, "whole: true", "joined parts equal a transcript: "+name+"\n")
+	}
 }
 
 // TestCheckFindsTheProjectThroughALink: a project named through a link (a
@@ -291,11 +330,20 @@ func TestCheckSaysWhenAHandoverWasDue(t *testing.T) {
 	os.MkdirAll(folder, 0o755)
 	os.WriteFile(filepath.Join(folder, "errors.log"), []byte("second part 1, then\nwhat went wrong\n\nsecond part 2, then\nagain\n\nother part 1, then\nx\n\n"), 0o644)
 	_, out, _ = run(t, "second", "--project", p.Project, "--wait", "0")
-	for _, want := range []string{"handover: NONE was inserted, though agent-old.jsonl (session session-1) was there to hand over",
+	for _, want := range []string{"handover: NONE was inserted, though 1 of the charge's agents had ended, the newest agent-old (session session-1): see the errors below",
 		"pipefall errors for it: 2 ("} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
+	}
+	// One that started while the only other was at work was due none.
+	made.Agent(t, p.Folder, "s2", "busy", "reviewer", p.Real).At(time.Now().Add(-3 * time.Hour)).Asked("Review.").Said("Reading.").
+		At(time.Now().Add(-time.Hour)).HandedBack("Read.")
+	made.Agent(t, p.Folder, "s2", "beside", "reviewer", p.Real).At(time.Now().Add(-2 * time.Hour)).Asked("Review.").HandedBack("Read.")
+	p.Define("reviewer", "", "")
+	if _, out, _ = run(t, "beside", "--project", p.Project, "--wait", "0"); !strings.Contains(out,
+		"handover: NONE was inserted (none of the charge's agents had ended: those there were, were still running)") {
+		t.Errorf("beside one still running:\n%s", out)
 	}
 }
 

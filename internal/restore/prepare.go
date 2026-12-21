@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
@@ -72,7 +72,7 @@ func (r *run) prepare(args []string, stdin io.Reader) {
 		writeFile(r.place.of(id, "failed.txt"), []byte(err.Error()+"\n"))
 		r.fail(err)
 	}
-	Prune(charge.DataRoot(""), time.Now())
+	Prune(carry.DataRoot(""), time.Now())
 }
 
 // render renders the log as it stood when the event began, up to its size,
@@ -81,11 +81,6 @@ func (r *run) prepare(args []string, stdin io.Reader) {
 // the renderer never renders a restore.
 func (r *run) render(ev Event) error {
 	began := time.Now()
-	undo, err := logs.Limit(ev.Log, ev.Size)
-	if err != nil {
-		return err
-	}
-	defer undo()
 	stats, err := Measure(ev.Log, ev.Size)
 	if err != nil {
 		return err
@@ -94,7 +89,7 @@ func (r *run) render(ev Event) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	written, err := charge.Transcript(ev.Log, "--parts", strconv.Itoa(Count), "-o", out+string(filepath.Separator))
+	written, err := carry.Transcript([]logs.Upto{{Path: ev.Log, Size: ev.Size}}, "--parts", strconv.Itoa(Count), "-o", out+string(filepath.Separator))
 	if err != nil {
 		return err
 	}

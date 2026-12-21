@@ -17,9 +17,10 @@ type Block struct {
 
 // Judge finds the blocks of a session that restate what came before them.
 // It takes the session's records in the file's order, accumulating what has
-// been said, so a block is judged only against what preceded it: the first
-// appearance of anything always survives, a transcript of another session
-// pasted in to carry context included.
+// been said, so a block is judged only against what preceded it, and its mark
+// is there once its record is taken: the first appearance of anything always
+// survives, a transcript of another session pasted in to carry context
+// included.
 //
 // A block restates the session when it is a user's text, MinPaste
 // characters long or opening with a transcript document's first line; it
@@ -41,16 +42,6 @@ type Judge struct {
 	// moved is set once the user has said something since the last seam;
 	// the top of a log is a seam.
 	moved bool
-}
-
-// Restated reads the log at path through a Judge and gives its marks.
-func Restated(path string, corpus *Set, dropped map[string]bool) (map[Block]Span, error) {
-	j := Judge{Corpus: corpus, Dropped: dropped}
-	err := logs.Each(path, func(r logs.Record) error {
-		j.Add(r.Value)
-		return nil
-	})
-	return j.Marks, err
 }
 
 // Add takes the next record of the session, normalised.

@@ -16,12 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/printed"
+	"github.com/elijahmontenegro/pipefall/internal/targs"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
@@ -29,7 +32,7 @@ import (
 // the hook: as it is, with the wait for the part before taken out (the
 // ordering's mutation check), or with a step that panics.
 func TestMain(m *testing.M) {
-	charge.Transcript = fixture.Transcript
+	carry.Transcript = fixture.Transcript
 	if wait, err := time.ParseDuration(os.Getenv("PIPEFALL_TEST_WAIT")); err == nil {
 		parts.Wait = wait
 	}
@@ -43,7 +46,7 @@ func TestMain(m *testing.M) {
 	// has the claim, as a part's own read of the rendering could.
 	if fails := os.Getenv("PIPEFALL_TEST_FAIL_PART"); fails != "" && slices.Contains(os.Args, fails) &&
 		slices.Index(os.Args, fails) == slices.Index(os.Args, "--part")+1 {
-		render = func(string, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
+		render = func([]logs.Upto, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
 	}
 	switch os.Getenv("PIPEFALL_TEST_ROLE") {
 	case "hook":
@@ -55,7 +58,7 @@ func TestMain(m *testing.M) {
 		follow = func(string, string, int) []int { return nil }
 		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout))
 	case "hook-panic":
-		previousLog = func(string, string, string) string { panic("a step that panics, as asked") }
+		lineageOf = func(string, string, string, time.Time) charge.Lineage { panic("a step that panics, as asked") }
 		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout))
 	}
 	os.Exit(m.Run())
@@ -239,9 +242,10 @@ func leftBehind(t *testing.T, p *fixture.Project, pattern string) []string {
 	return found
 }
 
-// rendered is what the stand-in renderer was asked, as it records it.
-func rendered(last int) string {
-	return fmt.Sprintf("agent-old.jsonl last=%d cap=%d parts=%d", last, charge.Lines, parts.Count)
+// rendered is what the stand-in renderer was asked, as it records it: the logs
+// of the lineage, and within how many parts.
+func rendered(logs ...string) string {
+	return fmt.Sprintf("%s parts=%d", strings.Join(logs, " "), parts.Count)
 }
 
 func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
@@ -263,8 +267,8 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 	}
 	observe(t, p, "new", done, upTo(len(pieces)))
 	emptyEndFirst(t, done, len(pieces))
-	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
-		t.Errorf("rendered once for every part, with the cap and within the parts: %v", got)
+	if got := p.Renders(); !slices.Equal(got, []string{rendered("agent-old.jsonl")}) {
+		t.Errorf("rendered once for every part, within the parts: %v", got)
 	}
 	if !strings.HasSuffix(p.Rendering(), texts[len(pieces)]) {
 		t.Error("the last part must end where the transcript does")
@@ -437,15 +441,20 @@ func TestAChargesFirstAgentIsGivenNothing(t *testing.T) {
 	}
 }
 
-func TestTheLatestEarlierAgentIsTheOne(t *testing.T) {
+// TestTheChargesAgentsAreHandedOnInTheOrderTheyEnded: what is rendered is the
+// charge's lineage, the newest agent last, and no other type's agent.
+func TestTheChargesAgentsAreHandedOnInTheOrderTheyEnded(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Define("builder", "", "")
-	p.Agent("older", "builder", true, nil, 10*time.Minute)
 	p.Agent("old", "builder", true, nil, time.Minute)
+	p.Agent("older", "builder", true, nil, 10*time.Minute)
 	p.Agent("another", "reviewer", true, nil, 0)
 	texts := inserted(t, start(t, p, "new", "builder", parts.Count, "hook", nil))
 	if !strings.Contains(texts[1], "agent-old.jsonl") {
-		t.Error("the first part is not agent-old's")
+		t.Error("the transcript is not named for the newest agent")
+	}
+	if got := p.Renders(); !slices.Equal(got, []string{rendered("agent-older.jsonl", "agent-old.jsonl")}) {
+		t.Errorf("renders: %v", got)
 	}
 }
 
@@ -481,7 +490,7 @@ func TestAFortyPartHandoverGoesInInOrder(t *testing.T) {
 		t.Error("the parts must finish in order")
 	}
 	observe(t, p, "new", done, upTo(parts.Count))
-	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
+	if got := p.Renders(); !slices.Equal(got, []string{rendered("agent-old.jsonl")}) {
 		t.Errorf("renders: %v", got)
 	}
 }
@@ -495,12 +504,12 @@ func TestAHandoverHasTheRenderersCap(t *testing.T) {
 	done := start(t, p, "new", "builder", parts.Count, "hook", nil)
 	texts := inserted(t, done)
 	pieces := exactly(t, p, texts, keys(texts))
-	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
+	if got := p.Renders(); !slices.Equal(got, []string{rendered("agent-old.jsonl")}) {
 		t.Errorf("renders: %v", got)
 	}
 	lines := strings.Count(parts.Join(pieces), "\n")
-	if len(texts) != len(pieces) || lines < charge.Lines-100 || lines > charge.Lines+2 {
-		t.Errorf("%d of %d parts went in, holding %d lines; all of about %d were wanted", len(texts), len(pieces), lines, charge.Lines)
+	if len(texts) != len(pieces) || lines < targs.DefaultAround-100 || lines > targs.DefaultAround+2 {
+		t.Errorf("%d of %d parts went in, holding %d lines; all of about %d were wanted", len(texts), len(pieces), lines, targs.DefaultAround)
 	}
 	emptyEndFirst(t, done, len(pieces))
 }
@@ -514,18 +523,18 @@ func TestAChargeDefinedForThePersonCountsEverywhere(t *testing.T) {
 	}
 }
 
-// TestADefinitionAskingForMoreSessionsStillGetsThree: every handover is the
-// last 3 sessions. A definition that still has the line an earlier pipefall
-// read, pipefall-sessions, is a charge as any is, the line ignored, and
-// nothing says anything of it.
-func TestADefinitionAskingForMoreSessionsStillGetsThree(t *testing.T) {
+// TestAnOlderSettingInADefinitionIsIgnored: how much a handover holds is the
+// transcript's own to settle. A definition that still has the line an earlier
+// pipefall read, pipefall-sessions, is a charge as any is, the line ignored,
+// and nothing says anything of it.
+func TestAnOlderSettingInADefinitionIsIgnored(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Define("builder", "pipefall: true\npipefall-sessions: 5", "")
 	p.Agent("old", "builder", true, nil, 0)
 	if texts := inserted(t, start(t, p, "new", "builder", parts.Count, "hook", nil)); len(texts) == 0 {
 		t.Error("nothing inserted")
 	}
-	if got := p.Renders(); !slices.Equal(got, []string{rendered(charge.Sessions)}) || charge.Sessions != 3 {
+	if got := p.Renders(); !slices.Equal(got, []string{rendered("agent-old.jsonl")}) {
 		t.Errorf("renders: %v", got)
 	}
 	if logged := errorsLogged(p); logged != "" {
@@ -539,7 +548,7 @@ func TestAStartMadeTwiceRendersOnce(t *testing.T) {
 	p.Agent("old", "builder", true, nil, 0)
 	start(t, p, "new", "builder", parts.Count, "hook", nil)
 	start(t, p, "newer", "builder", parts.Count, "hook", nil)
-	if got := p.Renders(); !slices.Equal(got, []string{rendered(3)}) {
+	if got := p.Renders(); !slices.Equal(got, []string{rendered("agent-old.jsonl")}) {
 		t.Errorf("renders: %v", got)
 	}
 }
@@ -705,6 +714,61 @@ func TestPipefallsOwnRendererHandsOver(t *testing.T) {
 	if last := body[strings.LastIndex(body, "\n")+1:]; !strings.Contains(rendering, "Weigh crate 59 of quinces.") ||
 		!strings.HasPrefix(last, "\U000025CF Crate 59: eleven quinces") || strings.Contains(rendering, "Resuming") {
 		t.Errorf("the rendering is not the previous agent's, ending on its last words: %q", rendering[max(0, len(rendering)-600):])
+	}
+}
+
+// TestAgentsSideBySideAreAllHandedOn: with no stand-in, six agents of a charge
+// started at once, each handed the one before them, and one that outlived a
+// later one, are all in what the next agent is given, each once, in the order
+// they ended. An agent still at work is not; once it ends, it is, whole, for the
+// agent after.
+func TestAgentsSideBySideAreAllHandedOn(t *testing.T) {
+	p := fixture.New(t, 0)
+	p.Set("PIPEFALL_TEST_STANDIN", "")
+	p.Define("builder", "", "")
+	p.Live("s1")
+	clock := func(hour, minute int) time.Time { return time.Date(2026, 3, 1, hour, minute, 0, 0, time.UTC) }
+	builder := func(session, id string, at time.Time) *made.Log {
+		return made.Agent(t, p.Folder, session, id, "builder", p.Real).At(at)
+	}
+	builder("s1", "zero", clock(9, 0)).Asked("Build zero.").HandedBack("Zero is built.")
+	handed := "# Context for continuing this work\n\nmade up\n\n# Session: Build zero.\n- session: `agent-zero`\n\n\U000025CF Handed on.\n"
+	want := []string{"agent-zero"}
+	for i, id := range []string{"cc", "aa", "ff", "bb", "ee", "dd"} {
+		builder([]string{"s1", "s2"}[i%2], id, clock(10, 0)).Inserted("SubagentStart", "handover", handed).
+			Asked("Build " + id + ".").At(clock(11, 5*i)).HandedBack("Report of " + id + ".")
+		want = append(want, "agent-"+id)
+	}
+	long := builder("s2", "long", clock(10, 0)).Inserted("SubagentStart", "handover", handed).Asked("Build long.").Said("Half of long.")
+	busy := builder("s1", "busy", clock(10, 0)).Inserted("SubagentStart", "handover", handed).Asked("Build busy.").Said("Half of busy.")
+	long.At(clock(12, 0)).HandedBack("Report of long.")
+	want = append(want, "agent-long")
+
+	given := func(id string) string {
+		texts := inserted(t, start(t, p, id, "builder", 8, "hook", nil))
+		var all []string
+		for _, part := range keys(texts) {
+			all = append(all, texts[part])
+		}
+		return parts.Join(all)
+	}
+	doc := given("new")
+	if got := logs.SessionIDs(doc); !slices.Equal(got, want) {
+		t.Errorf("the next agent is handed %v, want %v; errors.log:\n%s", got, want, errorsLogged(p))
+	}
+	for _, id := range []string{"cc", "aa", "ff", "bb", "ee", "dd", "long"} {
+		if n := strings.Count(doc, "Report of "+id+"."); n != 1 {
+			t.Errorf("the report of %s is there %d times", id, n)
+		}
+	}
+	if strings.Contains(doc, "busy") || strings.Contains(doc, "Handed on.") {
+		t.Error("the work of an agent still running, or a handover, was handed on")
+	}
+	busy.At(clock(13, 0)).HandedBack("Report of busy.")
+	doc = given("newer")
+	if got := logs.SessionIDs(doc); !slices.Equal(got, append(want, "agent-busy")) || !strings.Contains(doc, "Half of busy.") ||
+		!strings.HasSuffix(doc, "Report of busy.\n") {
+		t.Errorf("once it ended: %v; errors.log:\n%s", got, errorsLogged(p))
 	}
 }
 

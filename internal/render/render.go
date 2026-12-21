@@ -11,6 +11,7 @@ package render
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -69,19 +70,16 @@ type Options struct {
 	// GistCommands elides old shell commands' bodies; unset under --verbose
 	// and --full-commands.
 	GistCommands bool
-	// Summarize stands for the default: the record before the last
-	// compaction is summarised. Unset under --verbose.
-	Summarize bool
+	// Keep is how many of the log's epochs stay word for word, the newest of
+	// them (Log.Epochs): the summaries the session wrote at each compaction
+	// stand in for what came before those. None leaves the whole log to its
+	// summaries, and All leaves nothing to them. A log with no boundary to cut
+	// at is rendered whole anyway.
+	Keep int
 	// Ladder puts the compaction summaries behind a cut; unset under
 	// --no-summaries. A paste cut by shape stays cut only when the
 	// document has a ladder to account for it.
 	Ladder bool
-	// NoTail leaves out the record after the cut: the session is earlier
-	// in the document than the sessions --last keeps, so only its ladder
-	// goes in. A log with no boundary to cut at is rendered whole anyway.
-	NoTail bool
-	// Extra walks the cut back that many boundaries, for --last.
-	Extra int
 	// RungLimit keeps only the newest that many summaries behind the cut,
 	// for --rungs; 0 keeps them all.
 	RungLimit int
@@ -106,6 +104,12 @@ type Options struct {
 	// document, which this one leaves out and adds to.
 	Seen map[string]bool
 }
+
+// The ends of Options.Keep.
+const (
+	None = 0
+	All  = math.MaxInt
+)
 
 // Session is a log rendered.
 type Session struct {
@@ -172,7 +176,7 @@ type renderer struct {
 	export    bool
 	rendering map[string]bool
 	dropped   map[string]bool
-	restated  map[paste.Block]paste.Span
+	judge     *paste.Judge
 	worded    map[string]bool
 	sent      *texts
 
@@ -217,15 +221,38 @@ type renderer struct {
 	keptQuoted                  int
 }
 
+// Log is a session's log read into blocks, to be written as often as asked:
+// reading a log is slow, and writing it again with another cut is not.
+type Log struct {
+	r      *renderer
+	sheets map[sheetKey]*sheet
+}
+
 // Render renders the log at path.
 func Render(path string, o Options) (*Session, error) {
+	l, err := Read(path, o)
+	if err != nil {
+		return nil, err
+	}
+	return l.Write(o), nil
+}
+
+// Read reads the log at path. Of the options, those that decide what is read
+// are ShowTools, KeepBranches, SinceGap, Rendering, Corpus and Seen; Write
+// takes the rest.
+//
+// It goes through the log twice: once for what is only known at its end (what
+// it says about itself, the records a rewind left behind, the messages that
+// have words, what the user sent), and then to read it into blocks, each paste
+// judged against what came before it on the way.
+func Read(path string, o Options) (*Log, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
 	id := claude.Stem(path)
 	r := &renderer{
 		opts: o, path: path, id: id,
-		meta:      logs.Scan(path, true),
+		meta:      logs.Session{Path: path},
 		mixed:     !(filepath.Base(filepath.Dir(path)) == "subagents" && strings.HasPrefix(id, "agent-")),
 		export:    logs.IsExport(path),
 		rendering: o.Rendering,
@@ -233,34 +260,50 @@ func Render(path string, o Options) (*Session, error) {
 		returned: map[string]ordered.Value{}, tools: map[string]toolInfo{},
 		muted: map[string]bool{}, commands: map[[2]string]bool{}, caller: map[string]string{},
 		claimed: map[string]int{}, summaryUID: map[int]string{},
+		worded: map[string]bool{}, sent: &texts{has: map[string]bool{}},
 		saidAt: -1,
 	}
 	r.stats.Skills = map[string]bool{}
 	if r.rendering == nil {
 		r.rendering = map[string]bool{id: true}
 	}
-	if o.KeepBranches {
-		r.dropped = map[string]bool{}
-	} else {
-		r.dropped = logs.Abandoned(path)
-	}
-	r.worded = wordedMessages(path)
-	corpus := o.Corpus
-	if corpus == nil {
-		corpus = &paste.Set{}
-	}
-	restated, err := paste.Restated(path, corpus, r.dropped)
-	if err != nil {
+	pruner := logs.PrunerOf(r.export)
+	if err := logs.Each(path, func(rec logs.Record) error {
+		r.meta.Add(rec.Value)
+		pruner.Add(rec.Value)
+		if key, ok := worded(rec.Value); ok {
+			r.worded[key] = true
+		}
+		r.sent.addUser(rec.Value)
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	r.restated = restated
+	if !o.KeepBranches {
+		r.dropped = pruner.Dropped()
+	}
+	r.judge = &paste.Judge{Corpus: o.Corpus, Dropped: r.dropped}
 	if err := logs.Each(path, func(rec logs.Record) error {
+		r.judge.Add(rec.Value)
 		r.record(rec)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	return r.finish(), nil
+	// Only the reading needed these, and in a long log they are large.
+	r.sent, r.worded, r.judge = nil, nil, nil
+	return &Log{r: r, sheets: map[sheetKey]*sheet{}}, nil
+}
+
+// Claimed reports whether the log holds, among the records it rendered, one
+// of those seen.
+func (l *Log) Claimed(seen map[string]bool) bool {
+	for u := range l.r.claimed {
+		if seen[u] {
+			return true
+		}
+	}
+	return false
 }
 
 // emit appends a block, directly under the one before when attach is set: a
@@ -432,23 +475,6 @@ func restoreLine(restored logs.Restore) string {
 	return "[" + own + " was to be restored here by pipefall, but could not be made]"
 }
 
-// Gaps counts the silences in a log that --since-gap's days make
-// boundaries: each a session's start, for --last to count.
-func Gaps(path string, sinceGap float64) int {
-	if sinceGap <= 0 {
-		return 0
-	}
-	r := &renderer{opts: Options{SinceGap: sinceGap}, path: path, id: claude.Stem(path),
-		toolAt: map[int]bool{}, reportsAt: map[int]bool{}}
-	logs.Each(path, func(rec logs.Record) error {
-		if d, _, ok := r.admit(rec); ok {
-			r.gap(d)
-		}
-		return nil
-	})
-	return len(r.gapCuts)
-}
-
 // allResults reports whether content is a list of tool results only.
 func allResults(content ordered.Value) bool {
 	if content.Kind != ordered.Array {
@@ -533,7 +559,7 @@ func blocksOf(content ordered.Value) []ordered.Value {
 // userText reads one text block of a user record.
 func (r *renderer) userText(d, b ordered.Value, i int, side string) {
 	raw := b.Get("text").Str()
-	span, restated := r.restated[paste.Block{UUID: d.Get("uuid").Str(), Index: i}]
+	span, restated := r.judge.Marks[paste.Block{UUID: d.Get("uuid").Str(), Index: i}]
 	if truthy(d.Get("hookContext")) {
 		var replaced bool
 		raw, replaced = r.standIn(raw)

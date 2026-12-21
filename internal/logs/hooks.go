@@ -24,8 +24,7 @@ import (
 //     printed that exact text into this agent or session, for this event;
 //   - else when the hook that printed it ran pipefall's handover or restore;
 //   - else, for a handover made before labels were dropped, by its label
-//     (olderLabel), whatever printed it, so the chain of handovers still
-//     runs through them;
+//     (olderLabel), whatever printed it, so that it still stands as one line;
 //   - else, only where Claude Code did not record the command (a label, or
 //     no record at all), by how pipefall's texts open: an older restore's
 //     label, the restore's late and failed lines, or the transcript's

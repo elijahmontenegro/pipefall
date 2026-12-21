@@ -7,20 +7,19 @@ description: Run a charge with pipefall - a long-running agent, one role (a buil
 
 A **charge** is a long-running agent: one role, carried by one subagent after
 another, such as a builder taking steps one after another, a front-end engineer
-or a reviewer. Each new agent starts where the last stopped, with its
-predecessors' words, habits and memory. When an agent of the charge stops, the
-next one starts with its *handover*: its predecessors' last sessions, rendered as
-a transcript and put into its context before its first word by pipefall's
-SubagentStart hook.
+or a reviewer. Each new agent starts where the ones before it stopped, with their
+words, habits and memory. It starts with its *handover*: the charge's latest
+finished work, rendered as a transcript and put into its context before its first
+word by pipefall's SubagentStart hook.
 What they tried, found, decided and left carries forward in their own words, so
 the learning that happened in context is not lost, and their outputs become the
 next one's inputs. What they distilled lasts in the charge's memory, which Claude
 Code keeps by itself.
 
 A charge is the project's, not a session's. Any session sends it the work of its
-role, and each new agent of it continues from the charge's last agent,
-whichever session ran that one. Send a charge only its own work: what its agent
-does becomes the history its next agent continues from, for every session. Everything
+role, and each new agent of it continues from the charge's agents before it,
+whichever sessions ran them. Send a charge only its own work: what its agents
+do becomes the history its next agent continues from, for every session. Everything
 else, whoever is at hand does; a charge isn't a gate.
 
 The hook acts only for an agent whose definition says `pipefall: true`, and only
@@ -50,16 +49,21 @@ window is an ordinary subagent's.
    works, how it tests, how it commits. Then say in a line of the project's own
    instructions what the charge is for, and that any session sends it the work
    of its role and does everything else itself.
-2. An agent of a charge runs until its context fills and stops; pipefall takes
-   the place of compaction. The template tells it why it must say its findings in
-   words: the transcript keeps its words and its failed calls, not what its tools
-   printed.
-3. Every handover is the predecessors' last 3 sessions, for every charge; there
-   is nothing to set. Those sessions are kept word for word; only if they run past
-   what the 40 parts carry are their oldest turns left out, marked. The handover is
-   all of the transcript: the transcript itself, in parts that Claude Code joins
-   back into one, under its own heading line ("SubagentStart hook additional
-   context:"). Pipefall adds nothing.
+2. When an agent's context fills, Claude Code compacts it to a summary, and the
+   agent goes on from that; with auto-compact turned off, the agent stops there
+   instead. Pipefall doesn't give a compacted agent its record back. Either way,
+   the next agent of the charge is handed what was said, not the summary alone.
+   The template tells the agent why it must say its findings in words: the
+   transcript keeps its words and its failed calls, not what its tools printed.
+3. A handover is the charge's latest finished work, newest first, whole agents, up
+   to about 2,000 lines; there is nothing to set. It holds every agent of the
+   charge in the project that has ended, in the order they ended, whichever
+   session started them, so agents that ran side by side all count. An agent still
+   running is left out until it ends; then the next one gets all of its work. An
+   agent that compacted counts a stretch at a time, and what is older in it comes
+   as its summaries. The handover is all of the transcript: the transcript itself,
+   in parts that Claude Code joins back into one, under its own heading line
+   ("SubagentStart hook additional context:"). Pipefall adds nothing.
 4. Claude Code takes up a new or changed subagent definition within the session.
    Pipefall's hook runs only for the charges it names, and names a new one at the
    next session's start, or when `"${PIPEFALL}" next <charge>` runs. So run `next`
@@ -73,14 +77,16 @@ PowerShell, start each with `& `.
 
 - **Before starting a new agent of a charge,** see what it will be given:
   `"${PIPEFALL}" next <charge>`
-  It names the previous agent, the sessions, how many parts its transcript takes
-  (at most 40) and the last lines. A wrong or missing
+  It names the agents whose work goes in, and any left out because they are still
+  running; then how many parts the transcript takes (at most 40), its sessions and
+  its last lines. A wrong or missing
   handover is seen here, before an agent starts on it. It also brings the hook's
   list of charges up to date, and says so if it didn't name this one.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
   (With no id, it checks the newest agent of a charge to start in the project.)
-  Every line should hold: the parts in order, joined equal to a transcript; the
+  It names the agents whose work went in. Every line after should hold: the parts
+  in order, joined equal to a transcript; the
   model's text after Claude Code's heading equal to the
   transcript, as the request Claude Code recorded shows it; the model meant; no
   hook errors; every line of its memory's index given. `--show` says only the
@@ -104,11 +110,12 @@ PowerShell, start each with `& `.
 - **"Carry on." continues the step the transcript ends on,** which may be another
   session's. A new agent started for anything else gets a first message that says
   what its step is.
-- **Don't start an agent of a charge while another agent of it is mid-step:** the
-  new one would be handed that unfinished step as its own. `"${PIPEFALL}" next`
-  shows which agent it would hand over.
-- **A message sent mid-step** reaches the next agent through the handover; after
-  sending one, check (with `"${PIPEFALL}" next`) that the handover holds it.
+- **An agent of a charge started while another is mid-step** isn't handed that
+  unfinished step, and nothing tells it the other is at work: say so in its first
+  message, and which step is whose. Once the other ends, its work goes to the
+  agents started after that. `"${PIPEFALL}" next` names the ones still running.
+- **A message sent mid-step** reaches the next agent through the handover, once the
+  agent it was sent to has ended.
 - **Tell a running agent when the ground moves under it** (a branch it builds on
   moved, a file it uses changed), with what it will meet.
 - **An agent of a charge never forks or starts agents:** a fork carries its whole

@@ -1,12 +1,13 @@
 // Command compare compares two builds of pipefall on this machine's session
-// logs: the documents their renderers make of each log, and what their
-// restores put back after a compaction. It is how a change to the renderer
-// is checked against the last build, on a maintainer's own sessions, whose
-// content it never prints: differences are reported by kind and position
-// only.
+// logs: the documents their renderers make of each log, what their restores
+// put back after a compaction, and what their handovers would have handed each
+// agent that started. It is how a change to what a transcript holds is checked
+// against the last build, on a maintainer's own sessions, whose content it
+// never prints: differences are reported by kind and position only.
 //
 //	go run ./tools/compare render -a OLD [-b NEW] [options] [LOG...] [-- FLAGS...]
 //	go run ./tools/compare restore -a OLD [-b NEW] [options] [LOG...]
+//	go run ./tools/compare handover -a OLD [-b NEW] [options] [PROJECT...]
 //
 // OLD and NEW each name a pipefall binary, or a revision of this repository
 // (a commit, a tag, a branch), which is exported and built into the scratch
@@ -31,6 +32,13 @@
 // whole records they made, and their names, the same way. Then it starts
 // NEW's parts as Claude Code starts a hook's entries, all at once, and checks
 // that what they insert is NEW's document's pieces, in order.
+//
+// handover replays every past start of every charge in the projects named by
+// their folders, or in all of them: the charge's logs as they stood when each
+// agent started, handed on by each build. For each it says how many agents and
+// lines the starts were handed, which finished agents were left out of every
+// later start, and which starts were handed the work of an agent still running,
+// by the first eight characters of the agents' ids.
 //
 // With no LOG named, -pick, -agents and -exports choose logs of every size
 // from this machine's sessions and claude.ai exports, and -all takes every
@@ -58,11 +66,13 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 )
 
 func main() {
+	idle()
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: compare render|restore -a OLD [-b NEW] [options] [LOG...] [-- FLAGS...]")
+		fmt.Fprintln(os.Stderr, "usage: compare render|restore|handover -a OLD [-b NEW] [options] [LOG...|PROJECT...] [-- FLAGS...]")
 		os.Exit(2)
 	}
 	var err error
@@ -71,6 +81,8 @@ func main() {
 		err = renderMode(os.Args[2:])
 	case "restore":
 		err = restoreMode(os.Args[2:])
+	case "handover":
+		err = handoverMode(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown mode %q", os.Args[1])
 	}
@@ -119,7 +131,7 @@ func (o *options) register(fs *flag.FlagSet) {
 	fs.BoolVar(&o.paths, "paths", false, "print each log's path")
 	fs.BoolVar(&o.uncompacted, "uncompacted", false, "only logs that never compacted")
 	fs.StringVar(&o.list, "list", "", "a file naming logs, a path a line")
-	fs.IntVar(&o.parts, "parts", 64, "restore: how many parts to start, as the hook's entries")
+	fs.IntVar(&o.parts, "parts", parts.Count, "restore: how many parts to start, as the hook's entries")
 }
 
 // parse reads a mode's options, then its logs, then, after --, the
