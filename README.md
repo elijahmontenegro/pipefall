@@ -460,8 +460,8 @@ touch the network.
 
 **What does it cost?** In context, a handover or restore is the transcript
 described in [How big is a handover?](#how-big-is-a-handover): usually about 2,000
-lines, roughly 50,000 to 70,000 tokens, and never more than 40 parts, roughly
-100,000 tokens. That's for each new agent of a charge, and for each compaction, a
+lines, roughly 80,000 tokens, and never more than 40 parts, roughly
+140,000 tokens. That's for each new agent of a charge, and for each compaction, a
 subagent's too.
 
 In processes, starting an agent of a charge takes 41, and so does a compaction: one
