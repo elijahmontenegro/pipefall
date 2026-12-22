@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -91,28 +90,23 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 }
 
 // TestTakingTheWaitOutBreaksTheOrder is the ordering's mutation check: without
-// the wait for the part before, the parts no longer finish in order, and the
-// check above sees it. The last part, not waiting, can mark the event done before
-// some have come, which then say nothing: how many parts there are is the render's
-// to say.
+// the wait for the part before, part 2 goes in before part 1, and the check above
+// sees it. Each runs alone, the later one first. Started all at once, how many
+// parts went in was the machine's to say: where processes start slowly, the last
+// part, not waiting, had marked the event done before another came.
 func TestTakingTheWaitOutBreaksTheOrder(t *testing.T) {
-	p := fixture.New(t, 4000)
-	p.Set("PIPEFALL_TEST_LINE", strings.Repeat("a wider line, ", 10)) // as many parts as there are entries
+	p := fixture.New(t, 1200)
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0)
-	reverse := upTo(parts.Count)
-	slices.Reverse(reverse)
-	for try := 1; try <= 3; try++ {
-		name := "new-" + strconv.Itoa(try)
-		done := inTurn(t, p, "handover", agentStart(p, name, "builder"), parts.Count, reverse, "PIPEFALL_TEST_ROLE=hook-unordered")
-		if total := renderedOf(t, p, name).Parts; total < 30 {
-			t.Fatalf("the document should need most parts, it needs %d", total)
-		}
-		if went := keys(inserted(t, done)); len(went) > 1 && !inOrder(t, p, name, went) {
-			return
+	for _, part := range []int{2, 1} {
+		done := launch(t, p, "handover", agentStart(p, "new", "builder"), parts.Count, []int{part}, "PIPEFALL_TEST_ROLE=hook-unordered")
+		if went := keys(inserted(t, done)); !slices.Equal(went, []int{part}) {
+			t.Fatalf("part %d, not waiting, should go in: %v did; errors.log:\n%s", part, went, errorsLogged(p))
 		}
 	}
-	t.Error("with the wait taken out, the parts still finished in order three times: the check cannot see disorder")
+	if inOrder(t, p, "new", upTo(2)) {
+		t.Error("part 2 went in before part 1, and the check doesn't see it")
+	}
 }
 
 // TestAPartThatNeverComesIsShutOutAndLogged: a part that never starts, as one
