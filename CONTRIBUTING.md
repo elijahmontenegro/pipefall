@@ -274,6 +274,23 @@ side by side.
 How long a stretch is can only be known by rendering it, so the renderer reads each
 log once (`render.Read`) and writes it as often as asked (`Log.Write`).
 
+Why about 2,000 lines? The newest work goes in at any length, so the size decides only
+how much older work comes with it. Most of what that work found is in the files and the
+reports by then. What only its words still show is how the work is done, and one step
+shows just the habits it happened to need. Two measurements stand behind the number:
+
+- **Habits,** counted by turns of phrase in 344 agents of eight charges. An agent used
+  one again about one and a half to two times as often while its record still held it.
+  Of what the last twelve agents' work keeps alive that way, the last agent's alone
+  keeps half, three agents' keeps three quarters, and six agents' nearly nine tenths.
+  2,000 lines usually hold five to eight.
+- **What later work turned out to need,** at 44 handovers and restores. With only
+  the newest work, something that mattered was missing at 14 of them. Filled up to 1,000
+  lines it was 10, to 1,500 lines 6, and to 2,000 lines 4.
+
+Less would lose some of both. Much more would add little for what it costs: a line is
+about 40 tokens, so 2,000 lines are about 80,000.
+
 ## What pipefall asks of the summary
 
 The record holds the words, and the summary what Claude Code's model makes of them.
