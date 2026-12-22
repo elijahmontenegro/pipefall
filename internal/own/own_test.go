@@ -81,29 +81,30 @@ func TestAProjectsPlaceIsInTheSharedStateFolder(t *testing.T) {
 }
 
 // TestARecordBeingReplacedIsReadAgain: a record that is there and can't be read, as
-// Windows refuses it for a moment while it is being replaced, is waited for; one that
-// isn't there is none at once, and one that stays unreadable is none after a while.
+// one is for a moment while it is being replaced, is waited for; one that isn't there
+// is none at once.
 func TestARecordBeingReplacedIsReadAgain(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	defer func(was time.Duration) { Patience = was }(Patience)
+	Patience = time.Minute
 	began := time.Now()
 	if _, ok := Read(); ok || time.Since(began) > Patience/2 {
 		t.Errorf("with no record: %v after %s", ok, time.Since(began))
 	}
-	os.MkdirAll(recordPath(), 0o755) // there, and no one can read it
+	if err := Write(Record{Version: "0.7.0"}); err != nil {
+		t.Fatal(err)
+	}
+	record := recordPath()
+	whole, _ := os.ReadFile(record)
+	os.WriteFile(record, whole[:len(whole)/2], 0o644)
 	written := make(chan struct{})
 	defer func() { <-written }()
 	go func() {
 		defer close(written)
 		time.Sleep(150 * time.Millisecond)
-		os.Remove(recordPath())
-		Write(Record{Version: "0.7.0"})
+		os.WriteFile(record, whole, 0o644)
 	}()
-	// For the moment between the two steps above there is none: that is an answer too.
-	for range 3 {
-		if rec, ok := Read(); ok && rec.Version == "0.7.0" {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	if rec, ok := Read(); !ok || rec.Version != "0.7.0" {
+		t.Errorf("a record that could be read a moment later was given up: %+v, %v", rec, ok)
 	}
-	t.Error("a record that could be read a moment later was given up")
 }
