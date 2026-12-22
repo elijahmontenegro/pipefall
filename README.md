@@ -262,6 +262,13 @@ settings.
    doesn't hold the work up. It inserts one line saying where the transcript will
    be, and the session or subagent carries on while it finishes.
 
+**Pipefall also asks for one thing in Claude Code's summary.** That summary lists what
+you said, and a "yes" on that list doesn't say what it was a yes to. So a decision you
+had made could be gone one or two compactions later. Pipefall asks for a note beside
+each message in which you accepted or turned down something, saying what that was. It
+does this the way you could yourself, by typing a request after `/compact`. It asks for
+nothing else, and it never changes the transcript.
+
 An agent of a charge gets back more than its own work. As when it started, the
 latest work of its charge's other agents comes first, with whatever they've finished
 since. The agent's own work comes last.
@@ -299,6 +306,9 @@ A handover and a restore are filled the same way, to about 2,000 lines:
   long as the transcript stays within about 2,000 lines, or ends up nearer to that
   than without it. A stretch is the work between two compactions. An agent that
   never compacted is one stretch.
+- **Work that isn't finished goes in whole too,** back to the instructions it began
+  with. It may have gone through several agents, each cut off before it was done, or
+  through several compactions.
 - **Every agent of the charge in the project counts,** whichever session or
   workflow started it. One that's still running is left out. Once it ends, the next
   new agent gets all of its work. It doesn't count as having taken over until then,
@@ -351,7 +361,7 @@ themselves if you turn on auto-update for its marketplace.
 | --- | --- |
 | Pipefall in one project | `claude plugin disable pipefall@pipefall --scope local`, or `"enabledPlugins": { "pipefall@pipefall": false }` in the project's `.claude/settings.local.json` |
 | One charge's handover | Take `pipefall: true` out of its definition |
-| Restores, in sessions and subagents alike | `"env": { "PIPEFALL_RESTORE": "off" }` in a settings file |
+| Restores, in sessions and subagents alike, and what pipefall asks of the summary | `"env": { "PIPEFALL_RESTORE": "off" }` in a settings file |
 | Pipefall for everyone in an organisation | `"enabledPlugins": { "pipefall@pipefall": false }` in managed settings |
 | Pipefall altogether | `claude plugin uninstall pipefall@pipefall`; pipefall's program removes itself when the next session starts. For a direct install: `pipefall uninstall` |
 
@@ -442,7 +452,7 @@ wherever `CLAUDE_CONFIG_DIR` points.
 | What | Where |
 | --- | --- |
 | Its own folder | `~/.claude/pipefall/`: its program; the handovers and restores it writes and their whole records, kept for 30 days; its working files; and a copy of `settings.json` from before each change it makes |
-| Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 82: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 41 that run around a compaction, and 1 that runs when a session starts |
+| Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 83: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 42 that run around a compaction, and 1 that runs when a session starts |
 | Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` unless you already have a skill by that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
 | What it reads | Claude Code's session logs, its list of the sessions running now (`~/.claude/sessions/`, to tell whether an agent is still at work), subagent definitions and memory indexes, plugin records, and settings at every level; the list of projects in Claude Code's `.claude.json`, to find their charges |
@@ -464,10 +474,10 @@ lines, roughly 80,000 tokens, and never more than 40 parts, roughly
 140,000 tokens. That's for each new agent of a charge, and for each compaction, a
 subagent's too.
 
-In processes, starting an agent of a charge takes 41, and so does a compaction: one
-writes the transcript, and 40 put it in. When there's nothing to hand over, they
-finish in about a second. Starting any other subagent takes none. A session start
-runs one or two.
+In processes, starting an agent of a charge takes 41: one writes the transcript, and
+40 put it in. A compaction takes one more, which asks for the note in the summary. When
+there's nothing to hand over, they finish in about a second. Starting any other
+subagent takes none. A session start runs one or two.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts,
 `pipefall check` after, and the handover itself in `~/.claude/pipefall/state/`,

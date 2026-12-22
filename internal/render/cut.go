@@ -146,6 +146,32 @@ func (l *Log) sheet(o Options) *sheet {
 // silence.
 func (l *Log) Epochs(o Options) int { return len(l.sheet(o).epochs) }
 
+// Open is how many of the log's newest epochs hold work that has no report yet, as o
+// shows it: what came since a turn last ended, or the work was last handed back.
+// reported says that the log holds such a report. Where it holds none, that work was
+// going on before the log began. A log that doesn't record how its turns ended gives
+// nothing to go by, and counts as reported.
+func (l *Log) Open(o Options) (n int, reported bool) {
+	sh, since := l.sheet(o), l.r.reportedAt
+	if !l.r.stops && since == 0 {
+		return 0, true
+	}
+	for i := len(sh.epochs) - 1; i >= 0; i-- {
+		start, end := 0, len(sh.out)
+		if from := sh.epochs[i]; from >= 0 {
+			start = sh.bounds[from].at
+		}
+		if next := sh.epochs[i] + 1; next < len(sh.bounds) {
+			end = sh.bounds[next].at
+		}
+		if end <= since || !slices.ContainsFunc(sh.out[max(start, since):end], work) {
+			break
+		}
+		n++
+	}
+	return n, since > 0
+}
+
 // epochs are the stretches of blocks between the bounds that hold work.
 func epochs(out []string, bounds []bound) []int {
 	var list []int

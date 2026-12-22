@@ -141,8 +141,9 @@ func (d *draft) options(i, keep int, f flags) render.Options {
 // settle decides how much of each log goes in, and leaves out the logs that
 // give nothing. The newest work goes in whole, whatever it comes to: a session's
 // newest epoch, or a charge's, the newest epoch of each agent that ended since
-// one last went on from them (charge.Lineage.Newest). Then come the epochs before
-// it, whole, newest first, through one log and then the log before it, as many
+// one last went on from them (charge.Lineage.Newest). So does work that has no report
+// yet, back to where it began, however many compactions and agents it went through.
+// Then come the epochs before that, whole, newest first, through one log and then the log before it, as many
 // as bring the document to around --cap's lines and fit within --parts. With
 // --last, that many epochs go in instead, counted back the same way. What is
 // older in a log that gave an epoch comes as its summaries; a log that gave none
@@ -189,6 +190,19 @@ func (d *draft) walk() error {
 		}
 		d.keep[i] = min(1, n)
 		taken += d.keep[i]
+	}
+	// An agent of a charge that was cut off leaves its step to the next, which may be
+	// cut off too: its instructions are then in a log before the newest.
+	for i := len(d.sources) - 1; i >= 0 && d.last == 0; i-- {
+		if err := d.read(i); err != nil {
+			return err
+		}
+		n, reported := d.logs[i].Open(d.options(i, 0, d.flags))
+		taken += max(0, n-d.keep[i])
+		d.keep[i] = max(d.keep[i], n)
+		if reported || !d.to.charge {
+			break
+		}
 	}
 	if taken > 0 && d.around > 0 {
 		var err error

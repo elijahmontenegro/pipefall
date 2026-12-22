@@ -51,7 +51,7 @@ func TestTheOpeningIsForItsReader(t *testing.T) {
 	alone := o.after(first.Asked("Water them.").Compacted("1. Pears are planted."))
 	first.HandedBack("The pears are watered.")
 	second := o.builder("s2", "second", clock(10, 0)).Asked("Plant the plums.").Said("Digging.").Compacted("1. The plums are begun.")
-	long := o.builder("s2", "long", clock(11, 0)).Turns(1100, "figs").Compacted("1. Figs.").Said("On to the last fig.")
+	long := o.builder("s2", "long", clock(11, 0)).Turns(1100, "figs").Finished("The figs are picked, but one.").Compacted("1. Figs.").Said("On to the last fig.")
 	session := made.Session(t, o.folder, "5e551011-0000-4000-8000-000000000004", o.dir).Turns(2, "nuts").Compacted("1. Nuts.")
 	helper := made.Agent(t, o.folder, "s1", "helper", "reader", o.dir).At(clock(9, 0)).Turns(2, "leaves").Compacted("1. Leaves.")
 

@@ -109,6 +109,16 @@ func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
 			}
 			groups = groups[:1]
 		}
+		if event == "PreCompact" && len(groups) == 1 && len(groups[0].Hooks) == 2 {
+			// Claude Code takes what a hook prints only from one it waits for.
+			ask := groups[0].Hooks[1]
+			if _, async := ask["async"]; async || !slices.Equal(argList(ask["args"]), []string{"restore", "ask"}) || ask["command"] != command || ask["timeout"] != float64(AskTimeout) {
+				t.Errorf("PreCompact's second entry should ask, and be waited for: %v", ask)
+			}
+			groups[0].Hooks = groups[0].Hooks[:1]
+		} else if event == "PreCompact" {
+			t.Errorf("PreCompact: %v", groups)
+		}
 		if len(groups) != 1 {
 			t.Errorf("%s: %d groups", event, len(groups))
 			continue
@@ -140,15 +150,15 @@ func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
 			}
 		}
 	}
-	if n := For(command, []string{"builder"}).Count(); n != 82 {
-		t.Errorf("%d entries for one charge, want 40 + 40 + 1 + 1", n)
+	if n := For(command, []string{"builder"}).Count(); n != 83 {
+		t.Errorf("%d entries for one charge, want 40 + 40 + 2 + 1", n)
 	}
 }
 
 // TestWithNoChargesNoAgentStartRunsPipefall: no SubagentStart entry at all.
 func TestWithNoChargesNoAgentStartRunsPipefall(t *testing.T) {
 	e := For("/p/pipefall", nil)
-	if e.SubagentStart != nil || e.Count() != 42 {
+	if e.SubagentStart != nil || e.Count() != 43 {
 		t.Errorf("with no charges: %d entries, SubagentStart %+v", e.Count(), e.SubagentStart)
 	}
 	if w := Watched("/p/new", "/p/old", nil); w.SubagentStart != nil || w.SessionStart[1].Hooks[0].Command != "/p/old" {
@@ -221,7 +231,7 @@ func TestManagedEntries(t *testing.T) {
 	if len(every.SubagentStart) != 1 || every.SubagentStart[0].Matcher != "*" || len(every.SubagentStart[0].Hooks) != parts.Count {
 		t.Errorf("with no charges named: %+v", every.SubagentStart)
 	}
-	if every.Count() != 2*parts.Count+1 || len(every.SessionStart) != 1 || every.SessionStart[0].Matcher != "compact" {
+	if every.Count() != 2*parts.Count+2 || len(every.SessionStart) != 1 || every.SessionStart[0].Matcher != "compact" {
 		t.Errorf("managed entries hold the upkeep, or miss a compaction's: %d entries, %+v", every.Count(), every.SessionStart)
 	}
 	named := Managed("/opt/pipefall/pipefall", []string{"reviewer", "builder"})

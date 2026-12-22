@@ -61,8 +61,9 @@ window is an ordinary subagent's.
 3. A handover is the charge's finished work, and there is nothing to set. What its
    agents finished since one of them last started or was compacted goes in whole,
    however long it is: the last agent's work when they run one after another,
-   every one's when several ran side by side. Then comes the work before it,
-   newest first, whole agents, up to about 2,000 lines. Every agent of the charge
+   every one's when several ran side by side. So does a step with no report yet,
+   back to its instructions, however many agents were cut off in it. Then comes the
+   work before it, newest first, whole agents, up to about 2,000 lines. Every agent of the charge
    in the project counts, whichever session or workflow started it, in the order
    they ended. An agent still running is left out until it ends; then the next one
    gets all of its work. An agent that compacted counts by its newest stretch, and

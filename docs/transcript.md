@@ -138,6 +138,9 @@ counts as sessions.
   newest first, each one whole, for as long as the transcript stays within about
   2,000 lines, or ends up nearer to that than without it. When one log runs out,
   it carries on into the log before it. `--cap N` sets another size.
+- **Work with no report yet goes in whole,** back to where it began, even where that is
+  several sessions back: a turn that was compacted in, or, for an agent of a charge, a
+  step that several agents in a row were cut off in.
 - **`--last N`** keeps the last N sessions word for word instead, counting back
   from the end the same way.
 - **An agent of a charge comes with the agents before it.** The log before an

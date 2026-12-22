@@ -87,7 +87,7 @@ func TestOnlyTheChargesAgentStartsRunPipefall(t *testing.T) {
 			t.Errorf("an agent of the charge %s starts %d pipefall processes, want %d", agentType, n, parts.Count)
 		}
 	}
-	if e := ReadEntries(); e.Total != 2*parts.Count+2 || e.Every || !slices.Equal(e.Charges, []string{"builder", "reviewer"}) {
+	if e := ReadEntries(); e.Total != 2*parts.Count+3 || e.Every || !slices.Equal(e.Charges, []string{"builder", "reviewer"}) {
 		t.Errorf("the entries: %+v", e)
 	}
 }
@@ -102,7 +102,7 @@ func TestWithNoChargesThereIsNoSubagentStartEntry(t *testing.T) {
 	own.Self, release.Version = func() string { return plugin }, "0.4.0"
 	upkeep(t, "s1")
 	installedAs(t, "0.4.0")
-	if e := ReadEntries(); e.Count["SubagentStart"] != 0 || e.Total != parts.Count+2 {
+	if e := ReadEntries(); e.Count["SubagentStart"] != 0 || e.Total != parts.Count+3 {
 		t.Errorf("with no charges: %+v", e)
 	}
 	if n := firing(t, "helper"); n != 0 {
@@ -251,7 +251,7 @@ func TestThePluginsUpdateReplacesTheOldLayout(t *testing.T) {
 	own.Self, release.Version = func() string { return plugin }, "0.4.0"
 	upkeep(t, "s1")
 	installedAs(t, "0.4.0")
-	if e := ReadEntries(); e.Total != 82 || e.Every || !slices.Equal(e.Charges, []string{"builder"}) {
+	if e := ReadEntries(); e.Total != 83 || e.Every || !slices.Equal(e.Charges, []string{"builder"}) {
 		t.Errorf("after the plugin's update: %+v", e)
 	}
 	if firing(t, "Explore") != 0 || firing(t, "builder") != parts.Count {
@@ -304,7 +304,7 @@ func TestTheOwnUpkeepReplacesALayoutItDidntWrite(t *testing.T) {
 	asInstalled("0.4.0")
 	upkeep(t, "s1")
 	installedAs(t, "0.4.0")
-	if e := ReadEntries(); e.Every || e.Total != 82 {
+	if e := ReadEntries(); e.Every || e.Total != 83 {
 		t.Errorf("after the upkeep: %+v", e)
 	}
 }
@@ -323,7 +323,7 @@ func TestStatusSaysWhatTheEntriesName(t *testing.T) {
 		Status(w.project, &out)
 		return out.String()
 	}
-	for _, want := range []string{": 82 (SubagentStart 40, SessionStart 41, PreCompact 1)",
+	for _, want := range []string{": 83 (SubagentStart 40, SessionStart 41, PreCompact 2)",
 		"agent starts: only the charges' run pipefall: builder",
 		"does the work here: the entries in your settings"} {
 		if out := status(); !strings.Contains(out, want) {
@@ -336,7 +336,7 @@ func TestStatusSaysWhatTheEntriesName(t *testing.T) {
 	}
 	managed, _ := json.Marshal(map[string]any{"allowManagedHooksOnly": true, "hooks": hooks.Managed("pipefall", nil)})
 	os.WriteFile(w.managed, managed, 0o644)
-	for _, want := range []string{"managed entries: 81, put there by the organisation; agent starts: every one runs pipefall",
+	for _, want := range []string{"managed entries: 82, put there by the organisation; agent starts: every one runs pipefall",
 		"does the work here: the organisation's entries in managed settings"} {
 		if out := status(); !strings.Contains(out, want) {
 			t.Errorf("status should say %q:\n%s", want, out)

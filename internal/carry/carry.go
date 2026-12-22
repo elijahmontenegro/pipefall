@@ -96,8 +96,9 @@ type run struct {
 
 // Main runs one part of a hook, `pipefall handover --part K --parts N` or
 // `pipefall restore --part K --parts N`, or renders an event's transcript,
-// `pipefall restore prepare`, with the hook's event on stdin. It returns the exit
-// status: always 0.
+// `pipefall restore prepare`, or says what is asked of a compaction's summary,
+// `pipefall restore ask`, with the hook's event on stdin. It returns the exit status:
+// always 0.
 func Main(args []string, stdin io.Reader, stdout io.Writer) int {
 	r := &run{stdout: stdout, started: time.Now()}
 	defer func() {
@@ -107,9 +108,12 @@ func Main(args []string, stdin io.Reader, stdout io.Writer) int {
 			r.fail(err)
 		}
 	}()
-	if len(args) > 0 && args[0] == "prepare" {
+	switch {
+	case len(args) > 0 && args[0] == "prepare":
 		r.prepare(args[1:], stdin)
-	} else {
+	case len(args) == 1 && args[0] == "ask":
+		r.ask(stdin)
+	default:
 		r.insert(args, stdin)
 	}
 	return 0
@@ -182,7 +186,7 @@ func (r *run) flags(args []string) error {
 		return fmt.Errorf("%q: %w", args, err)
 	}
 	if set.NArg() > 0 || r.parts < 1 || r.part < 1 || r.part > r.parts {
-		return fmt.Errorf("%q: needs prepare, or --part K --parts N with K from 1 to N", args)
+		return fmt.Errorf("%q: needs prepare, ask, or --part K --parts N with K from 1 to N", args)
 	}
 	return nil
 }

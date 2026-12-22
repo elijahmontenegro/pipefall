@@ -261,8 +261,9 @@ func TestADocumentIsFilledFromTheNewestBack(t *testing.T) {
 // before it does.
 func TestTheNewestEpochAlwaysGoesInWhole(t *testing.T) {
 	o := newOrchard(t)
-	o.builder("s1", "one", clock(9, 0)).Turns(5, "first")
-	long := o.builder("s1", "long", clock(10, 0)).Turns(5, "early").Compacted("1. The early were counted.").Turns(800, "late")
+	o.builder("s1", "one", clock(9, 0)).Turns(5, "first").HandedBack("The first are done.")
+	long := o.builder("s1", "long", clock(10, 0)).Turns(5, "early").Finished("The early are done.").Compacted("1. The early were counted.").
+		Turns(800, "late").HandedBack("The late are done.")
 	doc, _, _ := o.render(charge.Lineage{}, long.Path)
 	if _, n := body(doc); n < targs.DefaultAround+300 || strings.Count(doc, "Counted late ") != 800 || strings.Contains(doc, "Counted early") ||
 		!strings.Contains(doc, "1. The early were counted.") || holds(doc) != "long" {
@@ -270,7 +271,8 @@ func TestTheNewestEpochAlwaysGoesInWhole(t *testing.T) {
 	}
 	// A tiny newest epoch brings in the ones before it: here to past the size,
 	// which is nearer it than the few lines without.
-	tiny := o.builder("s1", "tiny", clock(12, 0)).Turns(2, "small").Compacted("1. The small were counted.").Said("Carrying on.")
+	tiny := o.builder("s1", "tiny", clock(12, 0)).Turns(2, "small").Finished("The small are done.").
+		Compacted("1. The small were counted.").Said("Carrying on.")
 	doc, _, _ = o.render(charge.Lineage{}, tiny.Path)
 	if holds(doc) != "long tiny" || !strings.Contains(doc, "Counted small 2.") || strings.Count(doc, "Counted late ") != 800 ||
 		strings.Contains(doc, "Counted early") || !strings.HasSuffix(doc, "\U000025CF Carrying on.\n") {
@@ -358,6 +360,48 @@ func TestAllThatEndedSinceTheLastStartGoesInWhole(t *testing.T) {
 	// And once the second has ended, what both did.
 	if doc, _, _ = o.given("last", clock(16, 0)); !strings.HasSuffix(holds(doc), " d12 next beside") {
 		t.Errorf("the last is given %q", holds(doc))
+	}
+}
+
+// TestWorkWithNoReportGoesInWhole: a step that one agent after another was cut off in
+// is handed on from its instructions on, however long, and what was finished before it
+// fills only the room that is left. So is a turn that a session, or an agent, compacted
+// in. Once it is reported, it counts like any other work.
+func TestWorkWithNoReportGoesInWhole(t *testing.T) {
+	o := newOrchard(t)
+	o.builder("s1", "done", clock(8, 0)).Turns(100, "done").HandedBack("The first step is done.")
+	o.builder("s1", "one", clock(9, 0)).Turns(100, "earlier").HandedBack("The step before is done.").
+		Asked("Plant the whole orchard, and never water at noon.").Turns(600, "one").Failed("Prompt is too long")
+	o.builder("s2", "two", clock(10, 0)).Asked("Carry on.").Turns(600, "two").Failed("Prompt is too long")
+	three := o.builder("s1", "three", clock(11, 0)).Asked("Carry on.").Turns(600, "three").Failed("Prompt is too long")
+	doc, _, lines := o.given("four", clock(12, 0))
+	if holds(doc) != "one two three" || !strings.Contains(doc, "never water at noon") || lines < targs.DefaultAround+1000 {
+		t.Errorf("the fourth is given %q, %d lines", holds(doc), lines)
+	}
+	wholly(t, doc, 600, "one", "two", "three")
+	// Reported, it is finished work: the last agent's goes in whole, and before it
+	// what the size holds.
+	three.At(clock(12, 30)).HandedBack("The orchard is planted.")
+	if doc, _, lines = o.given("five", clock(13, 0)); holds(doc) != "three" && holds(doc) != "two three" || lines > targs.DefaultAround+700 {
+		t.Errorf("once it is reported, the next is given %q, %d lines", holds(doc), lines)
+	}
+
+	// A session that compacts twice within one turn: back to what was asked.
+	id := "5e551011-0000-4000-8000-00000000000c"
+	turn := made.Session(t, o.folder, id, o.dir).Turns(300, "before").Finished("All counted.").Asked("Now graft the pears, by hand only.")
+	turn.Many(500, func(k int) { turn.Said(fmt.Sprintf("Grafted alpha %d.", k+1)) }).Compacted("1. Grafting.").
+		Many(700, func(k int) { turn.Said(fmt.Sprintf("Grafted beta %d.", k+1)) }).Compacted("2. Still grafting.").
+		Many(900, func(k int) { turn.Said(fmt.Sprintf("Grafted gamma %d.", k+1)) })
+	doc, _, _ = o.render(charge.Lineage{}.With(written(t, turn), turn.Now()), "--parts", "40")
+	if !strings.Contains(doc, "by hand only") || strings.Count(doc, "Grafted ") != 2100 {
+		t.Errorf("a turn over two compactions: %d of its 2,100 lines, its request there: %v", strings.Count(doc, "Grafted "), strings.Contains(doc, "by hand only"))
+	}
+
+	// Two sessions a person names are no one's one after the other.
+	far := made.Session(t, o.folder, "5e551011-0000-4000-8000-00000000000d", o.dir).At(clock(7, 0)).Turns(300, "far").Compacted("1. Far.").Turns(300, "farther")
+	near := made.Session(t, o.folder, "5e551011-0000-4000-8000-00000000000e", o.dir).At(clock(8, 0)).Turns(900, "near")
+	if doc, _, _ = o.render(charge.Lineage{}, far.Path, near.Path); strings.Contains(doc, "Counted farther") {
+		t.Error("the open work of one session named ran on into another")
 	}
 }
 
@@ -549,12 +593,12 @@ func TestWithinItsPartsEarlierWorkGoesInWholeOrNotAtAll(t *testing.T) {
 	summary := func(n int) string {
 		return fmt.Sprintf("%d. Summary %d: %s", n, n, strings.Repeat(fmt.Sprintf("fact %d, ", n), 900))
 	}
-	one := turns(o.builder("s1", "one", clock(9, 0)), 30, "plums")
+	one := turns(o.builder("s1", "one", clock(9, 0)), 30, "plums").HandedBack("The plums are done.")
 	two := o.builder("s1", "two", clock(10, 0))
 	for n := range 5 {
 		turns(two, 20, fmt.Sprintf("early%d", n)).Compacted(summary(n))
 	}
-	turns(two, 40, "pears")
+	turns(two, 40, "pears").HandedBack("The pears are done.")
 	three := turns(o.builder("s1", "three", clock(11, 0)), 20, "nuts")
 	doc, _, _ := o.render(charge.Lineage{}, three.Path, "--parts", "8")
 	if n := len(parts.Cut(doc)); holds(doc) != "two three" || strings.Count(doc, "Counted pears ") != 40 || n > 8 || strings.Contains(doc, "**Left out for length.**") {
@@ -587,8 +631,8 @@ func TestALineageIsReadAsFarAsItIsGiven(t *testing.T) {
 		}
 		return info.Size()
 	}
-	far := o.builder("s1", "far", clock(8, 0)).Turns(1500, "far")
-	one := o.builder("s1", "one", clock(9, 0)).Turns(3, "figs")
+	far := o.builder("s1", "far", clock(8, 0)).Turns(1500, "far").HandedBack("The far are done.")
+	one := o.builder("s1", "one", clock(9, 0)).Turns(3, "figs").HandedBack("The figs are done.")
 	oneThen := size(one)
 	two := o.builder("s1", "two", clock(10, 0)).Turns(3, "nuts")
 	lineage := charge.Lineage{Ended: []charge.Agent{{Upto: logs.Upto{Path: far.Path, Size: size(far)}, Began: clock(8, 0), Ended: far.Now()},

@@ -90,6 +90,7 @@ into the user's `settings.json`, where they do the work:
 | 40 `handover` parts | An agent of a charge starts: their matcher names the charges, `^(builder\|reviewer)$` |
 | 40 `restore` parts | A session or a subagent, of any kind, has been compacted |
 | 1 `restore prepare` | Before a compaction, in the background |
+| 1 `restore ask` | Before a compaction, and Claude Code waits for it: it adds what a PreCompact hook prints to its instructions for the summary, as it does what a person types after `/compact` |
 | 1 `upkeep` | A session starts |
 
 A part, of either kind, has 180 seconds: `internal/parts/times.go` says why. An
@@ -256,7 +257,12 @@ handovers and restores alike (`draft.walk` in `internal/transcript`):
    or compact. Nothing filled a context between the two, so its work is among the
    newest then. An agent still running was handed the work too, but nobody can go on
    from it yet, so it doesn't count.
-2. **Then what is before it,** one stretch more at a time, from the newest back, up to
+2. **Work that has no report yet, whole,** back to where it began: everything since a
+   turn last ended, or an agent last handed its work back (`render.Log.Open`), through
+   every compaction since. An agent of a charge that was cut off leaves its step to the
+   next, so for a charge it goes on into the log before, until there is a report. A log
+   that doesn't record how its turns ended gives nothing to go by.
+3. **Then what is before it,** one stretch more at a time, from the newest back, up to
    the size.
 
 An agent starts with its first step (`logs.Began`), not with its log's first record.
@@ -267,6 +273,17 @@ side by side.
 
 How long a stretch is can only be known by rendering it, so the renderer reads each
 log once (`render.Read`) and writes it as often as asked (`Log.Write`).
+
+## What pipefall asks of the summary
+
+The record holds the words, and the summary what Claude Code's model makes of them.
+Pipefall leaves the summary alone but for one request (`carry.Request`), as one thing was
+lost there that no size of record brings back. The summary lists the person's messages,
+and a short yes among them says nothing without the words it answered. In a long session,
+of fourteen things settled in three old stretches of it, seven were left after two
+compactions; with the request, twelve. Asking for a list of all that is settled instead
+kept thirteen, but it adds a section, has the model judge what is settled, and grows. A
+note beside the message keeps the person's own words next to what they were about.
 
 ## What a transcript opens with
 

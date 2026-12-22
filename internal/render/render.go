@@ -213,7 +213,9 @@ type renderer struct {
 	saidAt                int
 	// reportedAt is the first block since the last report: since a turn ended, or
 	// the work was handed back. described are the descriptions that calls were run
-	// with, by their blocks.
+	// with, by their blocks. stops says that the log records why a message ended at
+	// all, as early ones don't: without it, where the last report is can't be told.
+	stops               bool
 	reportedAt          int
 	described           map[int]string
 	lastTick, prevStamp string
@@ -738,8 +740,11 @@ func (r *renderer) assistant(d, msg, content ordered.Value, side string, synthet
 			r.toolResult(b)
 		}
 	}
-	if msg.Get("stop_reason").Str() == "end_turn" {
-		r.reported()
+	if why := msg.Get("stop_reason").Str(); why != "" {
+		r.stops = true
+		if why == "end_turn" {
+			r.reported()
+		}
 	}
 }
 

@@ -45,6 +45,10 @@ const (
 	// what the hook needs, in case it ever does.
 	PrepareTimeout = 1500
 
+	// AskTimeout is the other PreCompact hook's, which prints a sentence. Claude Code
+	// waits for it, and adds what it prints to the instructions for the summary.
+	AskTimeout = 30
+
 	// UpkeepTimeout is the upkeep's, at a session's start: it installs or
 	// refreshes pipefall's program, its settings entries and its skills.
 	UpkeepTimeout = 60
@@ -129,7 +133,8 @@ func Named(matcher string) ([]string, bool) {
 //     --part K --parts N`; with no charges, none;
 //   - SessionStart after a compaction: parts.Count entries, `restore --part K
 //     --parts N`;
-//   - PreCompact, every trigger: one async entry, `restore prepare`;
+//   - PreCompact, every trigger: one async entry, `restore prepare`, and one that
+//     Claude Code waits for, `restore ask`;
 //   - SessionStart at a session's start: one entry, `upkeep`.
 func For(command string, charges []string) Events {
 	e := compaction(command)
@@ -170,15 +175,15 @@ func Managed(command string, charges []string) Events {
 	return e
 }
 
-// compaction is the entries for a compaction: the restore's parts after it,
-// and its preparation before it.
+// compaction is the entries for a compaction: the restore's parts after it, and
+// before it, its preparation, and what is asked of the summary.
 func compaction(command string) Events {
 	return Events{
 		SessionStart: []Group{{Matcher: "compact", Hooks: numbered(command, "restore")}},
-		PreCompact: []Group{{Hooks: []Hook{{
-			Type: "command", Command: command, Args: []string{"restore", "prepare"},
-			Timeout: PrepareTimeout, Async: true,
-		}}}},
+		PreCompact: []Group{{Hooks: []Hook{
+			{Type: "command", Command: command, Args: []string{"restore", "prepare"}, Timeout: PrepareTimeout, Async: true},
+			{Type: "command", Command: command, Args: []string{"restore", "ask"}, Timeout: AskTimeout},
+		}}},
 	}
 }
 

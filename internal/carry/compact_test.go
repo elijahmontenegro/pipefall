@@ -314,6 +314,55 @@ func TestPastTheDeadlineTheFirstPartSaysWhereTheTranscriptWillBe(t *testing.T) {
 	}
 }
 
+// asked is what `pipefall restore ask` prints for a hook's event.
+func asked(t *testing.T, p *fixture.Project, event []byte, env ...string) string {
+	t.Helper()
+	cmd := command(t, p, event, env, "restore", "ask")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// TestTheSummaryIsAskedForWhatWasSettled: before a compaction, of a session or of an
+// agent of any kind, pipefall prints its request, which Claude Code adds to its
+// instructions for the summary; and nothing where no restore will go in, or at any
+// other event. Of two registrations one asks.
+func TestTheSummaryIsAskedForWhatWasSettled(t *testing.T) {
+	p := fixture.New(t, 100)
+	p.Define("builder", "", "")
+	log := sessionLog(t, p, "cli")
+	p.Agent("a1", "builder", true, nil, 0)
+	p.Agent("a2", "helper", true, nil, 0)
+	for who, event := range map[string][]byte{"a session": preCompact(log), "an agent of a charge": inside(p, preCompact(log), sessionID, "a1", "builder"),
+		"another agent": inside(p, preCompact(log), sessionID, "a2", "helper")} {
+		if got := asked(t, p, event); got != Request+"\n" {
+			t.Errorf("before %s compacts it prints %q", who, got)
+		}
+	}
+	if got := asked(t, p, preCompact(log), "PIPEFALL_RESTORE=off"); got != "" {
+		t.Errorf("with restores off it prints %q", got)
+	}
+	for _, event := range [][]byte{sessionStart(log, "startup"), []byte("{}"), nil} {
+		if got := asked(t, p, event); got != "" {
+			t.Errorf("at %s it prints %q", event, got)
+		}
+	}
+	p = fixture.New(t, 100)
+	log = sessionLog(t, p, "cli")
+	plugin, ownCopy := registrations(p)
+	n := 0
+	for _, r := range []registration{plugin, ownCopy} {
+		if asked(t, p, preCompact(log), "PIPEFALL_TEST_ROLE=hook-as", "PIPEFALL_TEST_SELF="+r.binary) != "" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("of two registrations, %d ask", n)
+	}
+}
+
 // inside is an event as Claude Code gives it inside an agent: with the agent's id and
 // type, and the log of the session that started it.
 func inside(p *fixture.Project, event []byte, session, id, agentType string) []byte {

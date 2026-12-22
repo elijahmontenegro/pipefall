@@ -4,6 +4,7 @@
 //
 //	pipefall handover --part K --parts N   the SubagentStart hook: one part of a handover
 //	pipefall restore prepare               the PreCompact hook: render the record to put back
+//	pipefall restore ask                   the other PreCompact hook: what to ask of the summary
 //	pipefall restore --part K --parts N    the SessionStart hook after a compaction: one part of it
 //	pipefall next CHARGE                   what a charge's next agent will be given
 //	pipefall check [ID]                    whether an agent's handover, or its or a session's
