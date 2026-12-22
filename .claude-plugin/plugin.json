@@ -1,6 +1,6 @@
 {
   "name": "pipefall",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "engines": {
     "claude-code": ">=2.1.337"
   },
