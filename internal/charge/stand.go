@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -41,9 +40,11 @@ type entry struct {
 	Timestamp string `json:"timestamp"`
 	APIError  bool   `json:"isApiErrorMessage"`
 	// Companion and Note mark what Claude Code itself puts into a turn, as a
-	// user's words: beside what a call returned, or before trying again.
+	// user's words: beside what a call returned, or before trying again. Summary
+	// marks what it goes on from after a compaction.
 	Companion bool `json:"turnCompanion"`
 	Note      bool `json:"ownNote"`
+	Summary   bool `json:"isCompactSummary"`
 	Message   struct {
 		ID         string          `json:"id"`
 		Model      string          `json:"model"`
@@ -83,6 +84,8 @@ func (e *entry) blocks() []block {
 // turn is what the record is of the conversation, and whether it ends it.
 func (e *entry) turn() (kind turn, ends bool) {
 	switch {
+	case e.Type == "user" && e.Summary:
+		return noTurn, false // no one said it: the agent goes on
 	case e.Type == "user" && (e.Companion || e.Note):
 		return results, false
 	case e.Type == "user":
@@ -107,7 +110,7 @@ func (e *entry) turn() (kind turn, ends bool) {
 		return said, true
 	}
 	for _, b := range e.blocks() {
-		if b.Type == "tool_use" && b.Name == "SubagentHandback" {
+		if b.Type == "tool_use" && logs.HandsBack(b.Name) {
 			return said, true
 		}
 	}
@@ -182,8 +185,24 @@ func (s *stand) running() bool {
 	case s.after != noTurn:
 		return true
 	}
-	sessionLog := filepath.Dir(filepath.Dir(s.Path)) + ".jsonl"
-	return claude.Live(s.Session()) && !endRecorded(sessionLog, strings.TrimPrefix(s.ID(), "agent-"), s.active)
+	return claude.Live(s.Session()) && !claude.EndedInItsRun(s.Path) &&
+		!endRecorded(claude.SessionLog(s.Path), strings.TrimPrefix(s.ID(), "agent-"), s.active)
+}
+
+// lastCompaction is when a log last recorded a compaction, as far as it is taken,
+// where that was after a time; else zero.
+func lastCompaction(log logs.Upto, after time.Time) (at time.Time) {
+	logs.Backward(log.Path, log.Size, func(line []byte, _ int64) bool {
+		stamp, ok := newestStamp(line)
+		if ok && !stamp.After(after) {
+			return false
+		}
+		if ok && logs.IsBoundary(line) {
+			at = stamp
+		}
+		return at.IsZero()
+	})
+	return at
 }
 
 // endRecorded reports whether the log of the session that started an agent

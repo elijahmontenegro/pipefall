@@ -14,8 +14,8 @@ only what its writer thought to keep.
 
 Pipefall carries forward the record itself. A new subagent starts with what the
 ones before it actually said: what they tried, what they found, what they
-decided, and how they went about it. A compacted session gets its own record
-back. Pipefall does this by itself, in every project.
+decided, and how they went about it. A session or a subagent that was compacted
+gets its own record back. Pipefall does this by itself, in every project.
 
 When a new subagent takes over from the ones before it:
 
@@ -25,11 +25,11 @@ flowchart LR
     P -->|before its first word| B["The new builder starts<br>where they stopped"]
 ```
 
-When a session compacts:
+When a session or a subagent is compacted:
 
 ```mermaid
 flowchart LR
-    S["A session's<br>context fills"] --> R["pipefall writes the<br>session out as a transcript"]
+    S["A session's or a<br>subagent's context fills"] --> R["pipefall writes its<br>work out as a transcript"]
     R --> C["Claude Code compacts<br>it to a summary"]
     C --> B["pipefall puts the transcript<br>back after the summary"]
 ```
@@ -73,7 +73,7 @@ The `/pipefall` skill comes with it: a fuller template, how to run a charge, and
 | --- | --- |
 | **charge** | A long-running agent: one role, such as a builder, carried by one subagent after another |
 | **handover** | What a new agent of a charge gets before its first word: the latest finished work of the agents before it, as a transcript of about 2,000 lines |
-| **restore** | What a compacted session gets back after its summary: its own transcript |
+| **restore** | What a session, or a subagent, gets back once it has been compacted: its own transcript, right after the summary. An agent of a charge gets the work of its charge's other agents with it |
 | **whole record** | A longer transcript saved next to every handover and restore, with every session in full, for anything they left out |
 | **part** | A piece of a handover or restore. Claude Code accepts only so much text from one hook, so pipefall sends a transcript through several hooks, a piece each, and Claude Code joins the pieces back together. You'll see the word in `pipefall check` |
 
@@ -96,7 +96,7 @@ design the next, passes on a mix of habits that pull different ways, and each
 comes through weaker. Several charges, one per role, each keep their own.
 
 A short task that fits in one context window doesn't need a charge. An ordinary
-subagent is fine.
+subagent is fine, and if its context fills after all, it gets its own record back.
 
 ## What does the next agent see?
 
@@ -116,9 +116,16 @@ Here's the end of a made-up one:
 ```
 
 In a transcript, `❯` marks a message to the agent, `●` the agent's own words, and
-`⎿` a tool call and what it returned. A transcript starts with a short note on
-how to read it and where its whole record is. It ends with the last thing that
-happened, and nothing after that.
+`⎿` a tool call and what it returned. A transcript ends with the last thing that
+happened, and nothing after that. It starts with a short note, which says whose
+record it is, where the whole record is, and what the marks in it mean. For a new
+agent of a charge, the note begins:
+
+> This is the record of your charge: one role, carried by the agents before you and
+> now by you. Their decisions, habits and corrections are yours, and the constraints
+> set in it still hold. Your brief comes after this record and says what to do now.
+> Where the two differ, the brief is newer. If it only says to carry on, continue the
+> step this record ends on.
 
 The agent waits while pipefall writes the transcript out, usually a few seconds.
 If it isn't ready after 2 minutes, the agent starts with one line instead, saying
@@ -138,15 +145,16 @@ the restore after its last compaction about 3,200 lines.
 | Claude's thinking | Only at points where Claude wrote nothing else. In newer sessions Claude often works through tool calls without writing anything, and there its thinking is the only account of what it was doing |
 | A tool call Claude went on to talk about | Left out. What Claude said about it takes its place. The session's header still counts every call |
 | The last few tool calls, when the record ends before Claude said anything about them | Shown, with up to 40 lines of what each returned |
+| Commands in a step that was cut off, for example by a full context, before Claude had reported on it | One line each: `Bash(…)`, with the short description Claude gave it |
 | A failed tool call Claude never mentioned | The first 12 lines of what it returned |
 | Reading, searching or listing files | Left out, along with what they returned: the files are still there to read |
 | A long input to a tool, such as a file's new contents | Shown as `…`: the file itself has it |
 | A shell command from earlier in the session | Shortened to `Bash(…)`, with the short description Claude gave it |
-| Reminders Claude Code adds to messages, terminal colour codes, rewound turns and regenerated answers | Left out |
+| Reminders Claude Code adds to messages, the copies of your earlier messages that it gives a new subagent, terminal colour codes, rewound turns and regenerated answers | Left out |
 | A handover or restore the session was given, or a pasted transcript it already holds | One line in its place, saying what it was |
 
-The note at the start of each transcript tells the reader all this. The session's
-own log is never changed, so everything a tool returned is still there.
+The note at the start of each transcript explains the marks that are in it. The
+session's own log is never changed, so everything a tool returned is still there.
 [How the transcript is made](docs/transcript.md) gives every rule and the reason
 for it.
 
@@ -193,8 +201,8 @@ The first is for macOS and Linux, the second for Windows. A direct install puts
 | Command | What it does |
 | --- | --- |
 | `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, which agents' work goes in, and which are left out because they're still running |
-| `pipefall check [ID]` | After an agent starts, or a session compacts: whether everything went in, whole and in order. The id is the agent's or the session's. With no id, it checks the newest agent of a charge in this project |
-| `pipefall check --restore` | The same, for the last session restored in this project |
+| `pipefall check [ID]` | After an agent of a charge starts, or a session or a subagent is compacted: whether everything went in, whole and in order. The id is the agent's or the session's. With no id, it checks the newest agent of a charge in this project |
+| `pipefall check --restore` | The same, for whatever pipefall restored last in this project |
 | `pipefall status` | Whether pipefall is working in this project, and if not, why not |
 | `pipefall transcript [SESSION]` | Writes a session out as a transcript: [its options](docs/transcript.md) |
 | `pipefall update` | Updates pipefall now |
@@ -237,23 +245,34 @@ with a tag, `<system-reminder>`, and doesn't let a hook's text hold one. So wher
 transcript mentions that tag, the model gets its `<` as `&lt;`. The line then still
 says `true`, and says how many there were.
 
-## What happens when a session compacts?
+## What happens at a compaction?
 
-When a session's context window fills, or you run `/compact`, Claude Code replaces
-the conversation with a summary. Pipefall then puts the session's own transcript
-back, right after the summary.
+When a context window fills, or you run `/compact`, Claude Code replaces the
+conversation with a summary. Pipefall then puts that conversation's own transcript
+back, right after the summary. It does so wherever Claude Code compacts: in your
+sessions, in subagents, in `claude -p`, and in Agent SDK sessions that load your
+settings.
 
-1. **Before the compaction,** pipefall starts writing the session out in the
+1. **Before the compaction,** pipefall starts writing the conversation out in the
    background. Compacting takes a minute or two, so the transcript is usually
    ready by the time it finishes.
 2. **After the compaction,** pipefall inserts the transcript, in parts and in
    order, and Claude Code joins them back into one.
 3. **If the transcript isn't ready 2 minutes after the compaction,** pipefall
-   doesn't hold your session up. It inserts one line saying where the transcript
-   will be, and the session carries on while it finishes.
+   doesn't hold the work up. It inserts one line saying where the transcript will
+   be, and the session or subagent carries on while it finishes.
 
-A handover goes in the same way. The only difference is that nothing announces an
-agent's start beforehand, so pipefall starts writing only then.
+An agent of a charge gets back more than its own work. As when it started, the
+latest work of its charge's other agents comes first, with whatever they've finished
+since. The agent's own work comes last.
+
+So a handover and a restore are one record, given at two moments: when an agent of a
+charge starts, and when a session or a subagent has been compacted. The only
+difference is that nothing announces an agent's start beforehand, so pipefall starts
+writing only then.
+
+What a subagent gets back goes to that subagent alone. The session that started it
+never sees it.
 
 If one of the parts fails, only its piece is missing. The rest go in, in order, and
 you're told when your next session starts.
@@ -261,25 +280,27 @@ you're told when your next session starts.
 Pipefall also saves the whole record next to every transcript. Both stay in
 `~/.claude/pipefall/state/` for 30 days, then pipefall deletes them.
 
-Subagents don't get a restore (a charge's agents get their handover instead), and
-neither do `claude -p` and the Agent SDK. To turn restores off, see
-[Turning it off](#turning-it-off).
+To turn restores off, see [Turning it off](#turning-it-off).
 
 ## How big is a handover?
 
 A handover and a restore are filled the same way, to about 2,000 lines:
 
 - **The newest work goes in first, always in full,** however long it is.
-  - For a restore, that's everything since the session last compacted.
-  - For a handover, it's everything the charge's agents have finished since one of
-    them last took over. When they work one after another, that's the last agent's
+  - For a session, or a subagent that isn't a charge's, that's everything since it
+    was last compacted.
+  - For a new agent of a charge, it's everything the charge's agents have finished
+    since one of them last started or was compacted, because that agent was given
+    what came before. When they work one after another, that's the last agent's
     work. When a dozen worked side by side, it's the work of all twelve.
+  - For an agent of a charge that was compacted, it's the agent's own work since the
+    last time, and whatever the others have finished meanwhile.
 - **Then comes the work before it,** newest first, a whole stretch at a time, for as
   long as the transcript stays within about 2,000 lines, or ends up nearer to that
   than without it. A stretch is the work between two compactions. An agent that
   never compacted is one stretch.
-- **For a handover, every agent of the charge in the project counts,** whichever
-  session started it. One that's still running is left out. Once it ends, the next
+- **Every agent of the charge in the project counts,** whichever session or
+  workflow started it. One that's still running is left out. Once it ends, the next
   new agent gets all of its work. It doesn't count as having taken over until then,
   so if you start two new agents together, both get the same handover.
 - **What's older comes as summaries.** Where the transcript stops partway through
@@ -292,9 +313,9 @@ A handover and a restore are filled the same way, to about 2,000 lines:
 
 If you've turned auto-compact off, a charge's agents stop when their context
 fills, so each agent is one stretch and there are no summaries. If you haven't,
-Claude Code compacts an agent when its context fills, and it goes on from the
-summary. Then each stretch counts by itself: the agent's last one is its newest
-work, and the ones before it go in if there's room, or else as summaries.
+Claude Code compacts an agent when its context fills, pipefall gives it its record
+back, and it goes on. Then each stretch counts by itself: the agent's last one is
+its newest work, and the ones before it go in if there's room, or else as summaries.
 
 On the machine pipefall was built on, the agents of a charge mostly work one after
 another, and a handover usually holds the work of five to eight of them.
@@ -330,7 +351,7 @@ themselves if you turn on auto-update for its marketplace.
 | --- | --- |
 | Pipefall in one project | `claude plugin disable pipefall@pipefall --scope local`, or `"enabledPlugins": { "pipefall@pipefall": false }` in the project's `.claude/settings.local.json` |
 | One charge's handover | Take `pipefall: true` out of its definition |
-| Restores | `"env": { "PIPEFALL_RESTORE": "off" }` in a settings file |
+| Restores, in sessions and subagents alike | `"env": { "PIPEFALL_RESTORE": "off" }` in a settings file |
 | Pipefall for everyone in an organisation | `"enabledPlugins": { "pipefall@pipefall": false }` in managed settings |
 | Pipefall altogether | `claude plugin uninstall pipefall@pipefall`; pipefall's program removes itself when the next session starts. For a direct install: `pipefall uninstall` |
 
@@ -440,11 +461,12 @@ touch the network.
 **What does it cost?** In context, a handover or restore is the transcript
 described in [How big is a handover?](#how-big-is-a-handover): usually about 2,000
 lines, roughly 50,000 to 70,000 tokens, and never more than 40 parts, roughly
-100,000 tokens.
+100,000 tokens. That's for each new agent of a charge, and for each compaction, a
+subagent's too.
 
-In processes, an agent that isn't a charge starts none. An agent of a charge
-starts 41, and so does a compaction: one writes the transcript, and 40 put it in.
-When there's nothing to hand over, they finish in about a second. A session start
+In processes, starting an agent of a charge takes 41, and so does a compaction: one
+writes the transcript, and 40 put it in. When there's nothing to hand over, they
+finish in about a second. Starting any other subagent takes none. A session start
 runs one or two.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts,

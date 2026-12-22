@@ -197,6 +197,13 @@ func TestScanSaysWhatALogSaysOfItself(t *testing.T) {
 	if s.Title != "first title" || s.Cwd != "/repo" || s.Turns != 1 || s.Prompt != "" || s.Ended != "2026-01-01T00:00:00Z" {
 		t.Errorf("shallow: %+v", s)
 	}
+	// A log can open with a summary, of what is in another. No one said that.
+	path = w.log(filepath.Join(w.root, "f.jsonl"), 0,
+		rec("user", summary, "s1", "", "2026-01-01T00:00:00Z"),
+		rec("user", "and the gate", "u1", "s1", "2026-01-01T00:00:01Z"))
+	if s := Scan(path, true); s.Prompt != "and the gate" || s.Compactions != 1 {
+		t.Errorf("a summary for a prompt: %+v", s)
+	}
 	// A last-prompt record names the prompt.
 	path = w.log(filepath.Join(w.root, "p.jsonl"), 0,
 		rec("user", "typed", "u1", "", "2026-01-01T00:00:01Z"),

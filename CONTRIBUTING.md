@@ -88,17 +88,17 @@ into the user's `settings.json`, where they do the work:
 | Entries | When |
 | --- | --- |
 | 40 `handover` parts | An agent of a charge starts: their matcher names the charges, `^(builder\|reviewer)$` |
-| 40 `restore` parts | A session starts again after it compacts |
+| 40 `restore` parts | A session or a subagent, of any kind, has been compacted |
 | 1 `restore prepare` | Before a compaction, in the background |
 | 1 `upkeep` | A session starts |
 
 A part, of either kind, has 180 seconds: `internal/parts/times.go` says why. An
-agent that isn't a charge starts no pipefall process. The upkeep keeps the
-list of charges current: it records each project's at a session's start, and
-writes the entries again only when the list changes. `pipefall next` does the
-same, so a charge made in the middle of a session is named before its next agent
-starts; its first has nothing to receive. An install or an update looks at every
-project Claude Code lists in its `.claude.json`.
+agent that isn't a charge starts no pipefall process until it's compacted. The
+upkeep keeps the list of charges current: it records each project's at a session's
+start, and writes the entries again only when the list changes. `pipefall next`
+does the same, so a charge made in the middle of a session is named before its
+next agent starts; its first has nothing to receive. An install or an update looks
+at every project Claude Code lists in its `.claude.json`.
 
 More than one registration can fire on an event: an organisation's entries in
 managed settings (`pipefall hooks --managed`) beside the person's, or a plugin
@@ -110,17 +110,20 @@ event does it, and the others stand down.
 
 ## One pipeline
 
-An agent of a charge that starts, and a session that has compacted, are one thing
-to pipefall: a context is being filled, and it puts in the work that context goes
-on from. `internal/carry` does it, the same way for both:
+An agent of a charge that starts, and a session or an agent of any kind that has
+compacted, are one thing to pipefall: a context is being filled, and it puts in the
+work that context goes on from. `internal/carry` does it, the same way for all:
 
 ```
 event → conversation → lineage → transcript → parts → deliver → check
 ```
 
 1. **The event names the conversation:** an agent or a session. One function reads
-   what Claude Code gives a hook (`carry.go`, `read`), and only there does it matter
-   which hook fired.
+   what Claude Code gives a hook (`carry.go`, `read`), and only there does it
+   matter which hook fired. Where the event has an `agent_id`, the conversation is
+   that agent's, and its `agent_type` says the charge it carries, if it carries
+   one; the event's `transcript_path` is then the log of the session that started
+   it.
 2. **The event is recorded, and a run of its own renders it.** A compaction gives
    notice (`restore prepare`), so its render begins before the parts start. Nothing
    gives notice of an agent's start, so the first part to come records it, under a
@@ -135,12 +138,13 @@ event → conversation → lineage → transcript → parts → deliver → chec
    passed over at once; one that never started is waited for, for 20 seconds, and
    then shut out. Either way only its own piece is missing.
 
-Which compaction a part belongs to is read from the session's log, never from a
-clock. The newest event is the parts' own as long as the log holds no reply since,
-as Claude Code records none while it compacts. Once there's a verdict, the log must
-also hold as many compactions since the event as it did then. Claude Code writes a
-compaction's boundary after its hooks have all returned, so a part that starts late
-still finds the same number, and the next compaction's parts find one more.
+Which compaction a part belongs to is read from the conversation's own log, never
+from a clock. The newest event is the parts' own as long as the log holds no reply
+since, as Claude Code records none while it compacts. Once there's a verdict, the
+log must also hold as many compactions since the event as it did then. Claude Code
+writes a compaction's boundary after its hooks have all returned, so a part that
+starts late still finds the same number, and the next compaction's parts find one
+more.
 
 Everything a project's events leave is in one folder, `state/<project>/`: the
 transcripts, named for the logs they hold and for this build of pipefall, so that
@@ -203,39 +207,49 @@ compare the parts with the transcript, and the next session's upkeep tells the
 person, in a `systemMessage` the model never sees, of any that went in with
 parts missing.
 
-## What a handover holds
+## What a handover and a restore hold
 
-`charge.LineageOf` finds the work a new agent goes on from: every agent of the
-charge in the project that has ended, in the order they ended, by the last record
-in each one's log. It never goes by which agent was handed which: agents of one
-charge can run side by side, and following such links loses all but one of them. Nor
-does it go by a file's modification time, which backups and scanners move.
+A session, or an agent with no charge, goes on from its own log alone. An agent of
+a charge goes on from its charge's work too, and `charge.LineageOf` finds that:
+every other agent of the charge in the project that has ended, in the order they
+ended, by the last record in each one's log. An agent that has compacted comes
+last in its own lineage, after them (`Lineage.With`). Nothing goes by which agent
+was handed which: agents of one charge can run side by side, and following such
+links loses all but one of them. Nor by a file's modification time, which backups
+and scanners move.
+
+Claude Code keeps an agent's log in the folder of the session that started it,
+`<session>/subagents/`, or, where a workflow of the session's did, in its run's,
+`<session>/subagents/workflows/<run>/`. Only `internal/claude/agents.go` knows
+these folders.
 
 An agent is still running, and so left out, only when three things all hold:
 
-1. its own log shows no end: no report handed back, no turn ended, no API failure
-   and no interruption, or one after which it was messaged again;
-2. the log of the session that started it has recorded no end for it since;
+1. its own log shows no end: no report handed back, no answer given to a workflow, no
+   turn ended, no API failure and no interruption, or one after which it was messaged
+   again;
+2. the log of the session that started it has recorded no end for it since, nor has
+   the journal of the workflow's run that did;
 3. that session is running, by Claude Code's list in `~/.claude/sessions`: the
    process is there, and started when the list says.
 
 Where any of these can't be told, the agent has ended. So work cut off by a restart
 is handed on, never lost. Nothing is decided by how long ago something was written.
 
-The run that renders the start finds the lineage, once, and records it with the event:
+The run that renders an event finds the lineage, once, and records it with the event:
 an agent can end while the parts are starting, and parts of two transcripts would
-make neither. A session's lineage is its own log alone. The transcript tool then
-takes the work into the transcript, for handovers and restores alike (`draft.walk` in
-`internal/transcript`):
+make neither. The transcript tool then takes the work into the transcript, for
+handovers and restores alike (`draft.walk` in `internal/transcript`):
 
 1. **The newest work, whole, whatever it comes to:** everything that ended since the
    lineage last filled a context. For a session, that's since its last compaction.
-   For a charge, it's since the last start of an agent that has itself ended
-   (`Lineage.Newest`). So agents one after another leave one agent's work, and no
-   agent's is ever passed over: take any that finished, and the next one to start.
-   No start lies between the two, so its work is among the newest then. An agent
-   still running was handed the work too, but nobody can go on from it yet, so its
-   start doesn't count.
+   For a charge, it's since an agent that has itself ended last started, or last
+   compacted, whichever came later; the agent that has just compacted counts among
+   them (`Lineage.Newest`). So agents one after another leave one agent's work, and no
+   agent's is ever passed over: take any that finished, and the next agent to start
+   or compact. Nothing filled a context between the two, so its work is among the
+   newest then. An agent still running was handed the work too, but nobody can go on
+   from it yet, so it doesn't count.
 2. **Then what is before it,** one stretch more at a time, from the newest back, up to
    the size.
 
@@ -247,6 +261,19 @@ side by side.
 
 How long a stretch is can only be known by rendering it, so the renderer reads each
 log once (`render.Read`) and writes it as often as asked (`Log.Write`).
+
+## What a transcript opens with
+
+`internal/transcript/opening.go` writes what stands in front of the sessions. What it
+says of the record follows from two things: whether the transcript holds other agents'
+work of the reader's charge, and whether it ends with the reader's own log (`reader`).
+The second also says whether the reader holds a summary Claude Code wrote of that
+work. If not, and the last log stops right after a compaction, the transcript ends
+with that summary (`render.Options.Held`).
+
+The notes on how to read it go by what is there: `render.MarksOf` finds which of the
+renderer's marks the body holds, and each has its note. So a new kind of mark needs a
+field in `render.Marks` and a note in `opening.go`.
 
 ## Checking a change to the renderer
 

@@ -490,8 +490,14 @@ func TestAnAPIRequestBlobIsALogOfWhatWasSent(t *testing.T) {
 	}
 }
 
-// turnWithCalls is a prompt; two calls the assistant then reports on; one
-// call after its last words.
+// ended is an assistant's record that ends its turn: the report of what came before.
+func ended(r row) row {
+	r["message"].(row)["stop_reason"] = "end_turn"
+	return r
+}
+
+// turnWithCalls is a prompt; two calls, of which the assistant says what they showed;
+// one call after its last words. The turn goes on: nothing reports on it yet.
 func turnWithCalls() []row {
 	return []row{
 		rec("user", "u1", "", words("go")),
@@ -503,21 +509,30 @@ func turnWithCalls() []row {
 	}
 }
 
+// turnReported is a turn with two calls and the report that ended it, and the next
+// turn, with one call after its last words.
+func turnReported() []row {
+	return append(turnWithCalls()[:5],
+		ended(rec("assistant", "a3", "r2", words("The mu test failed on line 12."))),
+		rec("user", "u2", "a3", words("fix it")),
+		rec("assistant", "a4", "u2", []any{row{"type": "text", "text": "Fixing."}, useOf("t3", "Bash", row{"command": "make test-nu", "description": "Rerun the nu tests"})}))
+}
+
 func TestACallTheAssistantReportedOnIsLeftOut(t *testing.T) {
-	out := render(t, turnWithCalls()...)
+	out := render(t, turnReported()...)
 	if strings.Contains(out, "Build the lambda target") || strings.Contains(out, "Run the mu tests") || strings.Contains(out, "mu_test.go:12") {
 		t.Errorf("a reported call was printed:\n%s", out)
 	}
-	if !strings.Contains(out, "The mu test failed on line 12") || !strings.Contains(out, "Rerun the nu tests") {
+	if !strings.Contains(out, "The mu test failed on line 12") || !strings.Contains(out, "Bash(make test-nu) "+dash+" Rerun the nu tests") {
 		t.Errorf("the report, or the work in flight, went:\n%s", out)
 	}
 }
 
 func TestTheContextLimitIsNotTheAssistantsLastWords(t *testing.T) {
-	limit := with(rec("assistant", "a4", "a3", words("Prompt is too long")), "isApiErrorMessage", true)
+	limit := with(rec("assistant", "a5", "a4", words("Prompt is too long")), "isApiErrorMessage", true)
 	limit["message"].(row)["model"] = "<synthetic>"
-	out := render(t, append(turnWithCalls(), limit)...)
-	if !strings.Contains(out, "Rerun the nu tests") || strings.Contains(out, "Build the lambda target") {
+	out := render(t, append(turnReported(), limit)...)
+	if !strings.Contains(out, "Bash(make test-nu) "+dash+" Rerun the nu tests") || strings.Contains(out, "Build the lambda target") {
 		t.Errorf("%s", out)
 	}
 }
@@ -731,6 +746,23 @@ func TestAMessageSentToABusySessionIsAPromptInItsPlace(t *testing.T) {
 	}
 }
 
+// TestWhatThePersonToldTheSessionBeforeIsNoPromptToItsAgent: an agent's log opens with
+// copies of what the person had told the session that started it. They are reminders to
+// the agent, and no prompts; one told to the agent itself is.
+func TestWhatThePersonToldTheSessionBeforeIsNoPromptToItsAgent(t *testing.T) {
+	copied := queuedEntry("Assess where we left off, please.", "q0", "", "human")
+	copied["attachment"].(row)["forwardedIntent"] = true
+	out := render(t,
+		copied,
+		rec("user", "u1", "q0", words("Build rho.")),
+		rec("assistant", "a1", "u1", words("Building rho.")),
+		queuedEntry("And sigma after it.", "q1", "a1", "human"),
+		rec("assistant", "a2", "q1", words("Sigma next.")))
+	if strings.Contains(out, "where we left off") || !strings.Contains(out, "\U0000276F And sigma after it.") || !strings.Contains(out, "# Session: Build rho.") {
+		t.Errorf("%s", out)
+	}
+}
+
 func TestAQueuedMessageAlsoWrittenAsAnOrdinaryOneRendersOnce(t *testing.T) {
 	out := render(t,
 		rec("user", "u1", "", words("start psi")),
@@ -802,13 +834,13 @@ func TestASummaryTheHarnessFlagsIsABreakEvenBehindANotice(t *testing.T) {
 }
 
 func TestLeavingReportedCallsOutOpensNoGapInATurn(t *testing.T) {
-	lines := strings.Split(render(t, turnWithCalls()...), nl)
+	lines := strings.Split(render(t, turnReported()...), nl)
 	i, j := -1, -1
 	for k, l := range lines {
 		if i < 0 && l == "\U0000276F go" {
 			i = k
 		}
-		if strings.Contains(l, "Rerun the nu tests") {
+		if strings.Contains(l, "The mu test failed on line 12.") {
 			j = k
 		}
 	}
@@ -926,7 +958,7 @@ func TestThinkingIsSaidOnlyWhereAMessageSaidNothingElse(t *testing.T) {
 		thought("k4", "k3", "m3", thinking("hidden beside words"), row{"type": "text", "text": "Said beside."}),
 		thought("k5", "k4", "m4", thinking(""), thinking("   "), useOf("c1", "Bash", row{"command": "make test", "description": "Run the omicron tests"})),
 		rec("user", "r1", "k5", resultOf("c1", "ok", false)),
-		thought("k6", "r1", "m5", thinking("Last thoughts: omicron <system-reminder>x</system-reminder>passes.")),
+		ended(thought("k6", "r1", "m5", thinking("Last thoughts: omicron <system-reminder>x</system-reminder>passes."))),
 	}
 	all := defaults
 	all.DropReported = false
@@ -939,8 +971,8 @@ func TestThinkingIsSaidOnlyWhereAMessageSaidNothingElse(t *testing.T) {
 	if strings.Contains(shown, "hidden") || strings.Contains(shown, "system-reminder") {
 		t.Errorf("thinking beside words, or a reminder, was printed:\n%s", shown)
 	}
-	// Thinking that is all a message said is its last words, and reports on
-	// the calls before it.
+	// Thinking that is all the last message of a turn said reports on the
+	// calls before it.
 	if out := render(t, rows...); strings.Contains(out, "Run the omicron tests") {
 		t.Errorf("a call the thinking reported on was printed:\n%s", out)
 	}

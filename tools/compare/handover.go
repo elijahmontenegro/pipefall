@@ -217,14 +217,9 @@ func chargesOf(projects []string) ([]*replay, error) {
 	}
 	var list []*replay
 	for _, folder := range folders {
-		found := map[string]*replay{}
-		metas, _ := filepath.Glob(filepath.Join(folder, "*", "subagents", "agent-*.meta.json"))
-		for _, meta := range metas {
-			log := strings.TrimSuffix(meta, ".meta.json") + ".jsonl"
-			kind, readable := claude.AgentType(meta)
-			if !readable {
-				kind = claude.HookType(log)
-			}
+		found := map[string]*replay{"": nil}
+		for _, log := range claude.AgentLogs(folder) {
+			kind := claude.AgentType(log)
 			r, known := found[kind]
 			if !known {
 				if charge.Find(kind, claude.ProjectOf(folder, log)) != nil {
@@ -236,7 +231,7 @@ func chargesOf(projects []string) ([]*replay, error) {
 			if r == nil {
 				continue
 			}
-			session := filepath.Base(filepath.Dir(filepath.Dir(log)))
+			session := claude.Stem(claude.SessionLog(log))
 			w := &worker{session: session, id: strings.TrimPrefix(claude.Stem(log), "agent-"), path: log}
 			if w.read(); len(w.records) > 0 {
 				r.agents = append(r.agents, w)
@@ -283,6 +278,7 @@ func (w *worker) read() {
 			APIError  bool   `json:"isApiErrorMessage"`
 			Companion bool   `json:"turnCompanion"`
 			Own       bool   `json:"ownNote"`
+			Summary   bool   `json:"isCompactSummary"`
 			Message   struct {
 				Model   string          `json:"model"`
 				Stop    string          `json:"stop_reason"`
@@ -303,6 +299,7 @@ func (w *worker) read() {
 		}
 		text := string(r.Message.Content)
 		switch {
+		case r.Type == "user" && r.Summary: // a compaction: no part of what was said
 		case r.Type == "user" && (r.Companion || r.Own):
 			rec.kind = "worked"
 		case r.Type == "user" && strings.Contains(text, `"[Request interrupted`):
@@ -323,7 +320,7 @@ func (w *worker) read() {
 		case r.Type != "assistant", r.Message.Model == "<synthetic>" && !r.APIError:
 		case r.APIError:
 			rec.kind = "ended"
-		case r.Message.Stop == "end_turn", strings.Contains(text, `"name":"SubagentHandback"`):
+		case r.Message.Stop == "end_turn", handsBack(r.Message.Content):
 			rec.kind, rec.own = "ended", true
 		default:
 			rec.kind, rec.own = "worked", true
@@ -337,6 +334,21 @@ func (w *worker) read() {
 		}
 		list = append(list, rec)
 	}
+}
+
+// handsBack reports whether a message holds the call that hands an agent's work back.
+func handsBack(content json.RawMessage) bool {
+	var blocks []struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+	}
+	json.Unmarshal(content, &blocks)
+	for _, b := range blocks {
+		if b.Type == "tool_use" && logs.HandsBack(b.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 // lineOf is a line of a message's words, or of the report it hands back, as a
@@ -598,10 +610,10 @@ func newStage(r *replay, dir string) (*stage, error) {
 	for _, w := range r.agents {
 		w.grown = 0
 	}
+	if err := os.MkdirAll(s.folder, 0o755); err != nil {
+		return nil, err
+	}
 	for session := range r.sessions {
-		if err := os.MkdirAll(filepath.Join(s.folder, session, "subagents"), 0o755); err != nil {
-			return nil, err
-		}
 		i, err := startIdler()
 		if err != nil {
 			return nil, err
@@ -631,10 +643,15 @@ func (s *stage) grow(starting *worker) error {
 		if end == 0 {
 			continue
 		}
-		log := filepath.Join(s.folder, w.session, "subagents", "agent-"+w.id+".jsonl")
+		// Where it is in the project it is in the stage, whatever started it.
+		place, err := filepath.Rel(s.r.project, w.path)
+		if err != nil {
+			return err
+		}
+		log := filepath.Join(s.folder, place)
 		if w.grown == 0 {
 			meta, _ := json.Marshal(map[string]string{"agentType": s.r.kind})
-			if err := os.WriteFile(filepath.Join(filepath.Dir(log), "agent-"+w.id+".meta.json"), meta, 0o644); err != nil {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(log), 0o755), os.WriteFile(claude.MetaFile(log), meta, 0o644)); err != nil {
 				return err
 			}
 		}

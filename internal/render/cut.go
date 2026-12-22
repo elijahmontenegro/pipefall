@@ -39,6 +39,9 @@ const (
 		"left out deliberately. Nothing below refers back to them, so where " +
 		"the record here rests on earlier ground, that ground is not in this " +
 		"document. The record from here is verbatim."
+	// stoppedHead heads the summary that a log ends on, for a reader who does not
+	// hold it.
+	stoppedHead = "## The record stops right after that compaction, with this summary"
 	// silenceTail stands at a cut no summary accounts for: a long silence
 	// with no compaction before it, under --since-gap.
 	silenceTail = "## Everything before this point is missing from this document\n\n" +
@@ -84,7 +87,7 @@ func (l *Log) sheet(o Options) *sheet {
 		s.notes = append(s.notes, fmt.Sprintf("transcript: "+format, a...))
 	}
 	if key.dropReported {
-		calls, reports := r.hideReported()
+		calls, reports, kept := r.hideReported()
 		if o.Resuming {
 			r.showTails()
 		}
@@ -97,6 +100,9 @@ func (l *Log) sheet(o Options) *sheet {
 		}
 		if len(left) > 0 {
 			note("left out %s the assistant reported on afterwards", strings.Join(left, " and "))
+		}
+		if kept > 0 {
+			note("kept %s tool calls by their descriptions: the step they are in has no report yet", text.Commas(int64(kept)))
 		}
 	}
 	if r.ticks > 0 {
@@ -167,6 +173,7 @@ func (l *Log) Write(o Options) *Session {
 	s := &Session{Meta: r.meta, ID: r.id, Notes: slices.Clone(sh.notes)}
 	note := func(format string, a ...any) { s.Notes = append(s.Notes, fmt.Sprintf("transcript: "+format, a...)) }
 	c := r.cut(sh, note)
+	r.stop(sh, &c)
 	for _, h := range sh.hits {
 		if h.at >= c.at {
 			r.stats.Gisted++
@@ -266,6 +273,8 @@ type cutAt struct {
 	// none says that none of the log's epochs was kept, and missing, that
 	// some of its work is after its newest summary, so in no summary either.
 	none, missing bool
+	// stopped says that the record ends with the summary the log ends on.
+	stopped bool
 	// omittedLines and omittedSummaries are what a cut with no ladder
 	// left out.
 	omittedLines, omittedSummaries int
@@ -311,7 +320,7 @@ func (r *renderer) cut(sh *sheet, note func(string, ...any)) cutAt {
 		c.missing = len(sh.epochs) > 0 && sh.epochs[len(sh.epochs)-1] >= newest
 	}
 	offsets := sh.offsets
-	if o.Resuming && len(c.pick) > 0 && c.pick[len(c.pick)-1].at != r.summaries[len(r.summaries)-1].at {
+	if o.Held && len(c.pick) > 0 && c.pick[len(c.pick)-1].at != r.summaries[len(r.summaries)-1].at {
 		c.harness = true
 	}
 	c.at = at
@@ -394,6 +403,23 @@ func (r *renderer) cut(sh *sheet, note func(string, ...any)) cutAt {
 	return c
 }
 
+// stop ends the last session's record with the summary of its newest compaction,
+// where the log ends on that: it is the last account of what was going on, and
+// Claude Code gives it only to a reader whose own log this is. A record of every
+// epoch asked for as such holds no summary, this one neither.
+func (r *renderer) stop(sh *sheet, c *cutAt) {
+	n := len(r.summaries)
+	if !r.opts.Resuming || r.opts.Held || !r.opts.Ladder || r.opts.Keep == All || c.none || n == 0 {
+		return
+	}
+	last := r.summaries[n-1]
+	if last.at >= len(sh.out) || slices.ContainsFunc(sh.out[last.at:], work) {
+		return
+	}
+	c.stopped = true
+	r.out = append(r.out, LadderOpen, stoppedHead, "", last.text, LadderClose)
+}
+
 // work reports whether a block is work: something said, asked, called or
 // reported. A break is none, nor a gap, the context limit, a note standing for
 // a paste taken out, a block left out, or what a hook put in: a session that
@@ -445,6 +471,9 @@ func (r *renderer) header(c cutAt) string {
 		if c.omittedRungs > 0 {
 			line += fmt.Sprintf(", and %d older ones omitted", c.omittedRungs)
 		}
+		if c.stopped {
+			line += ", and 1 at its end, where it stopped"
+		}
 		if c.missing {
 			line += "; its work after the newest of them is not in this document"
 		}
@@ -454,6 +483,9 @@ func (r *renderer) header(c cutAt) string {
 	case c.omittedLines > 0:
 		head = append(head, fmt.Sprintf("- omitted: the first %s lines, and the %d compaction summaries covering them",
 			text.Commas(int64(c.omittedLines)), c.omittedSummaries))
+	}
+	if c.stopped && c.summarised == 0 {
+		head = append(head, "- summaries: 1 at its end, where it stopped")
 	}
 	if r.stats.Gisted > 0 {
 		head = append(head, fmt.Sprintf("- commands: %d shell calls before the last %d exchanges show `(\U00002026)` in place of their body; their descriptions stand in",

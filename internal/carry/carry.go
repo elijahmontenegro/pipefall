@@ -4,9 +4,9 @@
 //	event -> conversation -> lineage -> transcript -> parts -> deliver -> check
 //
 // A context is filled at two moments: when an agent of a charge starts, and when
-// a session has compacted. Only the first arrow knows which it is (read): it
-// takes a hook's event and names the conversation, an agent or a session, whose
-// context is being filled. From there both go one way:
+// a session or an agent, of any kind, has compacted. Only the first arrow knows
+// which it is (read): it takes a hook's event and names the conversation, an agent
+// or a session, whose context is being filled. From there both go one way:
 //
 //   - The lineage is the work the conversation goes on from: what its charge's
 //     other agents have finished, if it carries a charge, and then its own
@@ -210,11 +210,14 @@ var Together = 30 * time.Second
 //
 //   - SubagentStart: an agent starts. Its context is filled when it is an agent
 //     of a charge, and new: a message to one that has replied resumes it, whole.
-//   - PreCompact: a session is about to compact, and its transcript can be begun.
+//   - PreCompact: a session, or an agent, is about to compact, and its transcript
+//     can be begun.
 //   - SessionStart with the source compact: it has compacted.
 //
 // Where the event names an agent, the conversation is the agent's, whichever hook
-// it is from; transcript_path is then its session's log, not its own.
+// it is from, and its type says the charge it carries. transcript_path is then its
+// session's log, not its own. A session started as an agent of a type (--agent) has
+// a type and no agent, and is a session like any other.
 func (r *run) read(stdin io.Reader) (ok bool) {
 	var in input
 	data, err := io.ReadAll(stdin)
@@ -234,22 +237,24 @@ func (r *run) read(stdin io.Reader) (ok bool) {
 	}
 	session := claude.SessionLog(in.Transcript)
 	r.Conversation = Conversation{Name: in.Session, Log: session, Folder: filepath.Dir(session)}
-	if in.Agent == "" && filepath.Base(filepath.Dir(in.Transcript)) == "subagents" {
+	if in.Agent == "" && claude.IsAgent(in.Transcript) {
 		in.Agent = strings.TrimPrefix(claude.Stem(in.Transcript), "agent-")
 	}
 	if in.Agent != "" {
-		r.Name = in.Agent
-		r.Log = filepath.Join(claude.WithSuffix(session, ""), "subagents", "agent-"+in.Agent+".jsonl")
+		r.Name, r.Log = in.Agent, claude.NewAgentLog(session, in.Agent)
+		if charge.Find(in.AgentType, project) != nil {
+			r.Charge = in.AgentType
+		}
 	}
 
 	var claim string // who does the event, among the registrations that fire
 	var window time.Duration
 	switch {
 	case in.Hook == "SubagentStart":
-		if charge.Find(in.AgentType, project) == nil {
+		if r.Charge == "" {
 			return false
 		}
-		r.Charge, r.hook, r.due = in.AgentType, in.Hook, true
+		r.hook, r.due = in.Hook, true
 		claim, window = "agent-"+r.Name, 24*time.Hour
 	case in.Hook == "PreCompact" || in.Hook == "SessionStart" && in.Source == "compact":
 		if Off() {
@@ -267,13 +272,10 @@ func (r *run) read(stdin io.Reader) (ok bool) {
 		r.fail(fmt.Errorf("the event has no usable id (%q) or transcript_path (%q)", r.Name, in.Transcript))
 		return false
 	}
-	// An agent that compacted, and a session no person is in (`claude -p` and the
-	// SDK), are given nothing.
-	if r.hook == "SessionStart" && (in.Agent != "" || strings.HasPrefix(claude.Entrypoint(r.Log), "sdk")) {
-		return false
-	}
 	if r.hook == "SubagentStart" {
-		resumed, err := claude.Resumed(r.Folder, r.Name)
+		// Only an agent that a session started itself is ever resumed, never one of a
+		// workflow's, so its log is the only one to look at.
+		resumed, err := claude.HasReplied(r.Log)
 		if err != nil {
 			r.fail(err)
 		}

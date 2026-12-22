@@ -4,13 +4,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
 // agents lays out a charge whose agents were started by different sessions,
 // as `claude -p` runs each start in a session of its own: in project repo,
 // session s1 started agent-aaaa1111 and session s2 agent-bbbb2222, each in
-// its own subagents folder; in project other, session s9 started
+// its own subagents folder; a workflow of s2's started agent-dddd5555, whose log
+// is in its run's folder under the same; in project other, session s9 started
 // agent-cccc3333. The agents' logs are written after the sessions'.
 func agents(w *world) (repo string, logs map[string]string) {
 	dir, sessions := w.project("repo")
@@ -20,11 +22,16 @@ func agents(w *world) (repo string, logs map[string]string) {
 		{sessions, "s1", "agent-aaaa1111"}, {sessions, "s2", "agent-bbbb2222"}, {other, "s9", "agent-cccc3333"},
 	} {
 		logs[l.session] = w.log(filepath.Join(l.folder, l.session+".jsonl"), 1, cliRecord)
-		sub := filepath.Join(l.folder, l.session, "subagents")
-		if err := os.MkdirAll(sub, 0o755); err != nil {
-			w.t.Fatal(err)
+		logs[l.agent] = filepath.Join(l.folder, l.session, "subagents", l.agent+".jsonl")
+	}
+	logs["agent-dddd5555"] = filepath.Join(sessions, "s2", "subagents", "workflows", "wf_one", "agent-dddd5555.jsonl")
+	for id, path := range logs {
+		if strings.HasPrefix(id, "agent-") {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				w.t.Fatal(err)
+			}
+			w.log(path, 5, cliRecord)
 		}
-		logs[l.agent] = w.log(filepath.Join(sub, l.agent+".jsonl"), 5, cliRecord)
 	}
 	return dir, logs
 }
@@ -40,6 +47,10 @@ func TestNamedFindsAnAgentAnotherSessionStarted(t *testing.T) {
 		{"agent-bbbb2222", "s1", "s1"},                         // a session of this project
 		{"agent-bbbb2222", "agent-cccc3333", "agent-cccc3333"}, // another project's agent
 		{"agent-aaaa1111", "agent-bbbb2222", "agent-bbbb2222"},
+		{"agent-aaaa1111", "agent-dddd5555", "agent-dddd5555"}, // a workflow's agent
+		{"agent-dddd5555", "agent-aaaa1111", "agent-aaaa1111"}, // and from its log
+		{"agent-dddd5555", "s1", "s1"},
+		{"agent-cccc3333", "agent-dddd5555", "agent-dddd5555"},
 	} {
 		got, ok := Named(logs[c.from], c.id)
 		if !ok || !SamePath(got, logs[c.want]) {
@@ -57,12 +68,9 @@ func TestNamedFindsAnAgentAnotherSessionStarted(t *testing.T) {
 func TestResolveFindsAnAgentByItsID(t *testing.T) {
 	w := newWorld(t)
 	repo, logs := agents(w)
-	for _, id := range []string{"agent-aaaa1111", "AGENT-AAAA", "agent-cccc3333"} {
-		want := logs["agent-aaaa1111"]
-		if id == "agent-cccc3333" {
-			want = logs[id]
-		}
-		if got, ok := Resolve(id, repo, false); !ok || !SamePath(got, want) {
+	for id, want := range map[string]string{"agent-aaaa1111": "agent-aaaa1111", "AGENT-AAAA": "agent-aaaa1111", "agent-cccc3333": "agent-cccc3333",
+		"agent-dddd5555": "agent-dddd5555", "agent-dddd": "agent-dddd5555"} {
+		if got, ok := Resolve(id, repo, false); !ok || !SamePath(got, logs[want]) {
 			t.Errorf("%s: %q %v", id, got, ok)
 		}
 	}

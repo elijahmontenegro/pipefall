@@ -10,7 +10,8 @@ another, such as a builder taking steps one after another, a front-end engineer
 or a reviewer. Each new agent starts where the ones before it stopped, with their
 words, habits and memory. It starts with its *handover*: the charge's latest
 finished work, rendered as a transcript and put into its context before its first
-word by pipefall's SubagentStart hook.
+word by pipefall's SubagentStart hook. When its context is compacted, it is given
+that record again, with its own work after it.
 What they tried, found, decided and left carries forward in their own words, so
 the learning that happened in context is not lost, and their outputs become the
 next one's inputs. What they distilled lasts in the charge's memory, which Claude
@@ -22,11 +23,12 @@ whichever sessions ran them. Send a charge only its own work: what its agents
 do becomes the history its next agent continues from, for every session. Everything
 else, whoever is at hand does; a charge isn't a gate.
 
-The hook acts only for an agent whose definition says `pipefall: true`, and only
-when it starts new (a message to a live agent resumes it, whole, with nothing
-added). It renders with pipefall's own renderer, the same one
-`"${PIPEFALL}" transcript` runs, so a handover reads as that command's transcript
-does.
+The handover's hook acts only for an agent whose definition says `pipefall: true`,
+and only when it starts new (a message to a live agent resumes it, whole, with
+nothing added). The restore's hooks act after any compaction, in any session and any
+subagent, a charge's or not. Both render with pipefall's own renderer, the same one
+`"${PIPEFALL}" transcript` runs, so what they put in reads as that command's
+transcript does.
 
 Why the practice below is shaped as it is, from the two charges that built a web
 application (what carried forward, and the incident behind each rule):
@@ -49,23 +51,25 @@ window is an ordinary subagent's.
    works, how it tests, how it commits. Then say in a line of the project's own
    instructions what the charge is for, and that any session sends it the work
    of its role and does everything else itself.
-2. When an agent's context fills, Claude Code compacts it to a summary, and the
-   agent goes on from that; with auto-compact turned off, the agent stops there
-   instead. Pipefall doesn't give a compacted agent its record back. Either way,
-   the next agent of the charge is handed what was said, not the summary alone.
-   The template tells the agent why it must say its findings in words: the
-   transcript keeps its words and its failed calls, not what its tools printed.
+2. When an agent's context fills, Claude Code compacts it to a summary, and
+   pipefall puts the record back after that: the charge's work, then the agent's
+   own. So it goes on from what was said, not from the summary alone. With
+   auto-compact turned off, the agent stops there instead, and the next agent of
+   the charge is handed that record. The template tells the agent why it must say
+   its findings in words: the transcript keeps its words and its failed calls, not
+   what its tools printed.
 3. A handover is the charge's finished work, and there is nothing to set. What its
-   agents finished since one of them last took over goes in whole, however long it
-   is: the last agent's work when they run one after another, every one's when
-   several ran side by side. Then comes the work before it, newest first, whole
-   agents, up to about 2,000 lines. Every agent of the charge in the project counts,
-   whichever session started it, in the order they ended. An agent still running is
-   left out until it ends; then the next one gets all of its work. An agent that
-   compacted counts by its newest stretch, and what is older in it comes after, or
-   as its summaries. The handover is all of the transcript: the transcript itself,
-   in parts that Claude Code joins back into one, under its own heading line
-   ("SubagentStart hook additional context:"). Pipefall adds nothing.
+   agents finished since one of them last started or was compacted goes in whole,
+   however long it is: the last agent's work when they run one after another,
+   every one's when several ran side by side. Then comes the work before it,
+   newest first, whole agents, up to about 2,000 lines. Every agent of the charge
+   in the project counts, whichever session or workflow started it, in the order
+   they ended. An agent still running is left out until it ends; then the next one
+   gets all of its work. An agent that compacted counts by its newest stretch, and
+   what is older in it comes after, or as its summaries. The handover is all of
+   the transcript: the transcript itself, in parts that Claude Code joins back
+   into one, under its own heading line ("SubagentStart hook additional
+   context:"). Pipefall adds nothing.
 4. Claude Code takes up a new or changed subagent definition within the session.
    Pipefall's hook runs only for the charges it names, and names a new one at the
    next session's start, or when `"${PIPEFALL}" next <charge>` runs. So run `next`
@@ -87,8 +91,9 @@ PowerShell, start each with `& `.
   one.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
-  (With no id, it checks the newest agent of a charge to start in the project.
-  With a session's id, it checks that session's last restore.)
+  (With no id, it checks the newest agent of a charge to start in the project. Of an
+  agent that has been compacted, it says the same of its last restore. With a
+  session's id, it checks that session's last restore.)
   It names the agents whose work went in. Every line after should hold: the parts
   in order, joined equal to a transcript; the model's text after Claude Code's
   heading equal to the transcript, as the request Claude Code recorded shows it;

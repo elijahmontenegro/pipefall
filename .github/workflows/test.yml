@@ -196,6 +196,6 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: The docs tests
-        run: go test -run "^(TestTheDocumentedCommandsParse|TestEveryOptionIsDocumented|TestNoOutsideRendererIsDocumented|TestTheToolsCONTRIBUTINGNamesAreThere|TestTheDocsLinksAreThere|TestChargeHasOneSenseDefinedBeforeUse)$" .
+        run: go test -run "^(TestTheDocumentedCommandsParse|TestEveryOptionIsDocumented|TestNoOutsideRendererIsDocumented|TestTheToolsCONTRIBUTINGNamesAreThere|TestTheDocsLinksAreThere|TestTheREADMEQuotesWhatANewAgentIsTold|TestChargeHasOneSenseDefinedBeforeUse)$" .
       - name: The plugin branch's README
         run: go test -run "^TestAReleaseAsTheWorkflowMakesIt$" ./tools/releases

@@ -13,6 +13,10 @@ var (
 	replyMark    = []byte(`"type":"assistant"`)
 )
 
+// IsBoundary reports whether a line of a log is a compaction's boundary, which
+// Claude Code writes where a session, or an agent, compacted.
+func IsBoundary(line []byte) bool { return bytes.Contains(line, boundaryMark) }
+
 // Since is what the log at path recorded after its first offset bytes: whether
 // the session, or the agent, went on, and until then, how many compactions. It
 // went on when a reply is there. Claude Code records none while a session
@@ -35,7 +39,7 @@ func Since(path string, offset int64) (compactions int, wentOn bool) {
 	for {
 		line, err := reader.ReadBytes('\n')
 		switch {
-		case bytes.Contains(line, boundaryMark):
+		case IsBoundary(line):
 			compactions++
 		case bytes.Contains(line, replyMark):
 			var r struct {

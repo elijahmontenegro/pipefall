@@ -111,6 +111,11 @@ func TestAnExportsMessageTakesClaudeCodesShape(t *testing.T) {
 	if strings.Join(said, "|") != strings.Join(want, "|") {
 		t.Errorf("content:\n%q\nwant\n%q", said, want)
 	}
+	// A reply there is a whole turn, but for one that was cut off.
+	whole := Normalize(decode(t, `{"sender":"assistant","content":[{"type":"text","text":"the reply"}]}`))
+	if n.Get("message").Has("stop_reason") || whole.Get("message").Get("stop_reason").Str() != "end_turn" {
+		t.Errorf("the turn of one cut off ended: %s, of another: %s", n.Get("message"), whole.Get("message"))
+	}
 	human := Normalize(decode(t, `{"sender":"human","content":[]}`))
 	if human.String() != `{"type": "user", "uuid": null, "parentUuid": null, "timestamp": null, "message": {"role": "user", "content": []}}` {
 		t.Errorf("a human's message: %s", human)

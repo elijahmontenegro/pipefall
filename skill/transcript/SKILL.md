@@ -9,8 +9,8 @@ Claude Code writes every session as a log of JSON records under
 `~/.claude/projects/`. `transcript` renders one as a transcript a person or an
 agent can read: what was asked, what was said, what was done and what failed, in
 order. It is the renderer pipefall itself uses for a charge's handover and for the
-restore it puts back after a session compacts, so a transcript made here reads the
-same as those.
+restore it puts back after a session or a subagent is compacted, so a transcript made
+here reads the same as those.
 
 Run it through pipefall's installed program. The commands below are written for
 Bash; in PowerShell, start each with `& `.
@@ -50,8 +50,8 @@ To find one:
 Two files, by default into `~/Documents`, named for the session's title and the
 start of its id:
 
-- **the transcript**, `<title>_<id>_transcript.md`: a preamble on how to read it,
-  a header for each session, then the session itself;
+- **the transcript**, `<title>_<id>_transcript.md`: a preamble on what it is and how
+  to read it, a header for each session, then the session itself;
 - **the whole record**, `<title>_<id>_transcript_all.md`: every stretch word for
   word, no summary standing in, the place to search for anything the transcript
   leaves out.
@@ -67,17 +67,19 @@ did is said on stderr: what it left out or cut, and where it wrote.
 A long session compacts many times. The default keeps the last stretch, since the
 last compaction, word for word, then the stretches before it, whole, newest first,
 as many as bring the transcript to around 2,000 lines. For an agent of a charge,
-everything its agents finished since one of them last took over is kept first, word
-for word: more than one agent's work when several ran side by side. In front come
-the session's own compaction summaries of what is older, oldest first, under
-`### N of M`: what the session itself wrote down as it went. Each session has a
-header: its title, project and branch, id, how many summaries stand in, when, the
-tools used and the files changed.
+everything its agents finished since one of them last started or was compacted is
+kept first, word for word: more than one agent's work when several ran side by
+side. In front come the session's own compaction summaries of what is older,
+oldest first, under `### N of M`: what the session itself wrote down as it went.
+Each session has a header: its title, project and branch, id, how many summaries
+stand in, when, the tools used and the files changed.
 
 Calls are one line each. A call that failed shows its output; the last few calls
 show what they returned. Calls the assistant reported on afterwards are left out:
-its words say what they found. The transcript ends on the last thing the log
-records, with nothing added after it: whoever reads it picks up there.
+its words say what they found. A last step that was cut off has no report yet, so
+there each command keeps a line with the description it was given. The transcript
+ends on the last thing the log records, with nothing added after it: whoever reads
+it picks up there.
 
 ## Modes
 
@@ -108,6 +110,6 @@ records, with nothing added after it: whoever reads it picks up there.
 
 ## Reading one
 
-Each transcript's preamble says how to read it: what a mark means, where the
-whole record is, and how to render more. Why it renders as it does, and what it
+Each transcript's preamble says whose record it is, where the whole record is and how
+to render more, and what the marks in it mean. Why it renders as it does, and what it
 leaves out on purpose: `docs/transcript.md`, in this skill's folder.

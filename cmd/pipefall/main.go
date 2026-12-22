@@ -1,13 +1,14 @@
 // Command pipefall keeps Claude Code work going when a context window fills:
-// each new agent of a charge starts with its handover, and a compacted session
-// gets its restore.
+// each new agent of a charge starts with its handover, and a session or an agent
+// that was compacted gets its restore.
 //
 //	pipefall handover --part K --parts N   the SubagentStart hook: one part of a handover
-//	pipefall restore prepare               the PreCompact hook: render the session's record
+//	pipefall restore prepare               the PreCompact hook: render the record to put back
 //	pipefall restore --part K --parts N    the SessionStart hook after a compaction: one part of it
 //	pipefall next CHARGE                   what a charge's next agent will be given
-//	pipefall check [ID]                    whether an agent's handover, or a session's last
-//	                                       restore, went in as it should (the newest, with none)
+//	pipefall check [ID]                    whether an agent's handover, or its or a session's
+//	                                       last restore, went in as it should (the newest
+//	                                       agent's, with no ID)
 //	pipefall transcript [SESSION ...]      render a session as a readable document
 //	pipefall upkeep                        the SessionStart hook at a session's start
 //	pipefall install [--exact]             install pipefall's own copy, from this binary

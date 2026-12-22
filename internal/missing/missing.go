@@ -282,6 +282,9 @@ func Line(found []Found) string {
 		what := "the handover to agent " + f.Name
 		if f.Kind == logs.RestoreKind {
 			what = "the restore of session " + f.Name
+			if claude.IsAgent(f.Log) {
+				what = "the restore of agent " + f.Name
+			}
 		}
 		switch {
 		case len(f.Missing) > 0 && len(f.Missing) == f.Total:

@@ -76,7 +76,8 @@ func execute(lineage charge.Lineage, argv []string, stdout, stderr io.Writer, w 
 		return 2
 	}
 	if len(lineage.Ended) > 0 {
-		return renderDocument(&a, sourcesOf(lineage, ""), stdout, stderr, w)
+		list, to := sourcesOf(lineage, "")
+		return renderDocument(&a, list, to, stdout, stderr, w)
 	}
 	// -l and --tags look in every project unless one is named.
 	every := a.AllProjects || a.Project == ""
@@ -95,7 +96,8 @@ func execute(lineage charge.Lineage, argv []string, stdout, stderr io.Writer, w 
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	return renderDocument(&a, sources(paths), stdout, stderr, w)
+	list, to := sources(paths)
+	return renderDocument(&a, list, to, stdout, stderr, w)
 }
 
 // head is how many of n things a limit keeps: the first limit, or with a

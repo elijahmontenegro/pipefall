@@ -217,7 +217,8 @@ func TestTheRendererIsPipefallsOwn(t *testing.T) {
 
 // TestATranscriptIsNamedForAllItRenders: a transcript is used again until any log
 // of its lineage has grown, not only the newest, until an agent is added to it,
-// until pipefall itself changes, or the join it cuts for.
+// until pipefall itself changes, or the join it cuts for. What the last agent of it
+// was given back when it compacted is another one, though of the same logs.
 func TestATranscriptIsNamedForAllItRenders(t *testing.T) {
 	p := fixture.New(t, 0)
 	p.Setenv()
@@ -232,6 +233,9 @@ func TestATranscriptIsNamedForAllItRenders(t *testing.T) {
 	grown := whole(t, older, old)
 	grown.Ended[0].Size += 10
 	names["the older log grown"] = Stem(grown, parts.Count)
+	own := whole(t, older, old)
+	own.Own = true
+	names["for the last of them"] = Stem(own, parts.Count)
 	mine := build
 	t.Cleanup(func() { build = mine })
 	build = func() []byte { return []byte("another build") }

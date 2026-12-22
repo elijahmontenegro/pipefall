@@ -22,9 +22,9 @@ pipefall transcript 7c0ffee0 2b1d4c9a -n planting --cap 1500
 With no session named, it writes out the newest session of the project you're
 in. It writes two files into `~/Documents`, named after the session's title:
 
-- **the transcript:** a short note on how to read it, a header for each session,
-  the summaries Claude Code wrote at each compaction (covering the older work),
-  then the newest work word for word, about 2,000 lines in all;
+- **the transcript:** a short note on what it is and how to read it, a header for
+  each session, the summaries Claude Code wrote at each compaction (covering the
+  older work), then the newest work word for word, about 2,000 lines in all;
 - **the whole record:** every part of every session word for word, with no
   summaries in place of anything, for whatever the transcript left out.
 
@@ -65,7 +65,7 @@ The start of a transcript and the end of its last session, made up and cut short
 ```text
 # Context for continuing this work
 
-This is the verbatim record of the session you are picking up. …
+This is the verbatim record of the sessions you are picking up. …
 
 **The whole record is at `~/Documents/orchard_7c0ffee0_transcript_all.md`** …
 
@@ -87,9 +87,9 @@ The person asked for a plan of the orchard: five rows, pears on the north side �
 
 A transcript is usually read by someone carrying on the work. That might be the
 next agent of a charge, which pipefall starts with the latest work of the agents
-before it. It might be a session that just compacted, which pipefall
-gives its own transcript back. Or it might be a person who wants to know what
-happened. They all need the same things:
+before it. It might be a session or a subagent that was just compacted, which
+pipefall gives its own transcript back. Or it might be a person who wants to know
+what happened. They all need the same things:
 
 - **what people and agents actually said,** not someone's account of it. What
   was tried, found, decided and turned down only comes forward as it was said;
@@ -103,12 +103,34 @@ happened. They all need the same things:
 So the words are kept whole, and what takes reading but adds nothing is cut.
 Each time something is cut, the transcript says so and where to find it.
 
+## The note at the start
+
+Every transcript opens with a note to its reader. It says three things.
+
+**What the record is.** That depends on whose work it holds, and on what the reader
+has besides:
+
+| The transcript holds | It's for | The note begins |
+| --- | --- | --- |
+| A session's or a subagent's own work | The session or subagent itself, after a compaction, or whoever has it written out | "This is the verbatim record of the sessions you are picking up. …" |
+| The work of a charge's agents | A new agent of the charge, or whoever has one of its agents written out | "This is the record of your charge: one role, carried by the agents before you and now by you. …" It says that the reader's brief comes after the record, and is the newer of the two |
+| The work of a charge's agents, then the reader's own | An agent of the charge, after a compaction | The same, but it says that the record ends with the reader's own work, and goes on from there |
+
+A reader that was compacted has Claude Code's summary of the same work in front of
+it too, so the note says to trust the record where they differ. A new agent has no
+such summary, and isn't told of one.
+
+**Where the whole record is,** and how to write out more of it.
+
+**What the marks mean,** but only the ones that are in this transcript. One in which
+nothing was compacted says nothing about compactions.
+
 ## Sessions
 
-A log is one Claude Code session, saved as a file. A long session compacts many
-times: each time, Claude Code replaces the conversation so far with a summary and
-carries on in the same file. Each compaction is a boundary, and the pieces
-between boundaries, where any work was done in them, are what the transcript
+A log is one Claude Code session, or one subagent, saved as a file. A long one
+compacts many times: each time, Claude Code replaces the conversation so far with a
+summary and carries on in the same file. Each compaction is a boundary, and the
+pieces between boundaries, where any work was done in them, are what the transcript
 counts as sessions.
 
 - **By default, the size decides how many go in.** The newest work goes in first,
@@ -120,11 +142,12 @@ counts as sessions.
   from the end the same way.
 - **An agent of a charge comes with the agents before it.** The log before an
   agent's is that of the charge's agent that ended just before it, and so on back,
-  whichever session started them. The newest work is then everything the charge's
-  agents finished since one of them last took over. That's this agent's own work
-  when they ran one after another, and the work of all of them when several ran
-  side by side. One that was still running when this one ended is left out. So the
-  transcript of an agent is what the next agent of its charge was given.
+  whichever session or workflow started them. The newest work is then everything the
+  charge's agents finished since one of them last started or was compacted. That's
+  this agent's own work when they ran one after another, and the work of all of them
+  when several ran side by side. One that was still running when this one ended is
+  left out. So the transcript of an agent is what the next agent of its charge was
+  given.
 - **`--since-gap [DAYS]`** treats a long silence as a boundary too. It's off
   unless you ask for it: a silence might end a piece of work or just pause it,
   and the log doesn't say which.
@@ -145,6 +168,10 @@ nothing, unless you named it: then it gives its summaries.
   previous summary plus the work since. Where a later summary repeats a line word
   for word, the line is printed only in the later one. So an older summary can
   look short: it holds only what the later ones stopped mentioning.
+- **Where a log stops right after a compaction,** the summary of that one comes at
+  the end, because it's the last account of what was going on. A session or a
+  subagent that gets its own record back doesn't need it there: Claude Code has just
+  given it that summary.
 - **`--rungs N`** keeps only the newest N. The newest few carry every standing
   instruction, since those get restated in nearly every summary. What only an old
   summary mentions is usually short-lived working detail.
@@ -192,6 +219,11 @@ numbers to point to.
 - **A call Claude talked about afterwards is left out** by default. What Claude
   said about it covers what it found, more briefly than the call's output. The
   session's header still counts every call.
+- **A step that was cut off** has no report to stand in for its calls: the context
+  filled, say, or someone stopped it. So in the transcript's last session, each
+  command since the last report keeps one line, `Bash(…)` and the description
+  Claude gave it, in its place among the words. A call without a description is left
+  out as usual.
 - **Reading, searching or listing files** is left out, along with what it
   returned. It's how an answer was found, not what's now known, and the files can
   be read again.
@@ -199,9 +231,13 @@ numbers to point to.
   last 10 exchanges keep their commands in full: an old command run again would
   answer about a repository that has since moved on. `--full-commands` keeps them
   all.
-- **A message to another agent,** and the agent's report back, are printed as
-  what was said, under the call that sent it. A background task finishing, and an
-  image a call opened, are shown as results of their calls, never as a prompt.
+- **A message to another agent,** an agent's report back, and its answer to a
+  workflow that started it are printed as what was said. A background task
+  finishing, and an image a call opened, are shown as results of their calls, never
+  as a prompt.
+- **What you had told the session before it started a subagent** isn't said to the
+  subagent. Claude Code copies it into the subagent's log as background, and it's
+  left out, like any reminder.
 - **A repeating check from a loop** is shown once.
 - **Claude's thinking** is printed only at points where Claude wrote nothing
   else. In newer sessions Claude often works through tool calls without writing
@@ -224,8 +260,9 @@ numbers to point to.
   place names the sessions it held, says which of them are in this transcript,
   and says how to write out the rest. If a log it names is gone, the handover is
   kept whole, since it's the only account of that session left.
-- **A restore** is a session's own transcript, which pipefall put back after the
-  session compacted. One line in its place says how many parts and lines went in,
+- **A restore** is what pipefall put back after a compaction: a session's or a
+  subagent's own transcript, after the work of its charge's other agents where it's
+  one of a charge. One line in its place says how many parts and lines went in,
   or that it was late or couldn't be made. It's never written out again, so
   restores never end up inside each other. It isn't a link to another session,
   and the rules for pastes below never apply to it.
@@ -263,5 +300,5 @@ The code that makes transcripts is part of pipefall's program and uses only Go's
 standard library: nothing else is installed or run. A handover or a restore is
 written out once, by a separate run of pipefall, while the hook's parts wait for it.
 If it takes too long, the parts stop waiting, and that run still finishes. A restore
-reads the session's log only as far as it went when the compaction began, even
-though Claude Code keeps writing to it.
+reads the log only as far as it went when the compaction began, even though Claude
+Code keeps writing to it.

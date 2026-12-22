@@ -46,19 +46,7 @@ func TestAProjectKeyIsClaudeCodesOwn(t *testing.T) {
 	}
 }
 
-func TestSessionLogAndStem(t *testing.T) {
-	folder := filepath.Join(t.TempDir(), "projects", "key")
-	agent := filepath.Join(folder, "session-1", "subagents", "agent-a1.jsonl")
-	if got := SessionLog(agent); got != filepath.Join(folder, "session-1.jsonl") {
-		t.Errorf("SessionLog of an agent's log: %q", got)
-	}
-	main := filepath.Join(folder, "session-1.jsonl")
-	if got := SessionLog(main); got != main {
-		t.Errorf("SessionLog of a session's log: %q", got)
-	}
-	if got := ProjectFolder(agent); got != folder {
-		t.Errorf("ProjectFolder: %q", got)
-	}
+func TestStem(t *testing.T) {
 	for in, want := range map[string]string{"agent-x.jsonl": "agent-x", "a.b.c": "a.b", ".hidden": ".hidden", "end.": "end.", "plain": "plain"} {
 		if got := Stem(in); got != want {
 			t.Errorf("Stem(%q) = %q, want %q", in, got, want)

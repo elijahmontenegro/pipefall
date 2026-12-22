@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/elijahmontenegro/pipefall/internal/targs"
+	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
 
 // examples are a document's command lines in code blocks that run
@@ -86,6 +87,23 @@ func TestEveryOptionIsDocumented(t *testing.T) {
 	}
 	if !strings.Contains(string(readme), "(docs/transcript.md)") {
 		t.Error("the README doesn't link the page on transcripts")
+	}
+}
+
+// TestTheREADMEQuotesWhatANewAgentIsTold: word for word.
+func TestTheREADMEQuotesWhatANewAgentIsTold(t *testing.T) {
+	data, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var quoted []string
+	for line := range strings.Lines(string(data)) {
+		if words, ok := strings.CutPrefix(line, "> "); ok {
+			quoted = append(quoted, strings.Fields(words)...)
+		}
+	}
+	if got, want := strings.Join(quoted, " "), strings.Join(strings.Fields(transcript.ToANewAgent), " "); got != want {
+		t.Errorf("the README quotes\n%s\nwhere a new agent is told\n%s", got, want)
 	}
 }
 

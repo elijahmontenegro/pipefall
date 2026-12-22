@@ -245,10 +245,14 @@ func (r *renderer) locate(id string) (string, bool) { return logs.Named(r.path, 
 // record it is, and whether the record was one. A background task's notice
 // is not one, nor a message also written as an ordinary one; of a queue
 // entry holding several, only the lines no ordinary message holds are
-// left. A report from another agent is marked as one.
+// left. A report from another agent is marked as one. What the person had told the
+// session that started an agent, which Claude Code copies into the agent's log, was
+// said to that session: the agent is given it as a reminder, and like any reminder
+// it is left out.
 func (r *renderer) queued(d ordered.Value) (ordered.Value, bool) {
 	a := d.Get("attachment")
-	if d.Get("type").Str() != "attachment" || a.Kind != ordered.Object || a.Get("type").Str() != "queued_command" || a.Get("prompt").Kind != ordered.String {
+	if d.Get("type").Str() != "attachment" || a.Kind != ordered.Object || a.Get("type").Str() != "queued_command" || a.Get("prompt").Kind != ordered.String ||
+		truthy(a.Get("forwardedIntent")) {
 		return d, false
 	}
 	s := text.TrimSpace(a.Get("prompt").Text)
@@ -307,14 +311,15 @@ func (t *texts) add(s string) {
 }
 
 // addUser takes in what a record says when it is a user's message, trimmed, to
-// know a queued copy when it recurs. What a hook put in is no user's.
+// know a queued copy when it recurs. What a hook put in is no user's, nor is a
+// compaction's summary.
 func (t *texts) addUser(d ordered.Value) {
 	if d.Get("type").Str() != "user" || truthy(d.Get("hookContext")) {
 		return
 	}
 	for _, b := range blocksOf(d.Get("message").Get("content")) {
 		if b.Kind == ordered.Object && b.Get("type").Str() == "text" {
-			if s := text.TrimSpace(b.Get("text").Str()); s != "" {
+			if s := text.TrimSpace(b.Get("text").Str()); s != "" && !logs.IsCompactionSummary(s) {
 				t.add(s)
 			}
 		}

@@ -3,7 +3,7 @@ package parts
 import "time"
 
 // The times of an event's parts are one set, the same when an agent starts and
-// when a session compacted. Claude Code starts the parts all at once, and the
+// when a session or an agent has compacted. Claude Code starts the parts all at once, and the
 // agent or the session waits until the last has ended. A part
 //
 //  1. waits for the transcript, until Deadline at most;

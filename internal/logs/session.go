@@ -96,11 +96,12 @@ func (s *Session) Add(d ordered.Value) {
 	s.Turns++
 	if t == "user" {
 		content := d.Get("message").Get("content")
-		if IsCompactionSummary(strings.Join(texts(content), "\n")) {
+		summary := IsCompactionSummary(strings.Join(texts(content), "\n"))
+		if summary {
 			s.Compactions++
 		}
-		// What a hook put in is no one's prompt.
-		if s.Prompt == "" && !Truthy(d.Get("hookContext")) {
+		// A summary, or what a hook put in, is no one's prompt.
+		if s.Prompt == "" && !summary && !Truthy(d.Get("hookContext")) {
 			s.Prompt = firstWords(content)
 		}
 	}

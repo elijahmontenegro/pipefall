@@ -1,7 +1,8 @@
 // Package check says whether what pipefall put into a conversation went in as it
-// should: an agent's handover, as it started, or a session's last restore. The id
-// says which, an agent's or a session's; with none, it is the newest agent of a
-// charge to start in the project, or, with --restore, the session restored last.
+// should: an agent's handover, as it started, and an agent's or a session's last
+// restore, after it compacted. The id says which conversation; with none, it is the
+// newest agent of a charge to start in the project, or, with --restore, the one
+// restored last.
 //
 // It reads the conversation's own log, where Claude Code records what its hooks
 // printed (logs.Hooks), and what pipefall keeps, this version's and those
@@ -14,9 +15,9 @@
 //     errors.log.
 //
 // Of an agent it says more, once it has replied: which of the charge's agents its
-// handover holds, whose work was left out of it to fit the parts, or, when none
-// went in, whether one was due; the model it runs on; and its memory, every line
-// of its index among what it was given.
+// handover or its restore holds, whose work was left out of it to fit the parts, or,
+// when no handover went in, whether one was due; the model it runs on; and its
+// memory, every line of its index among what it was given.
 //
 // Claude Code records a hook's output only when it printed something, so the
 // check never counts on a record of a hook that printed nothing: whether a
@@ -55,10 +56,11 @@ import (
 const usage = `usage: pipefall check [ID] [--restore] [--show] [--project DIR] [--data DIR] [--wait SECONDS]
 
 Did what pipefall put in go in as it should? ID is an agent's, for the handover it
-started with, or a session's, for the last restore after it compacted. With no ID,
-it is the newest agent of a charge to start in the project.
+started with and the last restore after it compacted, or a session's, for its last
+restore. With no ID, it is the newest agent of a charge to start in the project.
 
-  --restore        with no ID, the session pipefall restored last in the project
+  --restore        with no ID, the session or agent pipefall restored last in the
+                   project
   --project DIR    the project's folder (default: this one)
   --data DIR       the state folder to use (default: pipefall's)
   --wait SECONDS   how long to wait for an agent's first reply (default: 300)
@@ -112,13 +114,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	c.sessions = claude.SessionsFolder(c.project)
 	c.place = own.Place(a.Options["data"], c.sessions)
 	restore, id := named || a.Flags["restore"], first(ids)
+	log := func() string { return filepath.Join(c.sessions, id+".jsonl") }
 	switch {
 	case id == "" && restore:
 		if id = c.lastRestored(); id == "" {
-			fmt.Fprintf(stderr, "pipefall has restored no session in %s yet: name one\n", c.project)
+			fmt.Fprintf(stderr, "pipefall has restored nothing in %s yet: name a session or an agent\n", c.project)
 			return 1
 		}
-		fmt.Fprintf(stdout, "the session pipefall restored last here: %s\n", id)
+		what := "agent"
+		if claude.Exists(log()) {
+			what = "session"
+		}
+		fmt.Fprintf(stdout, "the %s pipefall restored last here: %s\n", what, id)
 	case id == "":
 		if id = newestStart(c.sessions, c.project); id == "" {
 			fmt.Fprintf(stderr, "no agent of a charge has started in %s yet\n", c.project)
@@ -126,16 +133,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "the newest agent of a charge to start here: %s\n", id)
 	}
-	if log := filepath.Join(c.sessions, id+".jsonl"); claude.Exists(log) {
-		return c.session(id, log)
-	} else if restore {
+	if claude.Exists(log()) {
+		return c.session(id, log())
+	}
+	agent := strings.TrimPrefix(id, "agent-")
+	if restore && claude.AgentLog(c.sessions, agent) == "" {
 		fmt.Fprintf(stderr, "no log of session %s in %s\n", id, c.sessions)
 		return 1
 	}
-	return c.agent(strings.TrimPrefix(id, "agent-"))
+	return c.agent(agent)
 }
 
-// agent checks an agent's start.
+// agent checks an agent's start, and, once it has compacted, its last restore.
 func (c checker) agent(id string) int {
 	stdout := c.stdout
 	log := firstReply(c.sessions, id, c.wait)
@@ -143,7 +152,7 @@ func (c checker) agent(id string) int {
 		fmt.Fprintf(c.stderr, "no session %s in %s, and no reply from an agent %s after %.0fs\n", id, c.project, id, c.wait.Seconds())
 		return 1
 	}
-	agentType, _ := claude.AgentType(claude.MetaFile(log))
+	agentType := claude.AgentType(log)
 	if agentType == "" {
 		agentType = "?"
 	}
@@ -165,22 +174,26 @@ func (c checker) agent(id string) int {
 	given := attachments(records)
 	started := began(log)
 
-	if in, ok := insertion(raw, logs.HandoverKind); !ok {
+	found, err := scanRestore(log)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "pipefall check: %v\n", err)
+		return 1
+	}
+	if in, ok := insertion(raw, logs.HandoverKind); ok {
+		c.holds(in, id)
+		c.report("handover", in, id, log)
+	} else if ch != nil || found.compactions == 0 {
 		line := "handover: NONE was inserted"
 		if ch != nil {
 			line += due(charge.LineageOf(c.sessions, agentType, id, started))
 		}
 		fmt.Fprintln(stdout, line)
-	} else {
-		if held := logs.SessionIDs(in.Text()); !c.show && len(held) > 0 {
-			fmt.Fprintf(stdout, "agents handed on: %d, the newest last: %s\n", len(held), strings.Join(held, ", "))
-			for line := range strings.Lines(in.Text()) {
-				if strings.HasPrefix(line, render.LeftOut) {
-					fmt.Fprintf(stdout, "  %s\n", strings.TrimSpace(line))
-				}
-			}
+	}
+	if found.compactions > 0 || found.restored {
+		if !c.show {
+			fmt.Fprintf(stdout, "compactions in its log: %d\n", found.compactions)
 		}
-		c.report("handover", in, id, log)
+		c.restore(found, id, log)
 	}
 	if c.show {
 		return 0
@@ -225,6 +238,21 @@ func (c checker) agent(id string) int {
 	return 0
 }
 
+// holds names the agents of a charge whose work went into the conversation id, and
+// what was left out of it to fit the parts.
+func (c checker) holds(in logs.Insertion, id string) {
+	held := slices.DeleteFunc(logs.SessionIDs(in.Text()), func(s string) bool { return s == id || s == "agent-"+id })
+	if c.show || len(held) == 0 {
+		return
+	}
+	fmt.Fprintf(c.stdout, "agents handed on: %d, the newest last: %s\n", len(held), strings.Join(held, ", "))
+	for line := range strings.Lines(in.Text()) {
+		if strings.HasPrefix(line, render.LeftOut) {
+			fmt.Fprintf(c.stdout, "  %s\n", strings.TrimSpace(line))
+		}
+	}
+}
+
 // due says, of an agent that was given no handover, whether one was due: what
 // of its charge had ended when it started.
 func due(lineage charge.Lineage) string {
@@ -256,41 +284,22 @@ func firstReply(projectFolder, id string, wait time.Duration) string {
 }
 
 // newestStart is the id of the newest agent of a charge to start in the
-// project, or "". An agent's type is its meta file's, or, where that file can't
-// be read, the one its log's SubagentStart hook names.
+// project, or "".
 func newestStart(projectFolder, project string) string {
-	isCharge := map[string]bool{}
+	isCharge := map[string]bool{"": false}
 	newest, newestTime := "", time.Time{}
-	sessions, _ := os.ReadDir(projectFolder)
-	for _, session := range sessions {
-		folder := filepath.Join(projectFolder, session.Name(), "subagents")
-		entries, err := os.ReadDir(folder)
-		if err != nil {
+	for _, log := range claude.AgentLogs(projectFolder) {
+		agentType := claude.AgentType(log)
+		takes, known := isCharge[agentType]
+		if !known {
+			takes = charge.Find(agentType, project) != nil
+			isCharge[agentType] = takes
+		}
+		if !takes {
 			continue
 		}
-		for _, entry := range entries {
-			if !claude.MatchName(entry.Name(), "agent-", ".jsonl") {
-				continue
-			}
-			log := filepath.Join(folder, entry.Name())
-			agentType, readable := claude.AgentType(claude.MetaFile(log))
-			if !readable {
-				agentType = claude.HookType(log)
-			}
-			if agentType == "" {
-				continue
-			}
-			takes, known := isCharge[agentType]
-			if !known {
-				takes = charge.Find(agentType, project) != nil
-				isCharge[agentType] = takes
-			}
-			if !takes {
-				continue
-			}
-			if at := began(log); newest == "" || at.After(newestTime) {
-				newest, newestTime = strings.TrimPrefix(claude.Stem(log), "agent-"), at
-			}
+		if at := began(log); newest == "" || at.After(newestTime) {
+			newest, newestTime = strings.TrimPrefix(claude.Stem(log), "agent-"), at
 		}
 	}
 	return newest
@@ -517,9 +526,9 @@ func (c checker) transcripts(id string) []string {
 	return paths
 }
 
-// lastRestored is the session pipefall restored last in the project, by its
-// records of the compactions, or "". Up to 0.5 they were in a folder of their own,
-// and named the session so.
+// lastRestored is the session or the agent that pipefall restored last in the
+// project, by its records of the compactions, or "". Up to 0.5 they were in a folder
+// of their own, and named the session so.
 func (c checker) lastRestored() string {
 	newest, newestTime := "", time.Time{}
 	for _, folder := range []string{c.place, filepath.Join(c.place, "restore")} {

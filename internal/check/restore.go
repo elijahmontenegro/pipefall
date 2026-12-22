@@ -25,14 +25,7 @@ func (c checker) session(id, log string) int {
 	if !c.show {
 		fmt.Fprintf(c.stdout, "session %s: compactions in its log: %d\n", id, found.compactions)
 	}
-	if found.restored {
-		if !c.show {
-			fmt.Fprintf(c.stdout, "restore inserted at %s\n", found.at)
-		}
-		c.report("restore", found.in, id, log)
-	} else {
-		fmt.Fprintln(c.stdout, "restore: NONE was inserted")
-	}
+	c.restore(found, id, log)
 	if c.show {
 		return 0
 	}
@@ -44,7 +37,20 @@ func (c checker) session(id, log string) int {
 	return 0
 }
 
-// restoreFound is what a session's log says of its newest restore.
+// restore says how the newest restore of the conversation id went in.
+func (c checker) restore(found restoreFound, id, log string) {
+	if !found.restored {
+		fmt.Fprintln(c.stdout, "restore: NONE was inserted")
+		return
+	}
+	if !c.show {
+		fmt.Fprintf(c.stdout, "restore inserted at %s\n", found.at)
+	}
+	c.holds(found.in, id)
+	c.report("restore", found.in, id, log)
+}
+
+// restoreFound is what a session's or an agent's log says of its newest restore.
 type restoreFound struct {
 	in          logs.Insertion // the restore, as its hooks' records say
 	restored    bool
@@ -54,14 +60,13 @@ type restoreFound struct {
 }
 
 var (
-	boundaryMark = []byte(`"subtype":"compact_boundary"`)
-	failureMark  = []byte(`"hook_non_blocking_error"`)
-	contextMark  = []byte(`"hook_additional_context"`)
-	successMark  = []byte(`"hook_success"`)
-	replyMark    = []byte(`"type":"assistant"`)
+	failureMark = []byte(`"hook_non_blocking_error"`)
+	contextMark = []byte(`"hook_additional_context"`)
+	successMark = []byte(`"hook_success"`)
+	replyMark   = []byte(`"type":"assistant"`)
 )
 
-// scanRestore reads a session's log for its newest restore, and for the hook
+// scanRestore reads a log for its newest restore, and for the hook
 // failures recorded between the compaction before it and the reply after it.
 // Claude Code records a compaction's SessionStart hooks after the compaction
 // itself, so they lie in that stretch. With no restore, the stretch is the one
@@ -89,7 +94,7 @@ func scanRestore(log string) (restoreFound, error) {
 		at := read
 		read += int64(len(line))
 		switch {
-		case bytes.Contains(line, boundaryMark):
+		case logs.IsBoundary(line):
 			var r struct {
 				Subtype string `json:"subtype"`
 			}

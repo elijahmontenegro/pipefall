@@ -1,10 +1,13 @@
 package logs
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/elijahmontenegro/pipefall/internal/claude"
 )
 
 // Named is the log of the session id names, as a transcript names one on a
@@ -12,8 +15,8 @@ import (
 // project, among the sessions and the agents each of them started, then in
 // every project (Resolve). Agents of one charge are often started by
 // different sessions, a `claude -p` each or a session started again, and
-// each session keeps its agents' logs in its own subagents folder, so the
-// log beside from is not enough. An id holding a path separator is a path.
+// each session keeps its agents' logs in a folder of its own, so the log
+// beside from is not enough. An id holding a path separator is a path.
 func Named(from, id string) (string, bool) {
 	if id == "" || id == "." {
 		return "", false
@@ -22,34 +25,21 @@ func Named(from, id string) (string, bool) {
 		if p := filepath.Join(filepath.Dir(from), id+".jsonl"); isFile(p) {
 			return p, true
 		}
-		if p, ok := inProject(ProjectOf(from), id); ok {
+		if p, ok := inProject(claude.ProjectFolder(from), id); ok {
 			return p, true
 		}
 	}
 	return Resolve(id, "", true)
 }
 
-// ProjectOf is the project folder a log is in: a session's log is in it, an
-// agent's in <project>/<session>/subagents.
-func ProjectOf(path string) string {
-	dir := filepath.Dir(path)
-	if filepath.Base(dir) == "subagents" {
-		return filepath.Dir(filepath.Dir(dir))
-	}
-	return dir
-}
-
-// inProject is the log named id in the project folder dir: a session's at
-// its top, or an agent's in a session's subagents folder.
+// inProject is the log named id in the project folder dir: a session's, or that
+// of an agent any of its sessions started.
 func inProject(dir, id string) (string, bool) {
 	if p := filepath.Join(dir, id+".jsonl"); isFile(p) {
 		return p, true
 	}
-	for _, name := range listDir(dir) {
-		if strings.HasSuffix(strings.ToLower(name), ".jsonl") {
-			continue
-		}
-		if p := filepath.Join(dir, name, "subagents", id+".jsonl"); isFile(p) {
+	if agent, ok := strings.CutPrefix(id, "agent-"); ok {
+		if p := claude.AgentLog(dir, agent); p != "" {
 			return p, true
 		}
 	}
@@ -67,32 +57,22 @@ func agentLog(dirs []string, key string) (string, bool) {
 	}
 	var found []Log
 	for _, dir := range dirs {
-		for _, name := range listDir(dir) {
-			if sub := filepath.Join(dir, name, "subagents"); !strings.HasSuffix(strings.ToLower(name), ".jsonl") && isDir(sub) {
-				found = append(found, listLogs(sub)...)
+		for _, path := range claude.AgentLogs(dir) {
+			stem := strings.ToLower(claude.Stem(path))
+			if stem == key {
+				return path, true // on a system that tells cases apart
+			}
+			if strings.HasPrefix(stem, key) {
+				if st, err := os.Stat(path); err == nil {
+					found = append(found, Log{Path: path, mtime: seconds(st)})
+				}
 			}
 		}
 	}
-	slices.SortStableFunc(found, func(a, b Log) int {
-		switch {
-		case a.mtime > b.mtime:
-			return -1
-		case a.mtime < b.mtime:
-			return 1
-		}
-		return 0
-	})
-	for _, want := range []func(string) bool{
-		func(stem string) bool { return stem == key },
-		func(stem string) bool { return strings.HasPrefix(stem, key) },
-	} {
-		for _, l := range found {
-			if want(strings.ToLower(l.Stem())) {
-				return l.Path, true
-			}
-		}
+	if len(found) == 0 {
+		return "", false
 	}
-	return "", false
+	return slices.MaxFunc(found, func(a, b Log) int { return cmp.Compare(a.mtime, b.mtime) }).Path, true
 }
 
 func isFile(path string) bool {

@@ -105,15 +105,16 @@ func (r *run) take(notice bool) bool {
 // lineage is the work the event's conversation goes on from: where it carries a
 // charge, what the charge's other agents have finished, in the order they ended;
 // then its own, as far as its log had been written, once it holds a reply. So an
-// agent that starts goes on from its charge, and a session from itself. It is
-// found once for an event: an agent of the charge can end meanwhile, and all the
-// parts must cut one transcript.
+// agent that starts goes on from its charge, one that has compacted from its charge
+// and itself, and any other agent or session from itself. It is found once for an
+// event: an agent of the charge can end meanwhile, and all the parts must cut one
+// transcript.
 func (ev Event) lineage() (l charge.Lineage) {
 	if ev.Charge != "" {
 		l = lineageOf(ev.Folder, ev.Charge, ev.Name, time.Time{})
 	}
 	if replied, _ := claude.HasReplied(ev.Log); replied {
-		l.Ended = append(l.Ended, charge.Agent{Upto: logs.Upto{Path: ev.Log, Size: ev.Size}, Began: logs.Began(ev.Log), Ended: ev.Created})
+		l = l.With(logs.Upto{Path: ev.Log, Size: ev.Size}, ev.Created)
 	}
 	return l
 }
@@ -144,10 +145,11 @@ func (r *run) render() (Rendered, error) {
 }
 
 // Stem names one transcript: by the newest log it renders; by every log of the
-// lineage as far as it is taken, the join its parts are cut for, and this build of
-// pipefall, so that it is made again when any of them has changed; and by the parts
-// it is kept within. So what `pipefall next` rendered is what an agent started then
-// is given.
+// lineage as far as it is taken, whether the last is its reader's own, the join its
+// parts are cut for, and this build of pipefall, so that it is made again when any of
+// them has changed; and by the parts it is kept within. So what `pipefall next`
+// rendered is what an agent started then is given, and never what the agent before it
+// was given back.
 func Stem(lineage charge.Lineage, count int) string {
 	h := sha256.New()
 	newest := ""
@@ -155,7 +157,7 @@ func Stem(lineage charge.Lineage, count int) string {
 		fmt.Fprintf(h, "%s\n%d\n", a.Path, a.Size)
 		newest = claude.Stem(a.Path)
 	}
-	fmt.Fprintf(h, "%q\n", sent.Joiner())
+	fmt.Fprintf(h, "%v %q\n", lineage.Own, sent.Joiner())
 	h.Write(build())
 	return fmt.Sprintf("%s-%s-parts%d", newest, hex.EncodeToString(h.Sum(nil)[:8]), count)
 }

@@ -232,3 +232,13 @@ func (v Value) String() string {
 	}
 	return string(b)
 }
+
+// Indented is the value as JSON with each member and element on a line of its
+// own, for a value of many.
+func (v Value) Indented() string {
+	b, err := json.Marshal(v, jsontext.WithIndent("  "))
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}

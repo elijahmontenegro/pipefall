@@ -21,9 +21,12 @@ import (
 
 // hideReported marks reported every call, and every agent's report and
 // task notice, before the assistant's last words: what they established is
-// in the prose that follows. With resuming unset, every one goes. It gives
-// how many calls and how many reports it hid.
-func (r *renderer) hideReported() (calls, reports int) {
+// in the prose that follows. With resuming unset, every one goes. A step that was
+// cut off has no report to cover them, so there the assistant's own words about its
+// calls stay: each call since the last report that was run with a description keeps
+// its line, with only that. It gives how many calls and how many reports it hid,
+// and how many calls it kept so.
+func (r *renderer) hideReported() (calls, reports, kept int) {
 	keepFrom := r.saidAt
 	if !r.opts.Resuming {
 		keepFrom = len(r.out)
@@ -39,6 +42,15 @@ func (r *renderer) hideReported() (calls, reports int) {
 		if i >= keepFrom || i >= len(r.out) {
 			continue
 		}
+		if r.opts.Resuming && i >= r.reportedAt {
+			if line, ok := gist(r.out[i], r.described[i]); ok {
+				if r.opts.GistCommands {
+					r.out[i] = line
+				}
+				kept++
+				continue
+			}
+		}
 		switch {
 		case r.reportsAt[i]:
 			reports++
@@ -47,7 +59,19 @@ func (r *renderer) hideReported() (calls, reports int) {
 		}
 		r.out[i] = reported
 	}
-	return calls, reports
+	return calls, reports, kept
+}
+
+// gist is a call's line with what it was given elided and its description kept; ok
+// is false where the line has none.
+func gist(line, description string) (string, bool) {
+	tail := ") \U00002014 " + description
+	call, ok := strings.CutSuffix(line, tail)
+	open := strings.IndexByte(call, '(')
+	if !ok || description == "" || open < 0 {
+		return line, false
+	}
+	return call[:open+1] + clean.Ellipsis + tail, true
 }
 
 // showTails puts under each of the last calls in flight what it returned,

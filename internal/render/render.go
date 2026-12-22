@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -88,8 +87,12 @@ type Options struct {
 	// unset, the render does that itself and the marks go.
 	LadderMarks bool
 	// Resuming marks the session the document resumes: the last of it. It
-	// alone keeps the calls in flight after the assistant's last words.
+	// alone keeps the calls in flight after the assistant's last words, and the
+	// descriptions of the calls in a step it had not reported on.
 	Resuming bool
+	// Held says that the document's reader holds the summary of the log's newest
+	// compaction: it is their own log, and Claude Code gave it to them.
+	Held bool
 	// KeepBranches keeps what a rewind or a regenerated answer left behind.
 	KeepBranches bool
 	// SinceGap, in days, makes a gap of that length or more a boundary.
@@ -208,11 +211,16 @@ type renderer struct {
 	// last words.
 	turnOpen, afterLookup bool
 	saidAt                int
-	lastTick, prevStamp   string
-	summaries             []summaryAt
-	summaryUID            map[int]string
-	gapCuts               []int
-	quotedCuts            []quotedCut
+	// reportedAt is the first block since the last report: since a turn ended, or
+	// the work was handed back. described are the descriptions that calls were run
+	// with, by their blocks.
+	reportedAt          int
+	described           map[int]string
+	lastTick, prevStamp string
+	summaries           []summaryAt
+	summaryUID          map[int]string
+	gapCuts             []int
+	quotedCuts          []quotedCut
 
 	stats                       Stats
 	ticks, shared, lookups      int
@@ -253,13 +261,13 @@ func Read(path string, o Options) (*Log, error) {
 	r := &renderer{
 		opts: o, path: path, id: id,
 		meta:      logs.Session{Path: path},
-		mixed:     !(filepath.Base(filepath.Dir(path)) == "subagents" && strings.HasPrefix(id, "agent-")),
+		mixed:     !claude.IsAgent(path),
 		export:    logs.IsExport(path),
 		rendering: o.Rendering,
 		toolAt:    map[int]bool{}, reportsAt: map[int]bool{}, callOf: map[int]string{},
 		returned: map[string]ordered.Value{}, tools: map[string]toolInfo{},
 		muted: map[string]bool{}, commands: map[[2]string]bool{}, caller: map[string]string{},
-		claimed: map[string]int{}, summaryUID: map[int]string{},
+		claimed: map[string]int{}, summaryUID: map[int]string{}, described: map[int]string{},
 		worded: map[string]bool{}, sent: &texts{has: map[string]bool{}},
 		saidAt: -1,
 	}
@@ -445,22 +453,26 @@ func (r *renderer) admit(rec logs.Record) (d ordered.Value, synthetic, ok bool) 
 }
 
 // restore stands one line in for a restore: pipefall's insertion, after the
-// session compacted, of its own record up to there. This record holds all of
-// it already, so it is never rendered, and restores never nest. The line
-// leaves the turn as it was: no one said anything.
+// session or the agent compacted, of its own record up to there, with its
+// charge's before it where it carries one. This record holds its own already, so
+// a restore is never rendered, and restores never nest. The line leaves the turn
+// as it was: no one said anything.
 func (r *renderer) restore(rec logs.Record, restored logs.Restore) {
 	if u := rec.Value.Get("uuid"); truthy(u) && r.dropped[asText(u)] {
 		return
 	}
-	r.emit(action+"[inserted by the "+restored.Hook+" hook] "+restoreLine(restored), false, false, false)
+	r.emit(action+"[inserted by the "+restored.Hook+" hook] "+restoreLine(restored, r.mixed), false, false, false)
 }
 
 // restoreLine says what a restore was, or a handover that can't name what it
-// held, without what it held.
-func restoreLine(restored logs.Restore) string {
+// held, without what it held, in a session's log or in an agent's.
+func restoreLine(restored logs.Restore, session bool) string {
 	own, given := "the session's own record up to this compaction", "restored"
-	if restored.Hook == "SubagentStart" {
+	switch {
+	case restored.Hook == "SubagentStart":
 		own, given = "the transcript of the charge's work before this agent", "handed on"
+	case !session:
+		own = "the agent's record up to this compaction"
 	}
 	switch {
 	case restored.Parts > 0:
@@ -726,7 +738,14 @@ func (r *renderer) assistant(d, msg, content ordered.Value, side string, synthet
 			r.toolResult(b)
 		}
 	}
+	if msg.Get("stop_reason").Str() == "end_turn" {
+		r.reported()
+	}
 }
+
+// reported notes that what came so far has its report: the block after it can take
+// the blank entry that the last one left.
+func (r *renderer) reported() { r.reportedAt = len(r.out) - 1 }
 
 // say writes the assistant's words, which open its turn. The words of an
 // API failure are not the assistant's last words.
@@ -776,6 +795,9 @@ func (r *renderer) toolUse(b ordered.Value, side string) {
 		r.stats.Background++
 	}
 	r.tools[id] = toolInfo{known: true, name: name}
+	if logs.HandsBack(tname) {
+		defer r.reported()
+	}
 	if spoken := speech(tname, input); spoken != "" {
 		if r.emit(assistantGlyph+" "+side+spoken, r.turnOpen, false, false) {
 			r.saidAt = r.last()
@@ -798,6 +820,9 @@ func (r *renderer) toolUse(b ordered.Value, side string) {
 			callID = idKey(v)
 		}
 		r.callOf[r.last()] = callID
+		if why := input.Get("description"); why.Kind == ordered.String {
+			r.described[r.last()] = why.Text
+		}
 	}
 	r.turnOpen = true
 }

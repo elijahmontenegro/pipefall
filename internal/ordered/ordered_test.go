@@ -13,6 +13,9 @@ func TestKeysKeepTheirOrder(t *testing.T) {
 	if got, want := v.String(), `{"z": 1, "a": {"y": 2, "b": [3, "x"]}, "m": null}`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
+	if got, want := v.Indented(), "{\n  \"z\": 1,\n  \"a\": {\n    \"y\": 2,\n    \"b\": [\n      3,\n      \"x\"\n    ]\n  },\n  \"m\": null\n}"; got != want {
+		t.Errorf("over several lines: got %s, want %s", got, want)
+	}
 	if !v.Get("a").Has("b") || !v.Has("m") || v.Get("m").Kind != Null || v.Get("gone").Present() {
 		t.Error("Get and Has read the object wrongly")
 	}

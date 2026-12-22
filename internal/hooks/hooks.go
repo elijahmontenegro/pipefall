@@ -7,8 +7,8 @@
 // installs pipefall's program and its entries in the user's settings. Those
 // entries do the work, and fire only where there is work to do: at the start
 // of an agent of a charge, through a SubagentStart matcher that names the
-// charges exactly, and when a session compacts. An agent of any other type
-// starts with no pipefall process at all.
+// charges exactly, and when a session or an agent, of any kind, compacts. An
+// agent of any other type starts with no pipefall process at all.
 //
 // Every entry is in exec form, `command` plus `args`: Claude Code spawns the
 // binary with no shell, on every platform. The plugin names

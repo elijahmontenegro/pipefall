@@ -3,6 +3,7 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,6 +94,16 @@ func TestARestoreIsOneLine(t *testing.T) {
 		if !strings.Contains(out, "And the pears?") || !strings.Contains(out, "Three pears.") {
 			t.Errorf("what came after the restore: %s", out)
 		}
+	}
+}
+
+// TestAnAgentsRestoreIsItsOwn: the line in an agent's log says that the record was the
+// agent's, for the log of the session that started it holds another.
+func TestAnAgentsRestoreIsItsOwn(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	log := write(t, filepath.Join(t.TempDir(), "s1", "subagents", "agent-aaaa1111.jsonl"), restoredSession(true, restoredParts(2)...)...)
+	if out := renderPath(t, log, defaults); !strings.Contains(out, "[inserted by the SessionStart hook] [the agent's record up to this compaction, restored here by pipefall in 2 parts, 7 lines, is not repeated]") {
+		t.Errorf("%s", out)
 	}
 }
 

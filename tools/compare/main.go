@@ -225,8 +225,11 @@ func private(path string) bool {
 func pick(o *options) ([]string, error) {
 	projects := logs.ProjectsRoot()
 	mains, _ := filepath.Glob(filepath.Join(projects, "*", "*.jsonl"))
-	agents, _ := filepath.Glob(filepath.Join(projects, "*", "*", "subagents", "*.jsonl"))
-	var exports []string
+	var agents, exports []string
+	folders, _ := filepath.Glob(filepath.Join(projects, "*"))
+	for _, folder := range folders {
+		agents = append(agents, claude.AgentLogs(folder)...)
+	}
 	for _, l := range logs.FindExports() {
 		exports = append(exports, l.Path)
 	}
@@ -303,7 +306,7 @@ func kind(path string) string {
 	switch {
 	case logs.IsExport(path):
 		return "export"
-	case strings.Contains(filepath.ToSlash(path), "/subagents/"):
+	case claude.IsAgent(path):
 		return "agent log"
 	}
 	return "main log"

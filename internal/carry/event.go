@@ -103,8 +103,13 @@ func (r *run) rendered(ev Event) string {
 }
 func (r *run) ruled(ev Event) string { return filepath.Join(r.place, ev.key()+".verdict.json") }
 
-// create is an event of this run's conversation, as things stand now.
+// create is an event of this run's conversation, as things stand now. An agent's
+// log is looked for where its session's agents have theirs, once for an event: one
+// that starts has none yet, or none that matters.
 func (r *run) create(count int) (Event, error) {
+	if session := claude.SessionLog(r.Log); session != r.Log && r.hook != "SubagentStart" {
+		r.Log = claude.AgentLogOf(session, r.Name)
+	}
 	var b [4]byte
 	rand.Read(b[:])
 	now := time.Now().UTC()
@@ -128,7 +133,7 @@ func (r *run) event() error {
 		ev, compactions, ours, err := r.latest()
 		switch {
 		case ours:
-			r.ev, r.compactions = ev, compactions
+			r.ev, r.compactions, r.Conversation = ev, compactions, ev.Conversation
 			return nil
 		case time.Since(r.started) > parts.Deadline:
 			return fmt.Errorf("no event of %s could be read or recorded in %s: %v", r.Name, parts.Deadline, err)
@@ -155,7 +160,10 @@ func (r *run) latest() (ev Event, compactions int, ours bool, err error) {
 		}
 		return ev, 0, false, nil
 	}
-	compactions, wentOn := logs.Since(r.Log, ev.Size)
+	if ev.Hook != r.hook {
+		return ev, 0, false, nil // an agent's start, and this is its compaction
+	}
+	compactions, wentOn := logs.Since(ev.Log, ev.Size)
 	if v, ok := r.verdictOf(ev); ok && v.Compactions != compactions {
 		return ev, 0, false, nil
 	}

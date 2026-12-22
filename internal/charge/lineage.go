@@ -1,30 +1,29 @@
 package charge
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 )
 
-// The lineage of a charge is the work its next agent goes on from: every
+// The lineage of a charge is the work an agent of it goes on from: every other
 // agent of the charge in the project, whichever session started it, in the
-// order they ended. Agents of one charge may run side by side, so it is taken
-// from their logs' times, never from which agent was handed which.
+// order they ended; and, for an agent that has compacted, its own work after
+// theirs. Agents of one charge may run side by side, so it is taken from their
+// logs' times, never from which agent was handed which.
 //
 // Only work that has ended is in it. An agent still running is left out until
 // it ends, and then goes in whole. It is running only when all three hold:
 //
-//   - its own log shows no end: its last message is no report handed back
-//     (SubagentHandback), no turn ended (end_turn), no API failure (its
+//   - its own log shows no end: its last message hands no work back
+//     (logs.HandsBack), ends no turn (end_turn), and is no API failure (its
 //     context full, a usage limit, a safeguard) and no interruption. An end
 //     after which the agent was messaged again is no end;
-//   - the session that started it has recorded no end for it since;
+//   - the session that started it has recorded no end for it since, nor the run
+//     of the workflow that did;
 //   - that session is still running, as Claude Code lists it.
 //
 // Where any of that is missing or can't be read, the agent has ended: work a
@@ -37,6 +36,10 @@ type Agent struct {
 	logs.Upto
 	// Began is when the agent started, with the work before it in its context.
 	Began time.Time `json:"began"`
+	// Compacted is when it last compacted, and was given the work before it again;
+	// zero where it never did, or where that can't be the last time the lineage
+	// filled a context (fill).
+	Compacted time.Time `json:"compacted,omitzero"`
 	// Ended is the time of the log's last record then: the agent's end, once
 	// it has ended.
 	Ended time.Time `json:"ended"`
@@ -47,32 +50,34 @@ func (a Agent) ID() string { return claude.Stem(a.Path) }
 
 // Session is the id of the session that started the agent, whose folder holds
 // its log.
-func (a Agent) Session() string { return filepath.Base(filepath.Dir(filepath.Dir(a.Path))) }
+func (a Agent) Session() string { return claude.Stem(claude.SessionLog(a.Path)) }
 
-// Lineage is a charge's agents in a project, as they stood at one time. A
-// session, which goes on from its own log alone, is a lineage of one.
+// Lineage is the work a conversation goes on from, as it stood at one time. For an
+// agent of a charge, that is the charge's agents, and once it has compacted, itself
+// after them. A session, or an agent with no charge, goes on from its own log
+// alone.
 type Lineage struct {
 	// Ended are the agents whose work had ended, each with a reply of its own,
 	// in the order they ended, the newest last.
 	Ended []Agent `json:"ended"`
 	// Running are the agents still at work then, left out until they end.
 	Running []Agent `json:"running,omitempty"`
+	// Own says that the last in Ended is the conversation itself, which has
+	// compacted and goes on.
+	Own bool `json:"own,omitempty"`
 }
 
 // Newest is how many of the agents in Ended, the last of them, hold the newest
 // work of the lineage: everything that ended since the lineage last filled a
-// context. That was the last start of an agent that has itself ended: what
-// ended before it, some agent went on from. An agent still running doesn't count:
-// it was handed the work, but no one can go on from it yet. So agents one after
-// another give 1, the agent before; and however many ran side by side, none is
-// passed over, since the first agent to start after its end finds it here.
+// context. That was when an agent that has itself ended last started, or
+// compacted, whichever came last: what ended before it, that agent went on from.
+// The conversation itself counts among them, as what ended before its own last
+// compaction was given to it then. An agent still running doesn't count: it was
+// handed the work, but no one can go on from it yet. So agents one after another
+// give 1, the agent before; and however many ran side by side, none is passed over,
+// since the first to start or compact after its end finds it here.
 func (l Lineage) Newest() int {
-	var filled time.Time
-	for _, a := range l.Ended {
-		if a.Began.After(filled) {
-			filled = a.Began
-		}
-	}
+	filled := l.filled()
 	n := 0
 	for n < len(l.Ended) && !l.Ended[len(l.Ended)-1-n].Ended.Before(filled) {
 		n++
@@ -80,49 +85,59 @@ func (l Lineage) Newest() int {
 	return n
 }
 
+// filled is when an agent in Ended last had its context filled with the work
+// before it.
+func (l Lineage) filled() (at time.Time) {
+	for _, a := range l.Ended {
+		for _, t := range []time.Time{a.Began, a.Compacted} {
+			if t.After(at) {
+				at = t
+			}
+		}
+	}
+	return at
+}
+
+// fill finds when the agents last compacted, where that can be the last time the
+// lineage filled a context: from the one that ended last back, until one ended
+// before that. A charge has more agents every day, and their logs are not read
+// through for it. In a lineage of one nothing rests on it.
+func (l Lineage) fill() Lineage {
+	for i := len(l.Ended) - 1; i >= 0 && len(l.Ended) > 1; i-- {
+		filled := l.filled()
+		if !l.Ended[i].Ended.After(filled) {
+			break
+		}
+		if at := lastCompaction(l.Ended[i].Upto, filled); !at.IsZero() {
+			l.Ended[i].Compacted = at
+		}
+	}
+	return l
+}
+
+// With is the lineage of a conversation that has compacted: its own log after the
+// charge's agents, as far as it had been written at a time.
+func (l Lineage) With(log logs.Upto, at time.Time) Lineage {
+	l.Ended = append(l.Ended, Agent{Upto: log, Began: logs.Began(log.Path), Ended: at})
+	l.Own = true
+	return l.fill()
+}
+
 // LineageOf is the lineage of the charge agentType in a project, given by its
 // folder of sessions, as it stood at a time, or as it stands now when at is
-// zero. startingID is the agent starting, which is never in it; "" when none
-// is.
-func LineageOf(projectFolder, agentType, startingID string, at time.Time) Lineage {
-	type candidate struct{ meta, log string }
-	var candidates []candidate
-	sessions, _ := os.ReadDir(projectFolder)
-	for _, session := range sessions {
-		folder := filepath.Join(projectFolder, session.Name(), "subagents")
-		entries, err := os.ReadDir(folder)
-		if err != nil {
-			continue
+// zero. itself is the agent that goes on from it, which is never in it here (With);
+// "" when none does.
+func LineageOf(projectFolder, agentType, itself string, at time.Time) Lineage {
+	list := claude.AgentLogs(projectFolder)
+	if itself != "" {
+		list = slices.DeleteFunc(list, func(log string) bool { return claude.Stem(log) == "agent-"+itself })
+	}
+	stands := make([]*stand, len(list))
+	claude.AtOnce(len(list), func(i int) {
+		if claude.AgentType(list[i]) == agentType {
+			stands[i] = standOf(list[i], at)
 		}
-		for _, entry := range entries {
-			if !claude.MatchName(entry.Name(), "agent-", ".meta.json") {
-				continue
-			}
-			name := strings.TrimSuffix(entry.Name(), ".meta.json")
-			if startingID == "" || name != "agent-"+startingID {
-				candidates = append(candidates, candidate{filepath.Join(folder, entry.Name()), filepath.Join(folder, name+".jsonl")})
-			}
-		}
-	}
-	// A project can hold hundreds of agents of every type, and an agent's start
-	// waits for this, so several are read at once.
-	stands := make([]*stand, len(candidates))
-	next := make(chan int)
-	var wg sync.WaitGroup
-	for range min(8, len(candidates)) {
-		wg.Go(func() {
-			for i := range next {
-				if c := candidates[i]; OfType(c.meta, c.log, agentType) {
-					stands[i] = standOf(c.log, at)
-				}
-			}
-		})
-	}
-	for i := range candidates {
-		next <- i
-	}
-	close(next)
-	wg.Wait()
+	})
 	var l Lineage
 	for _, s := range stands {
 		switch {
@@ -141,21 +156,17 @@ func LineageOf(projectFolder, agentType, startingID string, at time.Time) Lineag
 	}
 	slices.SortFunc(l.Ended, byEnd)
 	slices.SortFunc(l.Running, byEnd)
-	return l
+	return l.fill()
 }
 
 // Of is the lineage an agent's log ends, as it stood when that agent ended:
 // the work the next agent went on from. It ends with the agent itself, even
 // one still running. ok is false when the log is not an agent's of a charge.
 func Of(log string) (l Lineage, ok bool) {
-	if filepath.Base(filepath.Dir(log)) != "subagents" {
+	if !claude.IsAgent(log) {
 		return Lineage{}, false
 	}
-	agentType, readable := claude.AgentType(claude.MetaFile(log))
-	if !readable {
-		agentType = claude.HookType(log)
-	}
-	folder := filepath.Dir(filepath.Dir(filepath.Dir(log)))
+	agentType, folder := claude.AgentType(log), claude.ProjectFolder(log)
 	if agentType == "" || Find(agentType, claude.ProjectOf(folder, log)) == nil {
 		return Lineage{}, false
 	}
@@ -165,5 +176,5 @@ func Of(log string) (l Lineage, ok bool) {
 	}
 	l = LineageOf(folder, agentType, strings.TrimPrefix(self.ID(), "agent-"), self.Ended)
 	l.Ended = append(l.Ended, self.Agent)
-	return l, true
+	return l.fill(), true
 }

@@ -185,7 +185,7 @@ func TestCheckRestoreCountsTheFailuresAroundIt(t *testing.T) {
 func TestCheckRestoreWithNoSessionTakesTheNewest(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Setenv()
-	if code, _, errs := run(t, "--restore", "--project", p.Project); code != 1 || !strings.Contains(errs, "pipefall has restored no session in ") {
+	if code, _, errs := run(t, "--restore", "--project", p.Project); code != 1 || !strings.Contains(errs, "pipefall has restored nothing in ") {
 		t.Errorf("with no restore: exit %d, %s", code, errs)
 	}
 	log := filepath.Join(p.Folder, session+".jsonl")

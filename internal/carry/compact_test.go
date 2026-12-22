@@ -12,6 +12,7 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/printed"
 )
@@ -313,52 +314,202 @@ func TestPastTheDeadlineTheFirstPartSaysWhereTheTranscriptWillBe(t *testing.T) {
 	}
 }
 
-// TestWhatIsNotForTheRestoreIsLeftAlone: turned off, a session that is not
-// interactive, another start, or an agent that compacted, however the event names
-// it.
+// inside is an event as Claude Code gives it inside an agent: with the agent's id and
+// type, and the log of the session that started it.
+func inside(p *fixture.Project, event []byte, session, id, agentType string) []byte {
+	var e map[string]string
+	json.Unmarshal(event, &e)
+	e["session_id"], e["transcript_path"] = session, filepath.Join(p.Folder, session+".jsonl")
+	e["agent_id"], e["agent_type"] = id, agentType
+	return must(json.Marshal(e))
+}
+
+// TestWhatIsNotForTheRestoreIsLeftAlone: turned off, for a session and for an agent, or
+// another start.
 func TestWhatIsNotForTheRestoreIsLeftAlone(t *testing.T) {
 	for _, c := range []struct {
-		name, entrypoint, source string
-		env                      []string
-		agent                    string
+		name, source, off string
+		agent             bool
 	}{
-		{"turned off", "cli", "compact", []string{"PIPEFALL_RESTORE=off"}, ""},
-		{"turned off in other words", "cli", "compact", []string{"PIPEFALL_RESTORE=False"}, ""},
-		{"claude -p", "sdk-cli", "compact", nil, ""},
-		{"the SDK", "sdk-ts", "compact", nil, ""},
-		{"a session's start", "cli", "startup", nil, ""},
-		{"an agent, by its log", "cli", "compact", nil, "log"},
-		{"an agent, by its id", "cli", "compact", nil, "id"},
+		{"turned off", "compact", "off", false},
+		{"turned off in other words", "compact", "False", false},
+		{"turned off, an agent of a charge", "compact", "off", true},
+		{"a session's start", "startup", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := fixture.New(t, 400)
-			log := sessionLog(t, p, c.entrypoint)
+			p.Set("PIPEFALL_RESTORE", c.off)
+			log := sessionLog(t, p, "cli")
 			before, after := preCompact(log), sessionStart(log, c.source)
-			if c.agent != "" {
-				own := filepath.Join(p.Session, "subagents", "agent-a1.jsonl")
-				fixture.WriteLog(t, own, conversation("cli", 2)...)
-				name := func(event []byte) []byte {
-					var e map[string]string
-					json.Unmarshal(event, &e)
-					if e["transcript_path"] = own; c.agent == "id" {
-						e["transcript_path"], e["agent_id"] = filepath.Join(p.Folder, "session-1.jsonl"), "a1"
-					}
-					return must(json.Marshal(e))
-				}
-				before, after = name(before), name(after)
+			if c.agent {
+				p.Define("builder", "", "")
+				p.Agent("old", "builder", true, nil, time.Hour)
+				p.Agent("a1", "builder", true, nil, 0)
+				before, after = inside(p, before, "session-1", "a1", "builder"), inside(p, after, "session-1", "a1", "builder")
 			}
 			if c.source == "compact" {
-				if out, err := command(t, p, before, c.env, "restore", "prepare").Output(); err != nil || len(out) > 0 {
+				if out, err := command(t, p, before, nil, "restore", "prepare").Output(); err != nil || len(out) > 0 {
 					t.Fatalf("prepare: %v, printed %q", err, out)
 				}
 			}
-			if texts := restored(t, launch(t, p, "restore", after, 4, upTo(4), c.env...)); len(texts) > 0 {
+			if texts := restored(t, launch(t, p, "restore", after, 4, upTo(4))); len(texts) > 0 {
 				t.Errorf("inserted %v", keys(texts))
 			}
 			if found := leftBehind(t, p, "*"); len(found) > 0 {
 				t.Errorf("made %v", found)
 			}
 		})
+	}
+}
+
+// TestEveryKindOfConversationGetsItsRecordBack: whatever compacted, its own work before
+// that goes back into its context, after what its charge's others finished where it
+// carries a charge: a session a person is in, or none, or one started as an agent of a
+// type, and any agent, whatever started it. PreCompact gives notice of it, or it doesn't.
+func TestEveryKindOfConversationGetsItsRecordBack(t *testing.T) {
+	inRun := filepath.Join("session-1", "subagents", "workflows", "wf_one")
+	flat := filepath.Join("session-1", "subagents")
+	for _, c := range []struct {
+		name       string
+		entrypoint string
+		folder     string // an agent's log's, in the project's folder of sessions; "" for a session
+		agentType  string
+		byLog      bool // the event names it by its own log
+		renders    string
+		charge     string
+	}{
+		{name: "a person's session", entrypoint: "cli", renders: sessionID + ".jsonl"},
+		{name: "claude -p", entrypoint: "sdk-cli", renders: sessionID + ".jsonl"},
+		{name: "the SDK", entrypoint: "sdk-ts", renders: sessionID + ".jsonl"},
+		{name: "a session started as an agent of the charge", entrypoint: "cli", agentType: "builder", renders: sessionID + ".jsonl"},
+		{name: "an agent of no charge", entrypoint: "cli", folder: flat, agentType: "reader", renders: "agent-a1.jsonl"},
+		{name: "an agent named by its log", entrypoint: "cli", folder: flat, byLog: true, renders: "agent-a1.jsonl"},
+		{name: "an agent of a workflow's", entrypoint: "cli", folder: inRun, agentType: "reader", renders: "agent-a1.jsonl"},
+		{name: "an agent of the charge", entrypoint: "cli", folder: flat, agentType: "builder", renders: "agent-old.jsonl agent-a1.jsonl", charge: "builder"},
+		{name: "an agent of the charge and of a workflow's", entrypoint: "sdk-cli", folder: inRun, agentType: "builder", renders: "agent-old.jsonl agent-a1.jsonl", charge: "builder"},
+	} {
+		for _, notice := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, notice %v", c.name, notice), func(t *testing.T) {
+				p := fixture.New(t, 40)
+				p.Define("builder", "", "")
+				p.Agent("old", "builder", true, nil, time.Hour)
+				name, session, agent := sessionID, sessionID, ""
+				log := sessionLog(t, p, c.entrypoint)
+				if c.folder != "" {
+					name, session, agent = "a1", "session-1", "a1"
+					log = filepath.Join(p.Folder, c.folder, "agent-a1.jsonl")
+					fixture.WriteLog(t, log, conversation(c.entrypoint, 2)...)
+				}
+				event := func(e []byte) []byte {
+					if e = inside(p, e, session, agent, c.agentType); c.byLog {
+						var named map[string]string
+						json.Unmarshal(e, &named)
+						named["transcript_path"], named["agent_id"] = log, ""
+						e = must(json.Marshal(named))
+					}
+					return e
+				}
+				if notice {
+					if out, err := command(t, p, event(preCompact(log)), nil, "restore", "prepare").Output(); err != nil || len(out) > 0 {
+						t.Fatalf("prepare: %v, printed %q", err, out)
+					}
+				}
+				texts := restored(t, launch(t, p, "restore", event(sessionStart(log, "compact")), 3, upTo(3)))
+				ev := recordOf(t, p, name)
+				if ev.Log != log || ev.Charge != c.charge || (ev.Maker == "") != notice || ev.Hook != "SessionStart" {
+					t.Errorf("the event: %+v", ev)
+				}
+				within := 3
+				if notice {
+					within = parts.Count
+				}
+				if got, want := p.Renders(), []string{fmt.Sprintf("%s parts=%d", c.renders, within)}; !slices.Equal(got, want) {
+					t.Errorf("renders %v, not %v; errors.log:\n%s", got, want, errorsLogged(p))
+				}
+				document := string(must(os.ReadFile(renderedOf(t, p, name).Transcript)))
+				exactly(t, document, texts, upTo(len(parts.Cut(document))))
+				if logged := errorsLogged(p); logged != "" {
+					t.Errorf("errors.log: %s", logged)
+				}
+			})
+		}
+	}
+}
+
+// TestAnAgentOfAChargeGoesOnFromItsChargeAndItself: with no stand-in, an agent of a charge
+// from its start to its end, compacting twice. At its start it is given its charge's work;
+// each time it compacts, that and what its charge finished meanwhile, and then its own
+// work, all of it, ending where it stopped. What it was given before stands there as a line.
+// And the next agent goes on from what it did.
+func TestAnAgentOfAChargeGoesOnFromItsChargeAndItself(t *testing.T) {
+	p := fixture.New(t, 0)
+	p.Set("PIPEFALL_TEST_STANDIN", "")
+	p.Define("builder", "", "")
+	p.Live("s1")
+	clock := func(hour, minute int) time.Time { return time.Date(2026, 3, 1, hour, minute, 0, 0, time.UTC) }
+	builder := func(id string, at time.Time) *made.Log {
+		return made.Agent(t, p.Folder, "s1", id, "builder", p.Real).At(at)
+	}
+	const (
+		charge = "This is the record of your charge: one role, carried by the agents before you and now by\nyou."
+		brief  = "Your brief comes after this record"
+		work   = "It ends with your own work, which continues from where it stops."
+	)
+	// given checks what went in: the event's transcript, exactly, of these agents, said to
+	// be this, and ending so.
+	given := func(name string, texts map[int]string, ids, says, not, end string) []string {
+		t.Helper()
+		doc := string(must(os.ReadFile(renderedOf(t, p, name).Transcript)))
+		pieces := exactly(t, doc, texts, upTo(len(parts.Cut(doc))))
+		var held []string
+		for _, id := range logs.SessionIDs(doc) {
+			held = append(held, strings.TrimPrefix(id, "agent-"))
+		}
+		if got := strings.Join(held, " "); got != ids {
+			t.Errorf("%s is given %q, not %q; errors.log:\n%s", name, got, ids, errorsLogged(p))
+		}
+		if !strings.Contains(doc, charge) || !strings.Contains(doc, says) || strings.Contains(doc, not) || !strings.HasSuffix(doc, end) ||
+			strings.Count(doc, logs.PreambleHeads[0]) != 1 {
+			t.Errorf("%s is given:\n%s", name, doc)
+		}
+		return pieces
+	}
+	compacts := func(id string, notice bool) map[int]string {
+		t.Helper()
+		if notice {
+			if out, err := command(t, p, inside(p, preCompact("-"), "s1", id, "builder"), nil, "restore", "prepare").Output(); err != nil || len(out) > 0 {
+				t.Fatalf("prepare: %v, printed %q", err, out)
+			}
+		}
+		return restored(t, launch(t, p, "restore", inside(p, sessionStart("-", "compact"), "s1", id, "builder"), 4, upTo(4)))
+	}
+
+	builder("one", clock(9, 0)).Asked("Build one.").HandedBack("One is built.")
+	pieces := given("self", inserted(t, start(t, p, "self", "builder", 4)), "one", brief, work, "One is built.\n")
+	self := builder("self", clock(10, 0)).Inserted("SubagentStart", "handover", pieces...).Asked("Build self.").Said("The first third of self.")
+	builder("beside", clock(10, 0)).Asked("Build beside.").At(clock(11, 0)).HandedBack("Beside is built.")
+	at := builder("busy", clock(10, 30)).Asked("Build busy.").Said("Half of busy.")
+
+	pieces = given("self", compacts("self", true), "one beside self", work, brief, "\U000025CF The first third of self.\n")
+	self.At(clock(11, 30)).Compacted("1. A third of self.").Inserted("SessionStart", "restore", pieces...).Said("The second third of self.")
+	builder("late", clock(11, 0)).Asked("Build late.").At(clock(11, 45)).HandedBack("Late is built.")
+
+	pieces = given("self", compacts("self", false), "one beside late self", work, brief, "\U000025CF The second third of self.\n")
+	doc := parts.Join(pieces)
+	for _, once := range []string{"The first third of self.", "[the transcript of 1 session it was handed, ", "[the agent's record up to this compaction, restored here by pipefall in 1 part, "} {
+		if n := strings.Count(doc, once); n != 1 {
+			t.Errorf("%q is there %d times:\n%s", once, n, doc)
+		}
+	}
+	if strings.Contains(doc, "Half of busy.") {
+		t.Error("it is given the work of an agent that is still running")
+	}
+	self.At(clock(12, 0)).Compacted("1. Two thirds of self.").Inserted("SessionStart", "restore", pieces...).Said("The last third.").HandedBack("Self is built.")
+	at.At(clock(12, 30)).HandedBack("Busy is built.")
+
+	given("next", inserted(t, start(t, p, "next", "builder", 4)), "one beside late self busy", brief, work, "Busy is built.\n")
+	if logged := errorsLogged(p); logged != "" {
+		t.Errorf("errors.log: %s", logged)
 	}
 }
 

@@ -111,23 +111,32 @@ func TestANoteWaitsForTheRecord(t *testing.T) {
 	}
 }
 
+// TestARestoresMissingPartsAreTold: a session's, and an agent's, by the id that
+// `pipefall check` takes.
 func TestARestoresMissingPartsAreTold(t *testing.T) {
 	p, path, pieces := made(t, 5)
-	log := filepath.Join(p.Folder, "0a1b2c3d-0000-4000-8000-000000000009.jsonl")
-	before := []map[string]any{{"type": "user", "message": map[string]any{"role": "user", "content": "a question"}}}
-	fixture.WriteLog(t, log, before...)
-	info, _ := os.Stat(log)
-	if err := Note(Noted{Kind: logs.RestoreKind, Name: "0a1b2c3d", Key: "0a1b2c3d-1", Log: log, Offset: info.Size(), Transcript: path}); err != nil {
-		t.Fatal(err)
-	}
-	var commands, texts []string
-	for _, n := range []int{1, 3, 4} {
-		commands = append(commands, fixture.RestoreCommand(n, parts.Count))
-		texts = append(texts, pieces[n-1])
-	}
-	fixture.WriteLog(t, log, append(before, fixture.Hooked("SessionStart", "compact", commands, texts)...)...)
-	if line := Line(checked(time.Now())); line != "pipefall: the restore of session 0a1b2c3d went in with parts 2 and 5 missing (`pipefall check 0a1b2c3d`)." {
-		t.Errorf("%q", line)
+	for name, log := range map[string]string{"0a1b2c3d": filepath.Join(p.Folder, "0a1b2c3d-0000-4000-8000-000000000009.jsonl"),
+		"a1": filepath.Join(p.Session, "subagents", "workflows", "wf_one", "agent-a1.jsonl")} {
+		before := []map[string]any{{"type": "user", "message": map[string]any{"role": "user", "content": "a question"}}}
+		fixture.WriteLog(t, log, before...)
+		info, _ := os.Stat(log)
+		if err := Note(Noted{Kind: logs.RestoreKind, Name: name, Key: name + "-1", Log: log, Offset: info.Size(), Transcript: path}); err != nil {
+			t.Fatal(err)
+		}
+		var commands, texts []string
+		for _, n := range []int{1, 3, 4} {
+			commands = append(commands, fixture.RestoreCommand(n, parts.Count))
+			texts = append(texts, pieces[n-1])
+		}
+		fixture.WriteLog(t, log, append(before, fixture.Hooked("SessionStart", "compact", commands, texts)...)...)
+		what := "session"
+		if name == "a1" {
+			what = "agent"
+		}
+		want := fmt.Sprintf("pipefall: the restore of %s %s went in with parts 2 and 5 missing (`pipefall check %s`).", what, name, name)
+		if line := Line(checked(time.Now())); line != want {
+			t.Errorf("%q, not %q", line, want)
+		}
 	}
 }
 

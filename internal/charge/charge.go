@@ -145,14 +145,3 @@ func (c *Charge) MemoryIndex(project string) string {
 	}
 	return filepath.Join(folder, c.Name, "MEMORY.md")
 }
-
-// OfType reports whether an agent is of this type: as its meta file says, or,
-// when that file cannot be read, as the SubagentStart hook its log records
-// near its start says. A restart once left an agent's meta file as nothing but
-// null bytes, and the agent was passed over for an older one.
-func OfType(meta, log, agentType string) bool {
-	if recorded, readable := claude.AgentType(meta); readable {
-		return recorded == agentType
-	}
-	return claude.HookMark(log, agentType)
-}

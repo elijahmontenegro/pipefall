@@ -4,11 +4,11 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 )
 
-// Restore is what a restore was: pipefall's insertion, after a session
-// compacts, of the session's own record up to the compaction; or a handover
-// that can't name what it holds (Each). It is known by the hook that put it in
-// (Hooks), never by what it holds, so a handover or a paste that holds one is
-// not taken for one.
+// Restore is what a restore was: pipefall's insertion, after a session or an
+// agent compacted, of its own record up to the compaction, with its charge's
+// before it where it carries one; or a handover that can't name what it holds
+// (Each). It is known by the hook that put it in (Hooks), never by what it
+// holds, so a handover or a paste that holds one is not taken for one.
 type Restore struct {
 	// Hook is the hook event that inserted it: SessionStart for a restore,
 	// SubagentStart for a handover.

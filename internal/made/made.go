@@ -47,12 +47,37 @@ func Session(t *testing.T, folder, id, cwd string) *Log {
 // session's own folder, with the meta file that says its type.
 func Agent(t *testing.T, folder, session, id, agentType, cwd string) *Log {
 	t.Helper()
-	l := &Log{t: t, Path: filepath.Join(folder, session, "subagents", "agent-"+id+".jsonl"), ID: id, session: session,
-		cwd: cwd, agent: true, now: Start}
+	return agent(t, filepath.Join(folder, session, "subagents"), session, id, agentType, cwd)
+}
+
+// WorkflowAgent is an agent that a workflow of a session's started: its log is in the
+// folder of that run. The run's journal says that it started.
+func WorkflowAgent(t *testing.T, folder, session, run, id, agentType, cwd string) *Log {
+	t.Helper()
+	l := agent(t, filepath.Join(folder, session, "subagents", "workflows", run), session, id, agentType, cwd)
+	l.journal(map[string]any{"type": "started", "key": "v2:" + id, "agentId": id})
+	return l
+}
+
+func agent(t *testing.T, in, session, id, agentType, cwd string) *Log {
+	t.Helper()
+	l := &Log{t: t, Path: filepath.Join(in, "agent-"+id+".jsonl"), ID: id, session: session, cwd: cwd, agent: true, now: Start}
 	l.create()
 	meta, _ := json.Marshal(map[string]string{"agentType": agentType, "description": "a step", "toolUseId": "toolu_start_" + id})
 	l.must(os.WriteFile(filepath.Join(filepath.Dir(l.Path), "agent-"+id+".meta.json"), meta, 0o644))
 	return l
+}
+
+// journal adds a line to the journal of the run that started the agent.
+func (l *Log) journal(r map[string]any) {
+	l.t.Helper()
+	line, err := json.Marshal(r)
+	l.must(err)
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(l.Path), "journal.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	l.must(err)
+	_, err = f.Write(append(line, '\n'))
+	l.must(err)
+	l.must(f.Close())
 }
 
 func (l *Log) must(err error) {
@@ -190,7 +215,13 @@ func (l *Log) call(tool string, input map[string]any, returned string) *Log {
 // Ran is a shell command the assistant ran, and what it printed.
 func (l *Log) Ran(command, returned string) *Log {
 	l.t.Helper()
-	return l.call("Bash", map[string]any{"command": command, "description": "Run it"}, returned)
+	return l.RanFor("Run it", command, returned)
+}
+
+// RanFor is one, described as the assistant describes what a command is for.
+func (l *Log) RanFor(why, command, returned string) *Log {
+	l.t.Helper()
+	return l.call("Bash", map[string]any{"command": command, "description": why}, returned)
 }
 
 // Beside is what Claude Code puts beside a call's result, as a user's words: an
@@ -214,6 +245,16 @@ func (l *Log) hook(event string) *Log {
 func (l *Log) HandedBack(report string) *Log {
 	l.t.Helper()
 	return l.call("SubagentHandback", map[string]any{"message": report}, "Delivered.").hook("PostToolUse").hook("SubagentStop")
+}
+
+// Answered ends the work of an agent that a workflow started, with what the workflow
+// asked it for. Claude Code records that in its log and in the run's journal, and
+// nothing of it in the session's.
+func (l *Log) Answered(answer map[string]any) *Log {
+	l.t.Helper()
+	l.call("StructuredOutput", answer, "Structured output provided successfully")
+	l.journal(map[string]any{"type": "result", "key": "v2:" + l.ID, "agentId": l.ID, "result": answer})
+	return l
 }
 
 // Finished is the assistant's last words of a turn, which end it.

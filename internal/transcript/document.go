@@ -24,24 +24,6 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-// supersedes opens the preamble's second paragraph, before which the note
-// goes.
-const supersedes = "\n\n**It supersedes"
-
-// withNote is the preamble with note after its opening paragraph, before
-// the reading key, where a reader does not skim past it; with no note, the
-// preamble alone.
-func withNote(note string) string {
-	opening, key, found := strings.Cut(preamble, supersedes)
-	if note == "" || !found {
-		if note != "" {
-			return preamble + "\n\n" + note
-		}
-		return preamble
-	}
-	return opening + "\n\n" + note + supersedes + key
-}
-
 // flags are what the command line asks of every session's render.
 type flags struct {
 	verbose, noSummaries, noTools, fullCommands bool
@@ -61,22 +43,25 @@ type source struct {
 	newest bool // its newest epoch is of the newest work, which goes in whole
 }
 
-// sourcesOf are the logs of a lineage, in the order they ended. named is the one
-// a person named, or "".
-func sourcesOf(l charge.Lineage, named string) []source {
+// sourcesOf are the logs of a lineage, in the order they ended, and who goes on
+// from them: the conversation itself, which has compacted, or an agent of the charge
+// that starts. named is the one a person named, or "". Whether other agents' work is
+// in the document at all, draft.reader says.
+func sourcesOf(l charge.Lineage, named string) ([]source, reader) {
 	var list []source
 	older := len(l.Ended) - l.Newest()
 	for i, a := range l.Ended {
 		list = append(list, source{a.Upto, logs.SamePath(a.Path, named), i >= older})
 	}
-	return list
+	return list, reader{charge: true, own: l.Own}
 }
 
-// sources are the logs of a command line, oldest first: several in the order
-// they started, of which the last holds the newest work; one of an agent of a
-// charge, after the charge's agents before it, in the order they ended, as they
-// stood when it ended itself: what the agent after it was given.
-func sources(paths []string) []source {
+// sources are the logs of a command line, oldest first, and who goes on from them:
+// several in the order they started, of which the last holds the newest work, for
+// whoever it is of; one of an agent of a charge, after the charge's agents before
+// it, in the order they ended, as they stood when it ended itself: what the agent
+// after it was given.
+func sources(paths []string) ([]source, reader) {
 	if len(paths) == 1 {
 		if l, ok := charge.Of(paths[0]); ok {
 			return sourcesOf(l, paths[0])
@@ -94,7 +79,7 @@ func sources(paths []string) []source {
 		sort.SliceStable(list, func(i, j int) bool { return started[list[i].Path] < started[list[j].Path] })
 	}
 	list[len(list)-1].newest = true
-	return list
+	return list, reader{own: true}
 }
 
 // draft is a document in the making: the logs it may render, oldest first, and
@@ -105,9 +90,9 @@ type draft struct {
 	around  int // --cap's lines, or 0
 	room    int // --parts, or 0
 	sources []source
-	// head is what comes before the sessions: the preamble and its note, which
-	// names the logs at paths.
-	head func(paths []string) string
+	to      reader // who it is for, were every log in it
+	// head is what comes in front of a body made of the logs at paths.
+	head func(paths []string, body string) string
 	// keep is how many of each log's newest epochs go in word for word.
 	keep []int
 	// logs are the logs as read each on its own, to measure them, and texts
@@ -115,6 +100,15 @@ type draft struct {
 	logs  []*render.Log
 	texts []measured
 	alone bool // there is one log, so on its own is how it is read
+}
+
+// reader is who the document is for with n of its logs in it. Where that is the
+// reader's own work alone, it is their own record, and none of a charge: they carry
+// none, or are the first of it, or left no room for the others' work.
+func (d *draft) reader(n int) reader {
+	to := d.to
+	to.charge = to.charge && !(to.own && n == 1)
+	return to
 }
 
 type measured struct {
@@ -138,6 +132,7 @@ func (d *draft) options(i, keep int, f flags) render.Options {
 		SinceGap:     f.sinceGap,
 		RungLimit:    max(0, f.rungs),
 		Resuming:     i == len(d.sources)-1,
+		Held:         i == len(d.sources)-1 && d.to.own,
 		LadderMarks:  true,
 		Rendering:    stems,
 	}
@@ -281,7 +276,7 @@ func (d *draft) lines(i, keep int) (n int, fits bool, err error) {
 			n++
 		}
 	}
-	return n, d.room == 0 || within(breakLong(d.head(paths)), breakLong(body), d.room), nil
+	return n, d.room == 0 || within(breakLong(d.head(paths, body)), breakLong(body), d.room), nil
 }
 
 // within reports whether a document of head and body fits in room parts, as
@@ -365,15 +360,15 @@ func (d *draft) write() (doc, whole, notes []string, err error) {
 	return doc, whole, notes, nil
 }
 
-// document makes a document of the logs' texts: head, then the sessions, their
-// summaries fitted to around lines, the whole kept within room parts: by
-// leaving out more of the older summaries, and only then the oldest of what is
-// kept word for word. It gives the document and what it did.
-func document(paths, texts []string, head string, around, room int) (string, []string, error) {
+// document makes a document of the logs' texts: what head says of the sessions,
+// then the sessions, their summaries fitted to around lines, the whole kept within
+// room parts: by leaving out more of the older summaries, and only then the oldest
+// of what is kept word for word. It gives the document and what it did.
+func document(paths, texts []string, head func(body string) string, around, room int) (string, []string, error) {
 	var notes []string
 	body, repeats, emptied, capped := compose(paths, texts, around)
 	size := "around " + text.Commas(int64(around)) + " lines"
-	if room > 0 && !within(breakLong(head), breakLong(body), room) {
+	if room > 0 && !within(breakLong(head(body)), breakLong(body), room) {
 		size = fmt.Sprintf("within %d parts", room)
 		body, repeats, emptied, capped = compose(paths, texts, render.Fewest)
 	}
@@ -388,10 +383,11 @@ func document(paths, texts []string, head string, around, room int) (string, []s
 		notes = append(notes, fmt.Sprintf("transcript: left out %d older summaries to bring the document to %s; their stretches are in the whole record",
 			capped, size))
 	}
+	opening := head(body)
 	if room > 0 {
-		head, body = breakLong(head), breakLong(body)
+		opening, body = breakLong(opening), breakLong(body)
 		joiner := sent.Joiner() // as pipefall's hooks cut it
-		fitted, left, fits := render.FitSize(head, body, func(doc string) bool { return len(parts.CutWith(doc, joiner)) <= room })
+		fitted, left, fits := render.FitSize(opening, body, func(doc string) bool { return len(parts.CutWith(doc, joiner)) <= room })
 		if left > 0 {
 			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s verbatim lines to keep the document within %d parts; they are in the whole record",
 				text.Commas(int64(left)), room))
@@ -399,9 +395,10 @@ func document(paths, texts []string, head string, around, room int) (string, []s
 		if !fits {
 			return "", notes, fmt.Errorf("the document can't be brought within %d parts: its headers, the summaries --cap keeps and its newest turn take more", room)
 		}
-		body = fitted
+		// It explains what is left, which can only make it shorter.
+		opening, body = breakLong(head(fitted)), fitted
 	}
-	return head + "\n\n" + render.StripMarks(body), notes, nil
+	return opening + "\n\n" + render.StripMarks(body), notes, nil
 }
 
 // breakLong breaks every line too long for a part (parts.Longest) into lines
@@ -630,9 +627,9 @@ func now() time.Time {
 	return time.Now()
 }
 
-// renderDocument renders the logs as one document, written where -o says,
-// with the whole record beside it, and tells w, when given, where they went.
-func renderDocument(a *targs.Args, list []source, stdout, stderr io.Writer, w *Written) int {
+// renderDocument renders the logs as one document for its reader, written where -o
+// says, with the whole record beside it, and tells w, when given, where they went.
+func renderDocument(a *targs.Args, list []source, to reader, stdout, stderr io.Writer, w *Written) int {
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "transcript:", err)
 		return 1
@@ -646,10 +643,13 @@ func renderDocument(a *targs.Args, list []source, stdout, stderr io.Writer, w *W
 			defer undo()
 		}
 	}
-	d := &draft{sources: list, last: max(0, a.Last), around: max(0, a.Around), room: max(0, a.Parts),
+	d := &draft{sources: list, to: to, last: max(0, a.Last), around: max(0, a.Around), room: max(0, a.Parts),
 		flags: flags{verbose: a.Verbose, noSummaries: a.NoSummaries, noTools: a.NoTools, fullCommands: a.FullCommands, sinceGap: a.SinceGap, rungs: a.Rungs}}
 	at := placed(a, list)
-	d.head = func(paths []string) string { return withNote(at.pointer(paths)) }
+	d.head = func(paths []string, body string) string {
+		to := d.reader(len(paths))
+		return opening(to, at.pointer(paths, to), body)
+	}
 	if err := d.settle(); err != nil {
 		return fail(err)
 	}
@@ -662,12 +662,12 @@ func renderDocument(a *targs.Args, list []source, stdout, stderr io.Writer, w *W
 	if err != nil {
 		return fail(err)
 	}
-	doc, said, err := document(paths, texts, d.head(paths), d.around, d.room)
+	doc, said, err := document(paths, texts, func(body string) string { return d.head(paths, body) }, d.around, d.room)
 	if err != nil {
 		return fail(err)
 	}
 	notes = append(notes, said...)
-	record, _, err := document(paths, wholes, withNote(at.own(paths)), 0, 0)
+	record, _, err := document(paths, wholes, func(body string) string { return opening(d.reader(len(paths)), at.whole(paths), body) }, 0, 0)
 	if err != nil {
 		return fail(err)
 	}
@@ -771,8 +771,8 @@ func (p place) more(paths []string) string {
 		p.stamp + " UTC, render `" + again + "` again."
 }
 
-// pointer is what the document says of the whole record.
-func (p place) pointer(paths []string) string {
+// pointer is what the document says to its reader of the whole record.
+func (p place) pointer(paths []string, to reader) string {
 	_, full := p.files(paths)
 	var named []string
 	for _, path := range paths {
@@ -782,17 +782,20 @@ func (p place) pointer(paths []string) string {
 	if len(paths) > 1 {
 		s = "s"
 	}
+	summary := ""
+	if to.own {
+		summary = "The compaction summary you were given says to read the `.jsonl` for details from before compaction: read the whole record instead. "
+	}
 	return "**The whole record is at `" + full + "`**, rendered " + p.stamp + " UTC: this record in full, every stretch of every session below, " +
 		"no summaries standing in, marked the same way. It is the session log" + s + " " + strings.Join(named, ", ") + " rendered. " +
 		"This document is the gist, the recent work and a map of the rest. When the user asks about anything earlier, or you need what " +
-		"this document leaves out \U00002014 an exact message, the detail behind a summary \U00002014 search the whole record. The compaction " +
-		"summary you were given says to read the `.jsonl` for details from before compaction: read the whole record instead. It holds the " +
-		"same messages, readable, with line numbers to cite. Open a `.jsonl` only for what neither file shows: a call's successful output, " +
-		"and thinking beside a message's own words. " + p.more(paths)
+		"this document leaves out \U00002014 an exact message, the detail behind a summary \U00002014 search the whole record. " + summary +
+		"It holds the same messages, readable, with line numbers to cite. Open a `.jsonl` only for what neither file shows: a call's " +
+		"successful output, and thinking beside a message's own words. " + p.more(paths)
 }
 
-// own is what the whole record says of itself.
-func (p place) own(paths []string) string {
+// whole is what the whole record says of itself.
+func (p place) whole(paths []string) string {
 	return "**This is the whole record:** every stretch verbatim, no summaries standing in. " + p.more(paths)
 }
 

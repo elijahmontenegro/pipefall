@@ -18,6 +18,10 @@ const Continued = "this session is being continued from a previous conversation"
 // Interrupted opens the line Claude Code records when the user stops a turn.
 const Interrupted = "[Request interrupted"
 
+// HandsBack reports whether a call to a tool hands an agent's work back to what
+// started it, and so ends it: its report, or its answer to a workflow.
+func HandsBack(tool string) bool { return tool == "SubagentHandback" || tool == "StructuredOutput" }
+
 // PreambleHeads are the first lines of a transcript document: where a
 // transcript pipefall inserted, or a person pasted, begins.
 var PreambleHeads = []string{"# Context for continuing this work"}
@@ -147,7 +151,11 @@ func Normalize(d ordered.Value) ordered.Value {
 	out.Set("uuid", orNull(d.Get("uuid")))
 	out.Set("parentUuid", orNull(d.Get("parent_message_uuid")))
 	out.Set("timestamp", orNull(d.Get("created_at")))
-	out.Set("message", message(role, ordered.Value{Kind: ordered.Array, Arr: content}))
+	said := message(role, ordered.Value{Kind: ordered.Array, Arr: content})
+	if role == "assistant" && !Truthy(d.Get("truncated")) {
+		said.Set("stop_reason", ordered.Str("end_turn")) // a reply there is a whole turn
+	}
+	out.Set("message", said)
 	// claude.ai hangs a compaction's summary on the assistant record that
 	// answered first after it, which carries its own reply too.
 	if cs := d.Get("compaction_summary"); cs.Kind == ordered.Array {

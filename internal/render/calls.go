@@ -464,17 +464,25 @@ func contentOf(b ordered.Value) ordered.Value {
 // speechTools are the calls whose argument is words to someone, and who.
 var speechTools = map[string]string{
 	"SubagentHandback": "report to the session that launched it",
+	answerTool:         "answer to the workflow that launched it",
 	"SendMessage":      "to {to}",
 }
 
+// answerTool is the call an agent of a workflow answers with, in the fields the
+// workflow asked for.
+const answerTool = "StructuredOutput"
+
 // speech is the words a speaking call carries, labelled with whom they
-// were for, or "".
+// were for, or "". An answer's words are its fields, as JSON.
 func speech(name string, input ordered.Value) string {
 	label, ok := speechTools[name]
 	if !ok {
 		return ""
 	}
 	words := first(input, "message", "content")
+	if name == answerTool {
+		words = ordered.Str(input.Indented())
+	}
 	if words.Kind != ordered.String || text.TrimSpace(words.Text) == "" {
 		return ""
 	}

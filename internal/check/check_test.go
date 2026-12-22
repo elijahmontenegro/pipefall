@@ -14,7 +14,6 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
-	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
@@ -40,16 +39,15 @@ func run(t *testing.T, args ...string) (int, string, string) {
 // parts the hook would insert, and the rendering's name.
 func handedOver(t *testing.T, p *fixture.Project, paths ...string) ([]string, string) {
 	t.Helper()
+	return given(t, p, of(t, paths...))
+}
+
+// given is the parts that the hooks would insert of a lineage, and the name of the
+// transcript they are cut from.
+func given(t *testing.T, p *fixture.Project, lineage charge.Lineage) ([]string, string) {
+	t.Helper()
 	if err := os.MkdirAll(p.Place(), 0o755); err != nil {
 		t.Fatal(err)
-	}
-	var lineage charge.Lineage
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lineage.Ended = append(lineage.Ended, charge.Agent{Upto: logs.Upto{Path: path, Size: info.Size()}})
 	}
 	path, err := carry.Render(lineage, parts.Count, p.Place())
 	if err != nil {
@@ -208,8 +206,8 @@ func TestCheckSaysALineWentInInPlaceOfAHandover(t *testing.T) {
 }
 
 // TestCheckTakesAnyConversationsID: an agent's id, as its log is named or without
-// its prefix, checks its start; a session's checks its last restore. With --restore
-// or without, one id is one check.
+// its prefix, checks its start, and its last restore where it compacted; a session's
+// checks its last restore. With --restore or without, one id is one check.
 func TestCheckTakesAnyConversationsID(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Setenv()
@@ -226,6 +224,7 @@ func TestCheckTakesAnyConversationsID(t *testing.T) {
 	}{
 		{[]string{"new"}, "agent new: builder\nagents handed on: 1, the newest last: agent-old\nparts in order: true, whole: true"},
 		{[]string{"agent-new"}, "agent new: builder\nagents handed on: 1, the newest last: agent-old\nparts in order: true, whole: true"},
+		{[]string{"--restore", "new"}, "agent new: builder\nagents handed on: 1, the newest last: agent-old\nparts in order: true, whole: true"},
 		{[]string{session}, "session " + session + ": compactions in its log: 1\nrestore inserted at 2026-01-02T11:00:00Z\nparts in order: true, whole: true"},
 		{[]string{"--restore", session}, "session " + session + ": compactions in its log: 1\nrestore inserted at 2026-01-02T11:00:00Z\nparts in order: true, whole: true"},
 	} {
@@ -234,7 +233,7 @@ func TestCheckTakesAnyConversationsID(t *testing.T) {
 			t.Errorf("%q: exit %d, %s\n%s", c.args, code, errs, out)
 		}
 	}
-	for _, args := range [][]string{{"none"}, {"--restore", "new"}} {
+	for _, args := range [][]string{{"none"}, {"--restore", "none"}} {
 		if code, _, errs := run(t, append(args, "--project", p.Project, "--wait", "0")...); code != 1 || !strings.Contains(errs, "session "+args[len(args)-1]) {
 			t.Errorf("%q: exit %d, %s", args, code, errs)
 		}
@@ -475,11 +474,16 @@ func TestCheckWithNoIdTakesTheNewestStartOfACharge(t *testing.T) {
 		!strings.Contains(out, "handover: NONE was inserted (none of the charge's agents had ended: those there were, were still running)") {
 		t.Errorf("an agent whose log opens with older messages:\n%s", out)
 	}
+	// One that a workflow started has its log in its run's folder.
+	made.WorkflowAgent(t, p.Folder, "s2", "wf_one", "fifth", "builder", p.Real).At(time.Now().Add(-10 * time.Minute)).Asked("a step").HandedBack("Done.")
+	if _, out, _ := run(t, "--project", p.Project, "--wait", "0"); !strings.Contains(out, "here: fifth\nagent fifth: builder\n") {
+		t.Errorf("an agent that a workflow started was passed over:\n%s", out)
+	}
 	if code, _, errs := run(t, "one", "two", "--project", p.Project); code != 1 || !strings.Contains(errs, "name one id, or none") {
 		t.Errorf("two ids: exit %d, %s", code, errs)
 	}
 	if _, out, _ := run(t, "--help"); !strings.Contains(out, "usage: pipefall check [ID] [--restore]") ||
-		!strings.Contains(out, "With no ID,\nit is the newest agent of a charge to start in the project.") {
+		!strings.Contains(out, "With no ID, it is the newest agent of a charge to start in the project.") {
 		t.Errorf("usage:\n%s", out)
 	}
 }

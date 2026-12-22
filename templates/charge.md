@@ -11,8 +11,8 @@ project send you the charge's steps, one at a time. Any of them may start a late
 agent of your charge for work in it, so your history can hold steps from more
 than one session. You keep this conversation across steps, so what you
 learn carries forward. When your context fills, you stop, or, where auto-compact
-is on, go on from a summary of it. Either way the next agent of your charge starts
-with the transcript of what was said.
+is on, you are given your record back after the summary, and go on. Either way the
+next agent of your charge starts with the transcript of what was said.
 
 The work of the agents of your charge before you, where there were any, is in your
 context as a transcript, before your first message. It is your own prior context:

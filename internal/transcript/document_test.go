@@ -239,7 +239,7 @@ func TestTheCapCountsTheSessionsNotThePreamble(t *testing.T) {
 	}
 	body := len(strings.Split(strings.TrimSuffix(whole[at+1:], "\n"), "\n"))
 	preamble := len(strings.Split(whole[:at], "\n"))
-	if preamble < 40 {
+	if preamble < 20 {
 		t.Fatalf("the preamble is %d lines", preamble)
 	}
 	if doc, notes := render(body + 1); doc != whole || strings.Contains(notes, "left out") {
@@ -265,7 +265,7 @@ func TestTheDocumentIsWrittenWithLineFeeds(t *testing.T) {
 	}
 	for _, f := range found {
 		data, _ := os.ReadFile(f)
-		if strings.Contains(string(data), "\r") || strings.Count(string(data), "\n") < 50 {
+		if strings.Contains(string(data), "\r") || strings.Count(string(data), "\n") < 30 {
 			t.Errorf("%s: %d line feeds, carriage returns %v", filepath.Base(f), strings.Count(string(data), "\n"), strings.Contains(string(data), "\r"))
 		}
 	}
