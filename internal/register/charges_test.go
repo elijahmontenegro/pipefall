@@ -260,10 +260,9 @@ func TestThePluginsUpdateReplacesTheOldLayout(t *testing.T) {
 }
 
 // TestAnUpdateOfTheProgramReplacesTheOldLayout: pipefall's program updated
-// by its own updater (switch) lays the entries out anew, on trial and once
-// proven, naming the charges of the projects Claude Code lists, as 0.3 kept
-// no record of them and its upkeep runs through the trial; the 0.3 plugin's
-// upkeep, still installed, puts nothing back.
+// by its own updater (switch) lays the entries out anew, naming the charges of the
+// projects Claude Code lists, as 0.3 kept no record of them; the 0.3 plugin's
+// upkeep, still installed, puts nothing back. 0.3 isn't left to watch it on trial.
 func TestAnUpdateOfTheProgramReplacesTheOldLayout(t *testing.T) {
 	w := setup(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", w.project)
@@ -277,22 +276,14 @@ func TestAnUpdateOfTheProgramReplacesTheOldLayout(t *testing.T) {
 	if err := Switch(self, "0.4.0", "0.3.0", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(own.Settings())
-	trial := hooks.Watched(own.Command(own.Binary("0.4.0")), own.Command(own.Binary("0.3.0")), []string{"builder"})
-	if err := settings.Check(data, &trial, own.Mine); err != nil {
-		t.Fatalf("on trial: %v", err)
+	installedAs(t, "0.4.0")
+	if rec, _ := own.Read(); rec.OnTrial != nil || rec.Previous != "0.3.0" {
+		t.Errorf("a version whose upkeep can't be left to watch was left to: %+v", rec)
 	}
 	// The 0.3 plugin's upkeep at the next start keeps out of a newer copy.
 	plugin := binary(t, filepath.Dir(w.plugin), "0.3.0")
 	own.Self, release.Version = func() string { return plugin }, "0.3.0"
 	upkeep(t, "s1")
-	if data, _ := os.ReadFile(own.Settings()); settings.Check(data, &trial, own.Mine) != nil {
-		t.Error("the old plugin's upkeep changed the entries")
-	}
-	asInstalled("0.4.0")
-	if err := Switch(own.Binary("0.4.0"), "0.4.0", "", "", ""); err != nil {
-		t.Fatal(err)
-	}
 	installedAs(t, "0.4.0")
 	if firing(t, "Explore") != 0 {
 		t.Error("after the update, an Explore start runs pipefall")

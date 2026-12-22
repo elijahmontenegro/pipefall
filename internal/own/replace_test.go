@@ -10,14 +10,24 @@ import (
 )
 
 // TestMain lets the test binary run as a program that waits until its input
-// closes: a copy of pipefall's program that runs while it is installed again.
+// closes: a copy of pipefall's program that runs while it is installed again. The
+// tests have a Claude home of their own for as long as they run, whatever one leaves
+// running: without it, what outlived a test wrote over the record of the pipefall
+// installed on this machine.
 func TestMain(m *testing.M) {
 	if os.Getenv("PIPEFALL_TEST_ROLE") == "run" {
 		os.Stdout.WriteString("running\n")
 		bufio.NewReader(os.Stdin).ReadString('\n')
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	home, err := os.MkdirTemp("", "pipefall-own-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("CLAUDE_CONFIG_DIR", home)
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
 }
 
 // TestAProgramThatRunsIsReplaced: the same version installed again over a

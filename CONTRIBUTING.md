@@ -158,6 +158,12 @@ Two versions can be at work on one machine, while a new one is on trial, and the
 older can take over again. So a file whose format or meaning changes gets a new
 name.
 
+A version's program and the record that names it (`install.json`) change under one
+lock, `install.lock`. So whatever removes a program reads the record under that lock
+first, and removes nothing where it can't read it (`prune` in `internal/register`).
+Up to 0.6.0 the upkeep did neither, and could remove the version in use. That's why
+such a version isn't left to watch a new one on trial (`canWatch`).
+
 ## How the parts go in
 
 Claude Code puts the added contexts of one event's hooks into the model's input

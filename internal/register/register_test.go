@@ -3,11 +3,13 @@ package register
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/hooks"
@@ -37,11 +39,18 @@ func (m *memory) Set(v string, k uint32) error {
 }
 func (m *memory) Delete() error { m.value, m.kind, m.ok = "", 0, false; return nil }
 
-// TestMain puts a Path in memory in place before any test runs, whatever a
-// test forgets.
+// TestMain puts a Path in memory and a Claude home of the tests' own in place
+// before any test runs, whatever a test forgets or leaves running.
 func TestMain(m *testing.M) {
 	UserPath, userpath.Broadcast = &memory{}, func() {}
-	os.Exit(m.Run())
+	home, err := os.MkdirTemp("", "pipefall-register-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("CLAUDE_CONFIG_DIR", home)
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
 }
 
 // The person's own settings and another skill of theirs, which pipefall
@@ -403,6 +412,84 @@ func TestTheNextStartTellsOfAPartMissing(t *testing.T) {
 	}
 	if again := upkeep(t, "s10"); again != "" {
 		t.Errorf("told twice: %q", again)
+	}
+}
+
+// beside runs the installed version's upkeep, as Claude Code does at a session's start,
+// and gives what waits for its end. The test doesn't end before it.
+func beside(t *testing.T) (wait func()) {
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
+	go func() {
+		defer close(done)
+		Upkeep(strings.NewReader(`{"hook_event_name": "SessionStart", "session_id": "s"}`), io.Discard)
+	}()
+	return func() { <-done }
+}
+
+// TestAnUpkeepBesideAnInstallLeavesItsProgram: an install puts a version's program in
+// its place, and then writes the record. The upkeep of the version before, which
+// Claude Code starts at the same moment as the plugin's, read the record before the
+// second step and removed what the first had put there, so that every entry ran a
+// program that wasn't there: each time the plugin brought a new version.
+func TestAnUpkeepBesideAnInstallLeavesItsProgram(t *testing.T) {
+	setup(t)
+	if _, err := Install(binary(t, t.TempDir(), "0.7.0"), "0.7.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	asInstalled("0.7.0")
+	unlock, err := standing.Lock(installLock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Rename(binary(t, filepath.Dir(own.Binary("0.8.0")), "0.8.0"), own.Binary("0.8.0"))
+	ended := beside(t)
+	time.Sleep(200 * time.Millisecond)
+	rec, _ := own.Read()
+	rec.Previous, rec.Version, rec.Binary = "0.7.0", "0.8.0", own.Binary("0.8.0")
+	own.Write(rec)
+	unlock()
+	ended()
+	for _, v := range []string{"0.7.0", "0.8.0"} {
+		if _, err := os.Stat(own.Binary(v)); err != nil {
+			t.Errorf("the program of %s is gone", v)
+		}
+	}
+}
+
+// TestWithNoRecordToGoByNoProgramGoes: a record that can't be read, as Windows refuses
+// it for a moment while another session's start writes it, was taken for none, and the
+// upkeep of the version before then removed the one on trial.
+func TestWithNoRecordToGoByNoProgramGoes(t *testing.T) {
+	setup(t)
+	defer func(was time.Duration) { own.Patience = was }(own.Patience)
+	own.Patience = 50 * time.Millisecond
+	if _, err := Install(binary(t, t.TempDir(), "0.7.0"), "0.7.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Switch(binary(t, t.TempDir(), "0.8.0"), "0.8.0", "0.7.0", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := own.Read(); rec.OnTrial == nil || rec.Previous != "0.7.0" {
+		t.Fatalf("0.8.0 should be on trial, watched by 0.7.0: %+v", rec)
+	}
+	asInstalled("0.7.0")
+	record := filepath.Join(own.Dir(), "install.json")
+	os.Rename(record, record+".aside")
+	os.Mkdir(record, 0o755) // there, and no one can read it
+	beside(t)()
+	os.Remove(record)
+	os.Rename(record+".aside", record)
+	for _, v := range []string{"0.7.0", "0.8.0"} {
+		if _, err := os.Stat(own.Binary(v)); err != nil {
+			t.Errorf("the program of %s is gone", v)
+		}
+	}
+	// With the record read again, what is no longer needed goes.
+	os.MkdirAll(filepath.Dir(own.Binary("0.6.5")), 0o755)
+	beside(t)()
+	if _, err := os.Stat(filepath.Dir(own.Binary("0.6.5"))); !os.IsNotExist(err) {
+		t.Error("a version no longer needed stays")
 	}
 }
 

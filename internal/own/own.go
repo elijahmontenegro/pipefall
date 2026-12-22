@@ -16,6 +16,8 @@ package own
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -267,14 +269,25 @@ func (m *Made) AddFolders(dirs ...string) {
 
 func recordPath() string { return filepath.Join(Dir(), "install.json") }
 
-// Read is the record, and whether there is one.
+// Patience is how long a record that is there and can't be read is tried again.
+// Tests shorten it.
+var Patience = 2 * time.Second
+
+// Read is the record, and whether there is one. Windows refuses to open it for a
+// moment while another session's start puts a new one in its place, so a record that
+// is there and can't be read is tried again for a while, and never taken for none at
+// once.
 func Read() (Record, bool) {
-	var r Record
-	data, err := os.ReadFile(recordPath())
-	if err != nil || json.Unmarshal(data, &r) != nil || r.Version == "" {
-		return Record{}, false
+	for deadline := time.Now().Add(Patience); ; time.Sleep(20 * time.Millisecond) {
+		var r Record
+		data, err := os.ReadFile(recordPath())
+		if err == nil && json.Unmarshal(data, &r) == nil && r.Version != "" {
+			return r, true
+		}
+		if errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
+			return Record{}, false
+		}
 	}
-	return r, true
 }
 
 // Write saves the record whole.

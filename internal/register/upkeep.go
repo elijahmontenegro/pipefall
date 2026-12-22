@@ -92,7 +92,7 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 				}
 			}
 		}
-		update.Prune(rec.Version, rec.Previous, release.Version)
+		prune()
 		own.ClearAsides(own.Asides()...)
 		if update.Due(project) {
 			if err := update.StartCheck(own.Self(), project); err != nil {
@@ -149,6 +149,23 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 		fmt.Fprintf(stdout, "{%s}", strings.Join(said, ", "))
 	}
 	return 0
+}
+
+// prune removes the programs of versions no longer needed, as the record says. An
+// install puts a version's program in its place before it writes the record, and both
+// under one lock. So the record is read under that lock too, and where it can't be
+// read nothing goes. Up to 0.6.0 it was read beforehand, and a record that couldn't be
+// read was taken for none: the version in use lost its program when sessions started
+// together while it was on trial, and whenever the plugin brought a new version.
+func prune() {
+	unlock, err := standing.Lock(installLock())
+	if err != nil {
+		return // the next start's upkeep does it
+	}
+	defer unlock()
+	if rec, ok := own.Read(); ok {
+		update.Prune(rec.Version, rec.Previous, release.Version)
+	}
 }
 
 // watch judges the version on trial, when this binary is the version before

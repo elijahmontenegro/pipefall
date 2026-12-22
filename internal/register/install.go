@@ -134,10 +134,15 @@ func activate(rec *own.Record, res *Result, src, version string, events hooks.Ev
 	return nil
 }
 
+// canWatch is the first version whose upkeep can be left to watch another on trial:
+// one before it can remove the program of the version it watches (prune).
+const canWatch = "0.6.1"
+
 // Switch makes self, the own copy's binary of version, current, for the
 // updater (`pipefall switch`). It never touches the Path.
 //   - With from, version goes in on trial: every entry runs it except the
 //     upkeep entry, which runs from's binary, the version that judges it.
+//     Where from can't be left to watch it (canWatch), version goes in for good.
 //   - With backFrom, version takes the place again of backFrom, a version
 //     on trial that failed for the reason why: backFrom is noted as bad, and
 //     its binary goes.
@@ -154,7 +159,8 @@ func Switch(self, version, from, backFrom, why string) error {
 	}
 	command, charges := own.Command(own.Binary(version)), scanCharges("", true)
 	events := hooks.For(command, charges)
-	if from != "" {
+	trial := from != "" && !release.Newer(canWatch, from)
+	if trial {
 		events = hooks.Watched(command, own.Command(own.Binary(from)), charges)
 	}
 	var res Result
@@ -163,8 +169,11 @@ func Switch(self, version, from, backFrom, why string) error {
 	}
 	switch {
 	case from != "":
-		now := time.Now().UTC()
-		rec.Previous, rec.OnTrial = from, &now
+		rec.Previous, rec.OnTrial = from, nil
+		if trial {
+			now := time.Now().UTC()
+			rec.OnTrial = &now
+		}
 		health.Clear(version)
 	case backFrom != "":
 		update.MarkBad(backFrom, why)

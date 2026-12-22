@@ -117,7 +117,7 @@ func newReleases(t *testing.T) *releases {
 	base := t.TempDir()
 	r := &releases{t: t, base: base, home: filepath.Join(base, "claude"), priv: priv, binary: binary,
 		file: release.File(runtime.GOOS, runtime.GOARCH), files: map[string][]byte{},
-		roles: roles{Key: base64.StdEncoding.EncodeToString(pub), Plugin: "0.2.0", Versions: map[string]string{}}}
+		roles: roles{Key: base64.StdEncoding.EncodeToString(pub), Plugin: "0.7.0", Versions: map[string]string{}}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if data, ok := r.files[req.URL.Path]; ok {
 			if strings.HasSuffix(req.URL.Path, "/RELEASES") {
@@ -141,7 +141,7 @@ func newReleases(t *testing.T) *releases {
 	os.MkdirAll(filepath.Join(base, "project"), 0o755)
 	os.MkdirAll(filepath.Join(r.home, "plugins"), 0o755)
 	os.WriteFile(filepath.Join(r.home, "plugins", "installed_plugins.json"),
-		[]byte(`{"version": 2, "plugins": {"pipefall@pipefall": [{"scope": "user", "version": "0.2.0"}]}}`), 0o644)
+		[]byte(`{"version": 2, "plugins": {"pipefall@pipefall": [{"scope": "user", "version": "0.7.0"}]}}`), 0o644)
 	os.WriteFile(filepath.Join(r.home, "settings.json"), []byte("{\n  \"theme\": \"dark\"\n}\n"), 0o644)
 	return r
 }
@@ -209,62 +209,62 @@ func (r *releases) age() {
 }
 
 // TestAnUpdateGoesInOnTrialAndBackWhenItFails runs the whole cycle, every
-// version as a process of its own: the plugin installs 0.2.0; `pipefall
-// update` puts 0.3.0 in on trial, watched by 0.2.0, whose upkeep hands over
-// once 0.3.0 has proven itself; then 0.3.1, which panics in its first real
-// run, and 0.3.2, which crashes in it, each go in on trial and are switched
-// back by 0.3.0's upkeep, and are not taken again; 0.3.3, whose first run
+// version as a process of its own: the plugin installs 0.7.0; `pipefall
+// update` puts 0.8.0 in on trial, watched by 0.7.0, whose upkeep hands over
+// once 0.8.0 has proven itself; then 0.8.1, which panics in its first real
+// run, and 0.8.2, which crashes in it, each go in on trial and are switched
+// back by 0.8.0's upkeep, and are not taken again; 0.8.3, whose first run
 // here fails, never goes in.
 func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 	r := newReleases(t)
-	r.publish("0.2.0", "good")
+	r.publish("0.7.0", "good")
 	plugin := filepath.Join(r.base, "plugin", "dist", filepath.Base(own.Binary("x")))
 	os.MkdirAll(filepath.Dir(plugin), 0o755)
 	os.WriteFile(plugin, r.binary, 0o755)
 	if out, code := r.pipefall(plugin, sessionStart, "upkeep"); code != 0 || out != "" {
 		t.Fatalf("the plugin's first run: %d %q", code, out)
 	}
-	old, v030 := own.Binary("0.2.0"), own.Binary("0.3.0")
+	old, v080 := own.Binary("0.7.0"), own.Binary("0.8.0")
 	r.entries(hooks.For(own.Command(old), nil), "after the plugin's first run")
 
-	// 0.3.0 goes in on trial, its upkeep entry still running 0.2.0.
-	r.publish("0.3.0", "good")
-	if out, code := r.pipefall(old, "", "update"); code != 0 || !strings.Contains(out, "0.3.0 is installed, on trial") {
+	// 0.8.0 goes in on trial, its upkeep entry still running 0.7.0.
+	r.publish("0.8.0", "good")
+	if out, code := r.pipefall(old, "", "update"); code != 0 || !strings.Contains(out, "0.8.0 is installed, on trial") {
 		t.Fatalf("pipefall update: %d %s", code, out)
 	}
-	if rec := r.record(); rec.Version != "0.3.0" || rec.Previous != "0.2.0" || rec.OnTrial == nil {
+	if rec := r.record(); rec.Version != "0.8.0" || rec.Previous != "0.7.0" || rec.OnTrial == nil {
 		t.Fatalf("the record after the update: %+v", rec)
 	}
-	r.entries(hooks.Watched(own.Command(v030), own.Command(old), nil), "0.3.0 on trial")
+	r.entries(hooks.Watched(own.Command(v080), own.Command(old), nil), "0.8.0 on trial")
 
-	// Its real runs end well; a day on, 0.2.0's upkeep hands over.
+	// Its real runs end well; a day on, 0.7.0's upkeep hands over.
 	for i := 0; i < 10; i++ {
-		if out, code := r.pipefall(v030, agentStart, "handover", "--part", "1", "--parts", "40"); code != 0 || out != "" {
-			t.Fatalf("a run of 0.3.0: %d %q", code, out)
+		if out, code := r.pipefall(v080, agentStart, "handover", "--part", "1", "--parts", "40"); code != 0 || out != "" {
+			t.Fatalf("a run of 0.8.0: %d %q", code, out)
 		}
 	}
 	r.pipefall(old, sessionStart, "upkeep")
 	if rec := r.record(); rec.OnTrial == nil {
-		t.Fatal("within the day, 0.3.0 was taken as proven")
+		t.Fatal("within the day, 0.8.0 was taken as proven")
 	}
 	r.age()
 	r.pipefall(old, sessionStart, "upkeep")
-	if rec := r.record(); rec.OnTrial != nil || rec.Version != "0.3.0" || rec.Previous != "0.2.0" {
-		t.Fatalf("after 0.3.0 proved itself: %+v", rec)
+	if rec := r.record(); rec.OnTrial != nil || rec.Version != "0.8.0" || rec.Previous != "0.7.0" {
+		t.Fatalf("after 0.8.0 proved itself: %+v", rec)
 	}
-	r.entries(hooks.For(own.Command(v030), nil), "0.3.0 proven")
+	r.entries(hooks.For(own.Command(v080), nil), "0.8.0 proven")
 	if _, err := os.Stat(old); err != nil {
 		t.Error("the version before went as soon as the new one was proven")
 	}
 
-	// 0.3.1 panics in its first real run; 0.3.2 crashes in it.
-	for _, c := range []struct{ version, role, why string }{{"0.3.1", "panics", "failed: panic"}, {"0.3.2", "crashes", "never ended"}} {
+	// 0.8.1 panics in its first real run; 0.8.2 crashes in it.
+	for _, c := range []struct{ version, role, why string }{{"0.8.1", "panics", "failed: panic"}, {"0.8.2", "crashes", "never ended"}} {
 		r.publish(c.version, c.role)
 		bin := own.Binary(c.version)
-		if out, code := r.pipefall(v030, "", "update"); code != 0 || !strings.Contains(out, c.version+" is installed, on trial") {
+		if out, code := r.pipefall(v080, "", "update"); code != 0 || !strings.Contains(out, c.version+" is installed, on trial") {
 			t.Fatalf("pipefall update to %s: %d %s", c.version, code, out)
 		}
-		r.entries(hooks.Watched(own.Command(bin), own.Command(v030), nil), c.version+" on trial")
+		r.entries(hooks.Watched(own.Command(bin), own.Command(v080), nil), c.version+" on trial")
 		out, code := r.pipefall(bin, agentStart, "handover", "--part", "1", "--parts", "40")
 		if c.role == "panics" && (code != 0 || out != "") {
 			t.Errorf("%s panicking still exits 0 and prints nothing: %d %q", c.version, code, out)
@@ -272,37 +272,37 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 		if c.role == "crashes" {
 			backdate(t, c.version) // the crashed run's note, as it stands a minute later
 		}
-		r.pipefall(v030, sessionStart, "upkeep")
-		if rec := r.record(); rec.Version != "0.3.0" || rec.OnTrial != nil {
-			t.Fatalf("after %s failed, 0.3.0's upkeep should have switched back: %+v", c.version, rec)
+		r.pipefall(v080, sessionStart, "upkeep")
+		if rec := r.record(); rec.Version != "0.8.0" || rec.OnTrial != nil {
+			t.Fatalf("after %s failed, 0.8.0's upkeep should have switched back: %+v", c.version, rec)
 		}
-		r.entries(hooks.For(own.Command(v030), nil), "switched back from "+c.version)
+		r.entries(hooks.For(own.Command(v080), nil), "switched back from "+c.version)
 		if why := update.Bad()[c.version]; !strings.Contains(why, c.why) {
 			t.Errorf("%s is noted bad as %q", c.version, why)
 		}
 		if _, err := os.Stat(bin); !os.IsNotExist(err) {
 			t.Errorf("%s's binary is still there", c.version)
 		}
-		if out, _ := r.pipefall(v030, "", "update"); !strings.Contains(out, "0.3.0 is the newest") {
+		if out, _ := r.pipefall(v080, "", "update"); !strings.Contains(out, "0.8.0 is the newest") {
 			t.Errorf("after %s was switched back, update took it again: %s", c.version, out)
 		}
 	}
 
-	// 0.3.3 fails its run here before anything points at it.
-	r.publish("0.3.3", "lies")
-	if out, code := r.pipefall(v030, "", "update"); code != 1 || !strings.Contains(out, "failed its first run here") {
+	// 0.8.3 fails its run here before anything points at it.
+	r.publish("0.8.3", "lies")
+	if out, code := r.pipefall(v080, "", "update"); code != 1 || !strings.Contains(out, "failed its first run here") {
 		t.Errorf("a release whose first run fails: %d %s", code, out)
 	}
-	r.entries(hooks.For(own.Command(v030), nil), "after 0.3.3's first run failed")
+	r.entries(hooks.For(own.Command(v080), nil), "after 0.8.3's first run failed")
 
 	// DISABLE_UPDATES turns off `pipefall update` as well.
 	t.Setenv("DISABLE_UPDATES", "true")
-	if out, code := r.pipefall(v030, "", "update"); code != 1 || !strings.Contains(out, "updates are off here (DISABLE_UPDATES in the environment)") {
+	if out, code := r.pipefall(v080, "", "update"); code != 1 || !strings.Contains(out, "updates are off here (DISABLE_UPDATES in the environment)") {
 		t.Errorf("with DISABLE_UPDATES: %d %s", code, out)
 	}
 	t.Setenv("DISABLE_UPDATES", "")
-	out, _ := r.pipefall(v030, "", "status", filepath.Join(r.base, "project"))
-	for _, want := range []string{"0.3.1 is not taken again", "0.3.2 is not taken again", "automatic updates off (DISABLE_AUTOUPDATER in the environment)"} {
+	out, _ := r.pipefall(v080, "", "status", filepath.Join(r.base, "project"))
+	for _, want := range []string{"0.8.1 is not taken again", "0.8.2 is not taken again", "automatic updates off (DISABLE_AUTOUPDATER in the environment)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status doesn't say %q:\n%s", want, out)
 		}
@@ -331,14 +331,14 @@ func backdate(t *testing.T, version string) {
 // checks nothing.
 func TestTheDailyCheckDoesntHoldUpTheSession(t *testing.T) {
 	r := newReleases(t)
-	r.publish("0.2.0", "good")
+	r.publish("0.7.0", "good")
 	plugin := filepath.Join(r.base, "plugin", "dist", filepath.Base(own.Binary("x")))
 	os.MkdirAll(filepath.Dir(plugin), 0o755)
 	os.WriteFile(plugin, r.binary, 0o755)
 	r.pipefall(plugin, sessionStart, "upkeep")
-	old := own.Binary("0.2.0")
+	old := own.Binary("0.7.0")
 	r.pipefall(old, sessionStart, "upkeep") // its first run, which Windows scans, with nothing due
-	r.publish("0.3.0", "good")
+	r.publish("0.8.0", "good")
 	r.slow = 2 * time.Second
 	t.Setenv("DISABLE_AUTOUPDATER", "")
 
@@ -351,10 +351,10 @@ func TestTheDailyCheckDoesntHoldUpTheSession(t *testing.T) {
 		t.Errorf("the upkeep took %s, waiting on the check", took)
 	}
 	t.Logf("the upkeep with a check due took %s", took.Round(time.Millisecond))
-	for deadline := time.Now().Add(60 * time.Second); r.record().Version != "0.3.0"; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(60 * time.Second); r.record().Version != "0.8.0"; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			last, _ := update.ReadLast()
-			t.Fatalf("the detached check didn't put 0.3.0 in: %+v", last)
+			t.Fatalf("the detached check didn't put 0.8.0 in: %+v", last)
 		}
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
@@ -371,7 +371,7 @@ func TestTheDailyCheckDoesntHoldUpTheSession(t *testing.T) {
 	if n := r.indexed.Load(); n != 1 {
 		t.Errorf("the index was fetched %d times in the day", n)
 	}
-	if last, _ := update.ReadLast(); last.Failed || !strings.Contains(last.Outcome, "0.3.0 is installed, on trial") {
+	if last, _ := update.ReadLast(); last.Failed || !strings.Contains(last.Outcome, "0.8.0 is installed, on trial") {
 		t.Errorf("the check's outcome: %+v", last)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 // homeLink makes link lead to target: a symbolic link where this machine
@@ -77,4 +78,32 @@ func TestAProjectsPlaceIsInTheSharedStateFolder(t *testing.T) {
 	if got, want := Place(filepath.Join(config, "given"), sessions), filepath.Join(config, "given", "-work-app"); got != want {
 		t.Errorf("in a folder given: %q, want %q", got, want)
 	}
+}
+
+// TestARecordBeingReplacedIsReadAgain: a record that is there and can't be read, as
+// Windows refuses it for a moment while it is being replaced, is waited for; one that
+// isn't there is none at once, and one that stays unreadable is none after a while.
+func TestARecordBeingReplacedIsReadAgain(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	began := time.Now()
+	if _, ok := Read(); ok || time.Since(began) > Patience/2 {
+		t.Errorf("with no record: %v after %s", ok, time.Since(began))
+	}
+	os.MkdirAll(recordPath(), 0o755) // there, and no one can read it
+	written := make(chan struct{})
+	defer func() { <-written }()
+	go func() {
+		defer close(written)
+		time.Sleep(150 * time.Millisecond)
+		os.Remove(recordPath())
+		Write(Record{Version: "0.7.0"})
+	}()
+	// For the moment between the two steps above there is none: that is an answer too.
+	for range 3 {
+		if rec, ok := Read(); ok && rec.Version == "0.7.0" {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Error("a record that could be read a moment later was given up")
 }
