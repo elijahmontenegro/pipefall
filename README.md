@@ -255,34 +255,35 @@ neither do `claude -p` and the Agent SDK. To turn restores off, see
 
 A handover and a restore are filled the same way, to about 2,000 lines:
 
-- **The newest work goes in first, always in full.** Then comes the work before
-  it, newest first, a whole stretch at a time, for as long as the transcript stays
-  within about 2,000 lines, or ends up nearer to that than without it. A stretch
-  is the work between two compactions. An agent that never compacted is one
-  stretch.
-- **For a handover, that's the charge's work:** every agent of the charge in the
-  project whose work has ended, in the order they ended, whichever session started
-  them. Agents that worked side by side all count. One that's still running is
-  left out. Once it ends, the next new agent gets all of its work.
-- **For a restore, it's the session's own work.**
+- **The newest work goes in first, always in full,** however long it is.
+  - For a restore, that's everything since the session last compacted.
+  - For a handover, it's everything the charge's agents have finished since one of
+    them last took over. When they work one after another, that's the last agent's
+    work. When a dozen worked side by side, it's the work of all twelve.
+- **Then comes the work before it,** newest first, a whole stretch at a time, for as
+  long as the transcript stays within about 2,000 lines, or ends up nearer to that
+  than without it. A stretch is the work between two compactions. An agent that
+  never compacted is one stretch.
+- **For a handover, every agent of the charge in the project counts,** whichever
+  session started it. One that's still running is left out. Once it ends, the next
+  new agent gets all of its work. It doesn't count as having taken over until then,
+  so if you start two new agents together, both get the same handover.
 - **What's older comes as summaries.** Where the transcript stops partway through
   a session, the summaries Claude Code wrote at its earlier compactions come first.
   If there are too many, the older ones are dropped, with a note where they were.
-- **The hooks can carry only so much:** 40 parts, roughly 3,500 to 4,000 lines,
-  depending on how long the lines are. If the newest stretch alone is longer than
-  that, its oldest turns are dropped, with a note pointing to them in the whole
-  record.
+- **The hooks can carry only so much:** 40 parts, roughly 3,000 to 3,500 lines,
+  depending on how long the lines are. If the newest work alone is longer than
+  that, its oldest turns are dropped. A note in their place says how many lines
+  went and whose they were, and the whole record has them.
 
 If you've turned auto-compact off, a charge's agents stop when their context
 fills, so each agent is one stretch and there are no summaries. If you haven't,
 Claude Code compacts an agent when its context fills, and it goes on from the
-summary. Then each stretch counts by itself, and the older ones can be in the
-handover as summaries.
+summary. Then each stretch counts by itself: the agent's last one is its newest
+work, and the ones before it go in if there's room, or else as summaries.
 
-On the machine pipefall was built on, a handover usually holds the work of five to
-eight agents. If more agents than that finish before you start the next one, say
-after a dozen worked side by side, the ones that ended first don't fit, and
-nothing hands their work on. `pipefall transcript` still writes out any of them.
+On the machine pipefall was built on, the agents of a charge mostly work one after
+another, and a handover usually holds the work of five to eight of them.
 
 ## How does pipefall update?
 

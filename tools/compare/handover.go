@@ -36,7 +36,9 @@ import (
 //
 // What had ended by a start is read here from the logs on their own, not by
 // pipefall's code: an agent was still running when it went on after the start
-// with no new message to it.
+// with no new message to it. So is whether an agent's work was in what was
+// handed on, or only its name, the rest left out to fit the parts: by whether
+// its last words are there.
 
 // replay is a charge replayed.
 type replay struct {
@@ -52,17 +54,23 @@ type replay struct {
 type worker struct {
 	session, id string
 	path        string
-	records     []record
-	grown       int64 // how much of the log its copy holds
+	// begun is when the agent started: the time of its first user's record, its
+	// first step. Claude Code can put copies of what the person told the session
+	// before that one, with the times they were said.
+	begun   time.Time
+	records []record
+	grown   int64 // how much of the log its copy holds
 }
 
 // record is a record of a log: when it was made, where it ends, what it is of
-// the conversation, and whether it is the agent's own words or call.
+// the conversation, whether it is the agent's own words or call, and a line of
+// those words to know them by.
 type record struct {
-	at   time.Time
-	end  int64
-	kind string // "asked", "worked", "ended", or "" for no part of it
-	own  bool
+	at    time.Time
+	end   int64
+	kind  string // "asked", "worked", "ended", or "" for no part of it
+	own   bool
+	words string
 }
 
 // note is what a session's log records of an agent's end.
@@ -79,22 +87,25 @@ func (w *worker) short() string {
 	return w.id
 }
 
-// begun is when the agent started, and last, when its log was last written.
-func (w *worker) begun() time.Time { return w.records[0].at }
-func (w *worker) last() time.Time  { return w.records[len(w.records)-1].at }
+// last is when the agent's log was last written.
+func (w *worker) last() time.Time { return w.records[len(w.records)-1].at }
 
-// upto is how much of the agent's log had been written by a time, and when it
-// was last written then.
-func (w *worker) upto(at time.Time) (int64, time.Time) {
-	var end int64
-	var last time.Time
+// upto is how much of the agent's log had been written by a time, when it was
+// last written then, and a line of the agent's last words in it.
+func (w *worker) upto(at time.Time) (end int64, last time.Time, words string) {
+	if at.Before(w.begun) {
+		return 0, last, ""
+	}
 	for _, r := range w.records {
 		if r.at.After(at) {
 			break
 		}
 		end, last = r.end, r.at
+		if r.words != "" {
+			words = r.words
+		}
 	}
-	return end, last
+	return end, last, words
 }
 
 // stood is what the agent was doing at a time: "running", "ended", or "" when
@@ -122,9 +133,13 @@ func (w *worker) stood(at time.Time) string {
 	return "ended"
 }
 
-// handed is what one build handed an agent that started.
+// handed is what one build handed an agent that started: the agents it holds,
+// whether some of their work was left out to fit the parts, and those of them
+// whose last words, and so all of their work, were.
 type handed struct {
 	ids   []string
+	over  bool
+	cut   []string
 	lines int
 	parts int
 	took  time.Duration
@@ -217,8 +232,8 @@ func chargesOf(projects []string) ([]*replay, error) {
 				continue
 			}
 			session := filepath.Base(filepath.Dir(filepath.Dir(log)))
-			w := &worker{session: session, id: strings.TrimPrefix(claude.Stem(log), "agent-"), path: log, records: recordsOf(log)}
-			if len(w.records) > 0 {
+			w := &worker{session: session, id: strings.TrimPrefix(claude.Stem(log), "agent-"), path: log}
+			if w.read(); len(w.records) > 0 {
 				r.agents = append(r.agents, w)
 				r.sessions[session] = nil
 			}
@@ -230,27 +245,32 @@ func chargesOf(projects []string) ([]*replay, error) {
 	for i, r := range list {
 		r.number = i + 1
 		r.starts = slices.Clone(r.agents)
-		slices.SortFunc(r.starts, func(a, b *worker) int { return a.begun().Compare(b.begun()) })
+		slices.SortFunc(r.starts, func(a, b *worker) int { return a.begun.Compare(b.begun) })
 	}
 	return list, nil
 }
 
-// recordsOf reads what the replay needs of an agent's log. A record with no
-// time of its own goes with the one before it.
-func recordsOf(path string) []record {
-	f, err := os.Open(path)
+// read reads what the replay needs of the agent's log. A record with no time of
+// its own goes with the one before it.
+func (w *worker) read() {
+	f, err := os.Open(w.path)
 	if err != nil {
-		return nil
+		return
 	}
 	defer f.Close()
 	var list []record
+	defer func() {
+		if w.records = list; w.begun.IsZero() && len(list) > 0 {
+			w.begun = list[0].at
+		}
+	}()
 	end := int64(0)
 	reader := bufio.NewReaderSize(f, 1<<20)
 	for {
 		line, err := reader.ReadBytes('\n')
 		end += int64(len(line))
 		if err != nil && len(line) == 0 {
-			return list
+			return
 		}
 		var r struct {
 			Type      string `json:"type"`
@@ -273,6 +293,9 @@ func recordsOf(path string) []record {
 			continue
 		}
 		rec := record{at: at, end: end}
+		if r.Type == "user" && w.begun.IsZero() {
+			w.begun = at
+		}
 		text := string(r.Message.Content)
 		switch {
 		case r.Type == "user" && (r.Companion || r.Own):
@@ -300,12 +323,45 @@ func recordsOf(path string) []record {
 		default:
 			rec.kind, rec.own = "worked", true
 		}
+		if rec.own {
+			rec.words = lineOf(r.Message.Content)
+		}
 		// Times can step back a little between two records written together.
 		if n := len(list); n > 0 && rec.at.Before(list[n-1].at) {
 			rec.at = list[n-1].at
 		}
 		list = append(list, rec)
 	}
+}
+
+// lineOf is a line of a message's words, or of the report it hands back, as a
+// transcript prints it: its longest, as far as 200 characters, among those with no
+// tag, which a transcript may leave out. "" when it has none.
+func lineOf(content json.RawMessage) string {
+	var blocks []struct {
+		Text  string `json:"text"`
+		Name  string `json:"name"`
+		Input struct {
+			Message string `json:"message"`
+		} `json:"input"`
+	}
+	json.Unmarshal(content, &blocks)
+	longest := ""
+	for _, b := range blocks {
+		words := b.Text
+		if b.Name == "SubagentHandback" {
+			words = b.Input.Message
+		}
+		for l := range strings.Lines(words) {
+			if l = strings.TrimSpace(l); len(l) > len(longest) && !strings.Contains(l, "<") {
+				longest = l
+			}
+		}
+	}
+	if r := []rune(longest); len(r) > 200 {
+		return string(r[:200])
+	}
+	return longest
 }
 
 // notes reads, once, what the sessions' logs record of the charge's agents'
@@ -382,7 +438,7 @@ func (r *replay) run(o *options, a, b *side, newest int, lines bool) (report str
 		}
 		line := fmt.Sprintf("  start %d of %d, %s:", len(r.starts)-len(starts)+i+1, len(r.starts), w.short())
 		for _, s := range []*side{a, b} {
-			h := stage.next(s)
+			h := stage.next(s, w)
 			got[s] = append(got[s], h)
 			line += fmt.Sprintf(" %s %d agents, %d lines, %d parts;", s.name, len(h.ids), h.lines, h.parts)
 		}
@@ -409,7 +465,7 @@ func (r *replay) run(o *options, a, b *side, newest int, lines bool) (report str
 func (r *replay) running(w *worker) map[string]bool {
 	list := map[string]bool{}
 	for _, other := range r.agents {
-		if other != w && other.stood(w.begun()) == "running" {
+		if other != w && other.stood(w.begun) == "running" {
 			list[other.id] = true
 		}
 	}
@@ -418,18 +474,21 @@ func (r *replay) running(w *worker) map[string]bool {
 
 // sum says what a build handed on over the starts.
 func (r *replay) sum(s *side, starts []*worker, got []handed) (string, bool) {
-	var counts, lines []int
-	var took time.Duration
-	var early, failed []string
+	var counts, lines, room []int
+	var took, longest time.Duration
+	var early, over, failed []string
 	for i, w := range starts {
 		h := got[i]
-		took += h.took
+		took, longest = took+h.took, max(longest, h.took)
 		if h.err != nil {
 			failed = append(failed, fmt.Sprintf("%d (%v)", i+1, h.err))
 			continue
 		}
 		if len(h.ids) > 0 {
-			counts, lines = append(counts, len(h.ids)), append(lines, h.lines)
+			counts, lines, room = append(counts, len(h.ids)), append(lines, h.lines), append(room, h.parts)
+		}
+		if h.over {
+			over = append(over, w.short())
 		}
 		running := r.running(w)
 		for _, id := range h.ids {
@@ -440,29 +499,42 @@ func (r *replay) sum(s *side, starts []*worker, got []handed) (string, bool) {
 		}
 	}
 	// An agent's work is lost when it had ended, agents started after, and none
-	// of them was handed it. One that ended before a start that isn't replayed
-	// may have been handed on then.
-	var lost []string
+	// of them was handed it. Where one was handed its name but none of its work,
+	// the work before it filling the parts, that is said apart. One that ended
+	// before a start that isn't replayed may have been handed on then.
+	var lost, cut []string
 	for _, w := range r.agents {
-		if !starts[0].begun().Equal(r.starts[0].begun()) && !w.last().After(r.starts[len(r.starts)-len(starts)-1].begun()) {
+		if !starts[0].begun.Equal(r.starts[0].begun) && !w.last().After(r.starts[len(r.starts)-len(starts)-1].begun) {
 			continue
 		}
-		after, given := 0, false
+		after, given, short := 0, false, false
 		for i, next := range starts {
-			if next == w || !next.begun().After(w.last()) || w.stood(next.begun()) != "ended" || got[i].err != nil {
+			if next == w || !next.begun.After(w.last()) || w.stood(next.begun) != "ended" || got[i].err != nil {
 				continue
 			}
 			after++
-			given = given || slices.Contains(got[i].ids, "agent-"+w.id)
+			switch id := "agent-" + w.id; {
+			case slices.Contains(got[i].cut, id):
+				short = true
+			case slices.Contains(got[i].ids, id):
+				given = true
+			}
 		}
-		if after > 0 && !given {
+		switch {
+		case after == 0 || given:
+		case short:
+			cut = append(cut, w.short())
+		default:
 			lost = append(lost, w.short())
 		}
 	}
 	slices.Sort(lost)
-	t := fmt.Sprintf("  %s: %d starts handed on work: %s agents, %s lines; %.1f s a start\n", s.name, len(counts), spreadOf(counts), spreadOf(lines),
-		took.Seconds()/float64(max(len(starts), 1)))
+	slices.Sort(cut)
+	t := fmt.Sprintf("  %s: %d starts handed on work: %s agents, %s lines, %s parts; %.1f s a start, %.1f at most\n", s.name, len(counts),
+		spreadOf(counts), spreadOf(lines), spreadOf(room), took.Seconds()/float64(max(len(starts), 1)), longest.Seconds())
 	t += fmt.Sprintf("     finished agents left out of every later start: %d%s\n", len(lost), named(lost))
+	t += fmt.Sprintf("     starts handed more work than fits the parts, its oldest left out: %d%s\n", len(over), named(over))
+	t += fmt.Sprintf("     finished agents handed on by name only, all of their work left out so: %d%s\n", len(cut), named(cut))
 	t += fmt.Sprintf("     starts handed the work of an agent still running: %d%s\n", len(early), named(early))
 	if len(failed) > 0 {
 		t += fmt.Sprintf("     starts that failed: %d%s\n", len(failed), named(failed))
@@ -538,13 +610,13 @@ func (s *stage) close() {
 // agent's log as far as it had been written, the sessions' notes, and the
 // sessions running.
 func (s *stage) grow(starting *worker) error {
-	at := starting.begun()
+	at := starting.begun
 	live := map[string]bool{}
 	for _, w := range s.r.agents {
 		if w == starting {
 			continue
 		}
-		end, last := w.upto(at)
+		end, last, _ := w.upto(at)
 		if end == 0 {
 			continue
 		}
@@ -600,9 +672,9 @@ func appendStretch(to, from string, start, end int64) error {
 	return errors.Join(err, out.Close())
 }
 
-// next is what a build hands an agent that starts now: `pipefall next` renders
-// it as the hook does, into a folder that is read and taken away.
-func (s *stage) next(b *side) handed {
+// next is what a build hands the agent starting: `pipefall next` renders it as
+// the hook does, into a folder that is read and taken away.
+func (s *stage) next(b *side, starting *worker) handed {
 	data := filepath.Join(s.dir, "state-"+b.name)
 	defer os.RemoveAll(data)
 	cmd := exec.Command(b.bin, "next", s.r.kind, "--project", s.project, "--data", data)
@@ -628,8 +700,21 @@ func (s *stage) next(b *side) handed {
 		return h
 	}
 	h.ids, h.lines, h.parts = logs.SessionIDs(string(doc)), strings.Count(string(doc), "\n")+1, len(parts.Cut(string(doc)))
+	if h.over = bytes.Contains(doc, []byte("\n"+leftOut)); !h.over {
+		return h
+	}
+	for _, w := range s.r.agents {
+		_, _, words := w.upto(starting.begun)
+		if id := "agent-" + w.id; words != "" && slices.Contains(h.ids, id) && !bytes.Contains(doc, []byte(words)) {
+			h.cut = append(h.cut, id)
+		}
+	}
 	return h
 }
+
+// leftOut opens the line a transcript has where work was left out to fit it
+// within its parts.
+const leftOut = "**Left out for length.**"
 
 // idler is a process that does nothing, for a session of the replay to be
 // listed as running with.

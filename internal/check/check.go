@@ -3,10 +3,11 @@
 // project. It waits for the agent's first reply, then checks, from its own
 // log and pipefall's errors.log:
 //   - the handover the hook inserted, known by the hooks Claude Code records
-//     as having printed it: which of the charge's agents it holds, its parts
-//     in order and none missing, and joined as Claude Code joins them, equal
-//     byte for byte to a transcript the hook rendered (and which one); or,
-//     when none went in, whether one was due;
+//     as having printed it: which of the charge's agents it holds, and whose
+//     work was left out of it to fit the parts; its parts in order and none
+//     missing, and joined as Claude Code joins them, equal byte for byte to a
+//     transcript the hook rendered (and which one); or, when none went in,
+//     whether one was due;
 //   - the model it runs on, and what failed;
 //   - its memory: every line of its memory's index among what it was given.
 //
@@ -39,6 +40,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/render"
 	"github.com/elijahmontenegro/pipefall/internal/sent"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
@@ -133,7 +135,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	records := decode(raw)
 	given := attachments(records)
-	started := start(records, log)
+	started := began(log)
 	folder := filepath.Join(carry.DataRoot(a.Options["data"]), filepath.Base(projectFolder))
 
 	if in, ok := insertion(raw, logs.HandoverKind); !ok {
@@ -145,6 +147,11 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	} else {
 		if held := logs.SessionIDs(in.Text()); !show && len(held) > 0 {
 			fmt.Fprintf(stdout, "agents handed on: %d, the newest last: %s\n", len(held), strings.Join(held, ", "))
+			for line := range strings.Lines(in.Text()) {
+				if strings.HasPrefix(line, render.LeftOut) {
+					fmt.Fprintf(stdout, "  %s\n", strings.TrimSpace(line))
+				}
+			}
 		}
 		report(stdout, in, renderings(folder), "a transcript", log, show)
 	}
@@ -223,9 +230,8 @@ func firstReply(projectFolder, id string, wait time.Duration) string {
 }
 
 // newestStart is the id of the newest agent of a charge to start in the
-// project, by the first time its log records, or "". An agent's type is its
-// meta file's, or, where that file can't be read, the one its log's
-// SubagentStart hook names.
+// project, or "". An agent's type is its meta file's, or, where that file can't
+// be read, the one its log's SubagentStart hook names.
 func newestStart(projectFolder, project string) string {
 	isCharge := map[string]bool{}
 	newest, newestTime := "", time.Time{}
@@ -256,34 +262,19 @@ func newestStart(projectFolder, project string) string {
 			if !takes {
 				continue
 			}
-			if began := startOf(log); newest == "" || began.After(newestTime) {
-				newest, newestTime = strings.TrimPrefix(claude.Stem(log), "agent-"), began
+			if at := began(log); newest == "" || at.After(newestTime) {
+				newest, newestTime = strings.TrimPrefix(claude.Stem(log), "agent-"), at
 			}
 		}
 	}
 	return newest
 }
 
-// startOf is when an agent started: the first time among its log's first
-// lines, else its log's own time.
-func startOf(log string) time.Time {
-	if f, err := os.Open(log); err == nil {
-		defer f.Close()
-		reader := bufio.NewReaderSize(f, 1<<16)
-		for range 50 {
-			line, err := reader.ReadBytes('\n')
-			var r struct {
-				Timestamp string `json:"timestamp"`
-			}
-			if json.Unmarshal(line, &r) == nil && r.Timestamp != "" {
-				if t, err := time.Parse(time.RFC3339Nano, r.Timestamp); err == nil {
-					return t
-				}
-			}
-			if err != nil {
-				break
-			}
-		}
+// began is when an agent started, or, where its log gives no time, when that
+// was last written.
+func began(log string) time.Time {
+	if at := logs.Began(log); !at.IsZero() {
+		return at
 	}
 	if info, err := os.Stat(log); err == nil {
 		return info.ModTime()
@@ -474,21 +465,6 @@ func renderings(folder string) []string {
 		paths[i] = f.path
 	}
 	return paths
-}
-
-// start is when the agent started: its first record's time, else its log's.
-func start(records []map[string]any, log string) time.Time {
-	for _, r := range records {
-		if stamp, ok := r["timestamp"].(string); ok {
-			if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
-				return t
-			}
-		}
-	}
-	if info, err := os.Stat(log); err == nil {
-		return info.ModTime()
-	}
-	return time.Now()
 }
 
 // failures counts the entries errors.log holds for the agent.

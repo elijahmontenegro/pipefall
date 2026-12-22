@@ -1,6 +1,7 @@
 package charge_test
 
 import (
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -243,6 +244,108 @@ func TestTheLineageAsItStoodAtATime(t *testing.T) {
 	}
 	if l := o.lineage(clock(8, 0)); len(l.Ended)+len(l.Running) != 0 {
 		t.Errorf("before any started: %+v", l)
+	}
+}
+
+// TestTheNewestWorkIsAllThatEndedSinceTheLastFinishedStart: agents one after
+// another leave one agent's work as the newest, the one before. However many
+// ran side by side, all of theirs is, for each agent that starts after them,
+// until one of those has ended itself.
+func TestTheNewestWorkIsAllThatEndedSinceTheLastFinishedStart(t *testing.T) {
+	o := newOrchard(t)
+	newest := func(starting string, at time.Time, want string) {
+		t.Helper()
+		l := charge.LineageOf(o.Folder, "builder", starting, at)
+		if got := ids(l.Ended[len(l.Ended)-l.Newest():]); got != want {
+			t.Errorf("at %s: the newest work is %q, want %q, of %q", at.Format("15:04"), got, want, ids(l.Ended))
+		}
+	}
+	o.builder("s1", "one", clock(9, 0)).HandedBack("One is built.")
+	newest("two", clock(9, 30), "one")
+	o.builder("s1", "two", clock(9, 30)).HandedBack("Two is built.")
+	newest("cc", clock(10, 0), "two")
+	for i, id := range []string{"cc", "aa", "ff", "bb"} {
+		o.builder("s1", id, clock(10, 0)).Said("Reading.").At(clock(10, 20+i)).HandedBack(id + " is built.")
+	}
+	newest("next", clock(12, 0), "cc aa ff bb")
+	// Two start after them at the same moment: neither has anything to hand on
+	// while it runs, so both are given what the four did.
+	next := o.builder("s1", "next", clock(12, 0)).At(clock(12, 5)).Said("On it.")
+	beside := o.builder("s1", "beside", clock(12, 0)).At(clock(12, 6)).Said("On it.")
+	newest("beside", clock(12, 0), "cc aa ff bb")
+	next.At(clock(12, 30)).HandedBack("Next is built.")
+	beside.At(clock(14, 0)).HandedBack("Beside is built.")
+	newest("after", clock(13, 0), "next")
+	// Once both have ended, one started since only the first had: what the
+	// second did is newer than any start that ended, so it is new with it.
+	o.builder("s1", "after", clock(13, 0)).HandedBack("After is built.")
+	newest("last", clock(15, 0), "after beside")
+	// Messaged again, an agent goes on from what it was given when it started.
+	o.builder("s1", "asked", clock(16, 0)).HandedBack("Asked is built.").At(clock(18, 0)).Asked("One more thing.").HandedBack("That too.")
+	o.builder("s1", "meanwhile", clock(17, 0)).HandedBack("Meanwhile is built.")
+	newest("", clock(19, 0), "meanwhile asked")
+	if (charge.Lineage{}).Newest() != 0 {
+		t.Error("a charge with no history has newest work")
+	}
+}
+
+// TestAnAgentStartsWithItsFirstStep: Claude Code opens a new agent's log with
+// copies of what the person had told its session, with the times they were
+// said. Agents one after another, all started since the person last spoke, began
+// one after another all the same.
+func TestAnAgentStartsWithItsFirstStep(t *testing.T) {
+	o := newOrchard(t)
+	for i, id := range []string{"one", "two", "three"} {
+		made.Agent(t, o.Folder, "s1", id, "builder", o.Real).At(clock(12+i, 0)).Told(clock(8, 0), "Plant the orchard.").Told(clock(9, 0), "Pears first.").
+			Asked("Build the step of " + id + ".").HandedBack(id + " is built.")
+	}
+	l := o.lineage(time.Time{})
+	if ids(l.Ended) != "one two three" || l.Newest() != 1 || !l.Ended[1].Began.Equal(clock(13, 0)) {
+		t.Errorf("the lineage: %q, of which %d newest; the second began at %s", ids(l.Ended), l.Newest(), l.Ended[1].Began)
+	}
+	// Before its first step, an agent is not there.
+	if l := o.lineage(clock(12, 30)); ids(l.Ended) != "one" || len(l.Running) != 0 {
+		t.Errorf("at half past twelve: %q, running %q", ids(l.Ended), ids(l.Running))
+	}
+}
+
+// TestNoFinishedAgentIsPassedOver: however agents of a charge start and end,
+// each one's work is among the newest for the first agent to start after its
+// end.
+func TestNoFinishedAgentIsPassedOver(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	for range 300 {
+		agents := make([]charge.Agent, 2+random.IntN(12))
+		for i := range agents {
+			began := clock(9, 0).Add(time.Duration(random.IntN(200)) * time.Minute)
+			agents[i] = charge.Agent{Began: began, Ended: began.Add(time.Duration(random.IntN(90)) * time.Minute)}
+		}
+		slices.SortFunc(agents, func(a, b charge.Agent) int { return a.Ended.Compare(b.Ended) })
+		for i, a := range agents {
+			first := -1
+			for j, b := range agents {
+				if j != i && !b.Began.Before(a.Ended) && (first < 0 || b.Began.Before(agents[first].Began)) {
+					first = j
+				}
+			}
+			if first < 0 {
+				continue
+			}
+			// What had ended when that one started, itself aside.
+			var l charge.Lineage
+			at := -1
+			for j, b := range agents {
+				if j != first && !b.Ended.After(agents[first].Began) {
+					if j == i {
+						at = len(l.Ended)
+					}
+					l.Ended = append(l.Ended, b)
+				}
+			}
+			if at < len(l.Ended)-l.Newest() {
+				t.Fatalf("agent %d of %v is not among the newest %d of the %d the next start finds", i, agents, l.Newest(), len(l.Ended))
+			}
+		}
 	}
 }
 

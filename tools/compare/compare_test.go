@@ -203,7 +203,8 @@ func clock(hour, minute int) time.Time { return time.Date(2026, 3, 1, hour, minu
 
 // TestEveryPastStartOfAChargeIsReplayedAsItStood: for each agent that started,
 // what the charge's logs held then is handed on: agents side by side are all
-// there, one in the middle of a run is not, and nothing written later is. The
+// there, one in the middle of a run is not, and nothing written later is. An
+// agent starts with its first step, whatever its log says was said before. The
 // report gives counts and short ids, never a word of the logs.
 func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
 	folder, project := orchard(t)
@@ -219,7 +220,8 @@ func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
 	builder("cuts0000", clock(10, 3)).Said("Secret half.").At(clock(15, 0)).Asked("Go on.").HandedBack("Secret report.")
 	main.At(clock(11, 45)).Notified("cuts0000", "stopped")
 	builder("cccc0000", clock(12, 0)).At(clock(12, 30)).HandedBack("Secret report.")
-	builder("dddd0000", clock(14, 0)).At(clock(14, 30)).HandedBack("Secret report.")
+	made.Agent(t, folder, "s1", "dddd0000", "builder", project).At(clock(14, 0)).Told(clock(7, 0), "Secret plan.").Told(clock(10, 30), "Secret aside.").
+		Asked("Secret step.").At(clock(14, 30)).HandedBack("Secret report.")
 	made.Agent(t, folder, "s1", "look0000", "Explore", project).At(clock(11, 0)).Asked("Look.").HandedBack("Seen.")
 
 	charges, err := chargesOf([]string{project})
@@ -240,7 +242,8 @@ func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
 		"; 1 still running\n",
 		"start 7 of 7, dddd0000: A 6 agents, ",
 		"  B: 6 starts handed on work: 1 (1 to 6) agents, ",
-		"     finished agents left out of every later start: 0\n     starts handed the work of an agent still running: 0\n",
+		"     finished agents left out of every later start: 0\n     starts handed more work than fits the parts, its oldest left out: 0\n" +
+			"     finished agents handed on by name only, all of their work left out so: 0\n     starts handed the work of an agent still running: 0\n",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("no %q in:\n%s", want, report)
@@ -271,15 +274,50 @@ func TestTheReplaySaysWhatABuildLoses(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := charges[0]
-	got := []handed{{}, {ids: []string{"agent-one00000"}, lines: 60}, {ids: []string{"agent-one00000", "agent-busy0000"}, lines: 90}, {ids: []string{"agent-one00000"}, lines: 70}}
+	got := []handed{{}, {ids: []string{"agent-one00000"}, lines: 60, parts: 1}, {ids: []string{"agent-one00000", "agent-busy0000"}, lines: 90, parts: 2},
+		{ids: []string{"agent-one00000"}, lines: 70, parts: 1}}
 	text, ok := r.sum(&side{name: "B"}, r.starts, got)
 	if ok || !strings.Contains(text, "left out of every later start: 1: two00000\n") || !strings.Contains(text, "agent still running: 1: two00000\n") ||
-		!strings.Contains(text, "3 starts handed on work: 1 (1 to 2) agents, 70 (60 to 90) lines") {
+		!strings.Contains(text, "3 starts handed on work: 1 (1 to 2) agents, 70 (60 to 90) lines, 1 (1 to 2) parts;") {
 		t.Errorf("%v:\n%s", ok, text)
+	}
+	// Named in a start's handover with none of its work there, for want of parts,
+	// an agent is not lost for the size the build chose; that is said apart.
+	got[3] = handed{ids: []string{"agent-one00000", "agent-two00000"}, cut: []string{"agent-one00000", "agent-two00000"}, lines: 90, parts: 40}
+	text, _ = r.sum(&side{name: "B"}, r.starts, got)
+	if !strings.Contains(text, "left out of every later start: 0\n") || !strings.Contains(text, "all of their work left out so: 1: two00000\n") {
+		t.Errorf("work the parts left out:\n%s", text)
 	}
 	got[3] = handed{err: errors.New("exit status 1")}
 	if text, ok := r.sum(&side{name: "B"}, r.starts, got); ok || !strings.Contains(text, "starts that failed: 1: 4 (exit status 1)\n") {
 		t.Errorf("a failure is not said:\n%s", text)
+	}
+}
+
+// TestTheReplaySeesWhatThePartsLeaveOut: agents side by side whose work takes
+// more than the 40 parts are all named in the next start's handover, and the
+// replay says whose work is not in it, by their last words, which the logs
+// give.
+func TestTheReplaySeesWhatThePartsLeaveOut(t *testing.T) {
+	folder, project := orchard(t)
+	wide := strings.Repeat("a wide line, ", 80)
+	for i := range 5 {
+		id := fmt.Sprintf("wide%04d", i)
+		l := made.Agent(t, folder, "s1", id, "builder", project).At(clock(9, 0))
+		l.Many(100, func(k int) { l.Asked(fmt.Sprintf("Weigh crate %d.", k)).Said(wide) })
+		l.At(clock(11, i)).HandedBack("What came of " + id + ", in a line of its own.")
+	}
+	made.Agent(t, folder, "s1", "next0000", "builder", project).At(clock(12, 0)).Asked("Build.").HandedBack("Built.")
+	charges, err := chargesOf([]string{project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &side{name: "B", bin: testBin}
+	report, ok := charges[0].run(testOptions(t), b, b, 1, true)
+	if !ok || !strings.Contains(report, "start 6 of 6, next0000: B 5 agents, ") || !strings.Contains(report, "its oldest left out: 1: next0000\n") ||
+		!strings.Contains(report, "all of their work left out so: 1: wide0000\n") ||
+		!strings.Contains(report, "left out of every later start: 0\n") {
+		t.Errorf("%v:\n%s", ok, report)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/carry"
+	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
@@ -89,7 +90,9 @@ func (r *run) render(ev Event) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	written, err := carry.Transcript([]logs.Upto{{Path: ev.Log, Size: ev.Size}}, "--parts", strconv.Itoa(Count), "-o", out+string(filepath.Separator))
+	// A session goes on from its own log alone.
+	lineage := charge.Lineage{Ended: []charge.Agent{{Upto: logs.Upto{Path: ev.Log, Size: ev.Size}}}}
+	written, err := carry.Transcript(lineage, "--parts", strconv.Itoa(Count), "-o", out+string(filepath.Separator))
 	if err != nil {
 		return err
 	}

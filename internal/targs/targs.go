@@ -121,8 +121,9 @@ func options(a *Args) []option {
 			"keep the last N sessions verbatim and summarise the ones before them. A session id names a " +
 				"super-session: the compactions inside it are the boundaries between the sessions it holds, and N " +
 				"is counted across the whole document from the end backwards, crossing into the previous file when " +
-				"one runs out (default: the last one, then the ones before it, whole, as many as bring the document " +
-				"to around --cap's lines)",
+				"one runs out (default: the newest work, which is the last one, or, for an agent of a charge, all that " +
+				"its agents finished since one last went on from it; then the ones before, whole, as many as bring the " +
+				"document to around --cap's lines)",
 			whole(&a.Last)},
 		{[]string{"--since-gap"}, gap, "DAYS",
 			"treat a silence of DAYS or more (default 7) as a session boundary, so the cut can land there instead " +
@@ -160,9 +161,9 @@ func options(a *Args) []option {
 		{[]string{"--cap"}, number, "N",
 			fmt.Sprintf("bring the document to around N lines: as many of the last sessions verbatim as come "+
 				"nearest N, unless --last says how many, then as many of the older compaction summaries, never "+
-				"leaving out the last session, the first summary or the newest (default %d; 0 turns it off: the "+
-				"last session and every summary). What is left out is verbatim in the whole record written beside "+
-				"the document", DefaultAround),
+				"leaving out the newest work, the first summary or a session's newest (default %d; 0 turns it off: "+
+				"the newest work and every summary). What is left out is verbatim in the whole record written "+
+				"beside the document", DefaultAround),
 			whole(&a.Around)},
 		{[]string{"--parts"}, number, "N",
 			fmt.Sprintf("keep the document within N parts of at most %s UTF-16 units, cut between lines, as "+

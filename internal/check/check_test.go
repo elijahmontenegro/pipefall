@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/carry"
+	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/made"
@@ -43,13 +44,13 @@ func handedOver(t *testing.T, p *fixture.Project, paths ...string) ([]string, st
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lineage []logs.Upto
+	var lineage charge.Lineage
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lineage = append(lineage, logs.Upto{Path: path, Size: info.Size()})
+		lineage.Ended = append(lineage.Ended, charge.Agent{Upto: logs.Upto{Path: path, Size: info.Size()}})
 	}
 	text, err := carry.Render(lineage, parts.Count, folder)
 	if err != nil {
@@ -130,6 +131,32 @@ func TestCheckSeesAnOlderHandoverEndingWithTheResumeLineWhole(t *testing.T) {
 	n := len(pieces)
 	wants(t, out, fmt.Sprintf("parts in order: true, whole: true (%d of %d parts)\n", n, n),
 		"joined parts equal a transcript: "+rendering+"\n", "\nlines: 404\n")
+}
+
+// TestCheckSaysWhoseWorkWasLeftOut: an agent whose work didn't fit the parts is
+// named among those handed on, its header being there, so the check says whose
+// was left out.
+func TestCheckSaysWhoseWorkWasLeftOut(t *testing.T) {
+	p := fixture.New(t, 0)
+	p.Set("PIPEFALL_TEST_STANDIN", "")
+	p.Setenv()
+	p.Define("builder", "", "")
+	at := time.Now().Add(-3 * time.Hour)
+	wide := strings.Repeat("a wide line, ", 700)
+	for _, id := range []string{"one", "two"} {
+		l := made.Agent(t, p.Folder, "s1", id, "builder", p.Real).At(at)
+		l.Many(25, func(k int) { l.Asked(fmt.Sprintf("Weigh crate %d.", k)).Said(wide) })
+		l.HandedBack(id + " is done.")
+	}
+	var paths []string
+	for _, id := range []string{"one", "two"} {
+		paths = append(paths, filepath.Join(p.Folder, "s1", "subagents", "agent-"+id+".jsonl"))
+	}
+	pieces, _ := handedOver(t, p, paths...)
+	p.Agent("new", "builder", true, nil, 0, handed(pieces)...)
+	_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
+	wants(t, out, "agents handed on: 2, the newest last: agent-one, agent-two\n  **Left out for length.** The ", " lines before this one, the oldest of agent-one's record, are not in this document",
+		"whole: true")
 }
 
 // TestCheckFindsAHandoverAnEarlierVersionRendered: until 0.5 a rendering's name
@@ -361,8 +388,9 @@ func TestCheckWaitsForAReply(t *testing.T) {
 
 // TestCheckWithNoIdTakesTheNewestStartOfACharge: a person needn't know an
 // agent's id. With none, the check takes the newest agent of a charge to
-// start in the project, by the first time its log records: not a newer agent
-// of another type, and not an agent written to later that started earlier.
+// start in the project, by its first step: not a newer agent of another type,
+// not an agent written to later that started earlier, and whatever its log says
+// was said before it was there. What had ended by its start is told by that too.
 func TestCheckWithNoIdTakesTheNewestStartOfACharge(t *testing.T) {
 	p := fixture.New(t, 10)
 	p.Setenv()
@@ -385,6 +413,14 @@ func TestCheckWithNoIdTakesTheNewestStartOfACharge(t *testing.T) {
 	p.Agent("third", "builder", true, make([]byte, 40), 0, at(time.Hour))
 	if _, out, _ := run(t, "--project", p.Project, "--wait", "0"); !strings.Contains(out, "here: third\n") {
 		t.Errorf("an agent with an unreadable meta file was passed over:\n%s", out)
+	}
+	// Claude Code opened this one's log with what the person had told its
+	// session, hours before any of them started.
+	made.Agent(t, p.Folder, "s2", "fourth", "builder", p.Real).At(time.Now().Add(-30*time.Minute)).Told(time.Now().Add(-5*time.Hour), "Plan it.").
+		Asked("a step").HandedBack("Done.")
+	if _, out, _ := run(t, "--project", p.Project, "--wait", "0"); !strings.Contains(out, "here: fourth\n") ||
+		!strings.Contains(out, "handover: NONE was inserted (none of the charge's agents had ended: those there were, were still running)") {
+		t.Errorf("an agent whose log opens with older messages:\n%s", out)
 	}
 	if code, _, errs := run(t, "one", "two", "--project", p.Project); code != 1 || !strings.Contains(errs, "name one agent id, or none") {
 		t.Errorf("two ids: exit %d, %s", code, errs)

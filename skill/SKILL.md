@@ -55,12 +55,14 @@ window is an ordinary subagent's.
    the next agent of the charge is handed what was said, not the summary alone.
    The template tells the agent why it must say its findings in words: the
    transcript keeps its words and its failed calls, not what its tools printed.
-3. A handover is the charge's latest finished work, newest first, whole agents, up
-   to about 2,000 lines; there is nothing to set. It holds every agent of the
-   charge in the project that has ended, in the order they ended, whichever
-   session started them, so agents that ran side by side all count. An agent still
-   running is left out until it ends; then the next one gets all of its work. An
-   agent that compacted counts a stretch at a time, and what is older in it comes
+3. A handover is the charge's finished work, and there is nothing to set. What its
+   agents finished since one of them last took over goes in whole, however long it
+   is: the last agent's work when they run one after another, every one's when
+   several ran side by side. Then comes the work before it, newest first, whole
+   agents, up to about 2,000 lines. Every agent of the charge in the project counts,
+   whichever session started it, in the order they ended. An agent still running is
+   left out until it ends; then the next one gets all of its work. An agent that
+   compacted counts by its newest stretch, and what is older in it comes after, or
    as its summaries. The handover is all of the transcript: the transcript itself,
    in parts that Claude Code joins back into one, under its own heading line
    ("SubagentStart hook additional context:"). Pipefall adds nothing.
@@ -78,10 +80,11 @@ PowerShell, start each with `& `.
 - **Before starting a new agent of a charge,** see what it will be given:
   `"${PIPEFALL}" next <charge>`
   It names the agents whose work goes in, and any left out because they are still
-  running; then how many parts the transcript takes (at most 40), its sessions and
-  its last lines. A wrong or missing
-  handover is seen here, before an agent starts on it. It also brings the hook's
-  list of charges up to date, and says so if it didn't name this one.
+  running; then how many parts the transcript takes (at most 40), its sessions,
+  whose work was left out if it took more parts than that, and its last lines. A
+  wrong or missing handover is seen here, before an agent starts on it. It also
+  brings the hook's list of charges up to date, and says so if it didn't name this
+  one.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
   (With no id, it checks the newest agent of a charge to start in the project.)

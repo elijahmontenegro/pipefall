@@ -156,7 +156,7 @@ of any that went in with parts missing.
 `charge.LineageOf` finds the work a new agent goes on from: every agent of the
 charge in the project that has ended, in the order they ended, by the last record
 in each one's log. It never goes by which agent was handed which: agents of one
-charge run side by side, and following such links loses all but one of them. Nor
+charge can run side by side, and following such links loses all but one of them. Nor
 does it go by a file's modification time, which backups and scanners move.
 
 An agent is still running, and so left out, only when three things all hold:
@@ -172,11 +172,29 @@ is handed on, never lost. Nothing is decided by how long ago something was writt
 
 The first of a start's parts to come finds the lineage, and keeps it for the rest
 (`carry.Lineage`): an agent can end while the parts are starting, and parts of two
-transcripts would make neither. The transcript tool then takes the work from the
-newest back, up to its size, for handovers and restores alike (`draft.walk` in
-`internal/transcript`). How long a stretch is can only be known by rendering it, so
-the renderer reads each log once (`render.Read`) and writes it as often as asked
-(`Log.Write`).
+transcripts would make neither. The transcript tool then takes the work into the
+transcript, for handovers and restores alike (`draft.walk` in
+`internal/transcript`):
+
+1. **The newest work, whole, whatever it comes to:** everything that ended since the
+   lineage last filled a context. For a session, that's since its last compaction.
+   For a charge, it's since the last start of an agent that has itself ended
+   (`Lineage.Newest`). So agents one after another leave one agent's work, and no
+   agent's is ever passed over: take any that finished, and the next one to start.
+   No start lies between the two, so its work is among the newest then. An agent
+   still running was handed the work too, but nobody can go on from it yet, so its
+   start doesn't count.
+2. **Then what is before it,** one stretch more at a time, from the newest back, up to
+   the size.
+
+An agent starts with its first step (`logs.Began`), not with its log's first record.
+Since 2.1.347, Claude Code opens a new agent's log with copies of what the person had
+told the session that started it, each stamped with the time it was said, which can
+be a day before. Read as starts, those times put agents that ran one after another
+side by side.
+
+How long a stretch is can only be known by rendering it, so the renderer reads each
+log once (`render.Read`) and writes it as often as asked (`Log.Write`).
 
 ## Checking a change to the renderer
 
@@ -201,10 +219,11 @@ go run ./tools/compare handover -a HEAD -j 4
 - `handover` replays every past start of your charges, in the projects you name by
   their folders or in all of them: it lays the charge's logs out in a scratch folder
   as they stood when each agent started, and has both builds hand them on. It says
-  how many agents and lines the starts were handed, which finished agents each build
-  leaves out of every later start, and which starts it hands the work of an agent
-  that was still running. It names agents by the first eight characters of their
-  ids, and `-each` prints a line for every start.
+  how many agents, lines and parts the starts were handed; which finished agents each
+  build leaves out of every later start; which starts had more work to hand on than
+  fits the 40 parts, and whose work went entirely; and which starts were handed the
+  work of an agent that was still running. It names agents by the first eight
+  characters of their ids, and `-each` prints a line for every start.
 - Each difference is reported by kind (a block missing, extra, moved or reworded,
   spacing, an elision, the transcript's structure) and by position, never by what a
   log says, so a run can be shared.

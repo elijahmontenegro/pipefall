@@ -116,8 +116,8 @@ func (e *entry) turn() (kind turn, ends bool) {
 
 // standOf reads how an agent's log stood at a time, or stands now when at is
 // zero. It reads from the end back, only as far as the agent's last message
-// and a reply. It gives nil when the log can't be read; Size is 0 when nothing
-// was written by then.
+// and a reply, and when the agent started from the log's start. It gives nil
+// when the log can't be read; Size is 0 when nothing was written by then.
 func standOf(log string, at time.Time) *stand {
 	s := &stand{Agent: Agent{Upto: logs.Upto{Path: log}}}
 	last, settled := "", false // the last message's id, and whether all of it is read
@@ -165,6 +165,9 @@ func standOf(log string, at time.Time) *stand {
 	})
 	if err != nil {
 		return nil
+	}
+	if s.Size > 0 {
+		s.Began = logs.Began(log)
 	}
 	return s
 }

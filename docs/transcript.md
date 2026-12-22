@@ -47,11 +47,11 @@ oldest first, just those. A claude.ai conversation exported as `.jsonl`, in
 | `--tags` | Counts the tags in the logs, and says how each is treated | |
 | `-o`, `--output DIR\|FILE` | A folder to write into, or the transcript's exact path; `-` prints it | `~/Documents` |
 | `-n`, `--name NAME` | Names the transcript, in place of the session's title | |
-| `--last N` | Keeps the last N sessions word for word | the last one, and the ones before it as far as `--cap` allows |
+| `--last N` | Keeps the last N sessions word for word | the newest work, and the sessions before it as far as `--cap` allows |
 | `--verbose` | Every session word for word, and every command in full | |
 | `--no-summaries` | Leaves out the summaries of older work | |
 | `--rungs N` | Keeps only the newest N summaries | all |
-| `--cap N` | Brings the transcript to around N lines: as many of the last sessions word for word as fit, unless `--last` says how many, and as many of the older summaries. 0 turns this off, and keeps the last session and every summary. `--around N` does the same | 2000 |
+| `--cap N` | Brings the transcript to around N lines: as many of the last sessions word for word as fit, unless `--last` says how many, and as many of the older summaries. 0 turns this off, and keeps the newest work and every summary. `--around N` does the same | 2000 |
 | `--parts N` | Keeps the transcript within N parts of 10,000 UTF-16 units each, the way pipefall's hooks send it | no limit |
 | `--no-tools` | The conversation alone, without tool calls or what they returned | |
 | `--full-commands` | Every shell command in full | only the last 10 exchanges' |
@@ -111,19 +111,20 @@ carries on in the same file. Each compaction is a boundary, and the pieces
 between boundaries, where any work was done in them, are what the transcript
 counts as sessions.
 
-- **By default, the size decides how many go in.** The last session goes in, all
-  of it, however long it is. Then the ones before it, newest first, each one whole,
-  for as long as the transcript stays within about 2,000 lines, or ends up nearer
-  to that than without it. When one log runs out, it carries on into the log
-  before it. `--cap N` sets another size.
+- **By default, the size decides how many go in.** The newest work goes in first,
+  all of it, however long it is: that's the last session. Then the ones before it,
+  newest first, each one whole, for as long as the transcript stays within about
+  2,000 lines, or ends up nearer to that than without it. When one log runs out,
+  it carries on into the log before it. `--cap N` sets another size.
 - **`--last N`** keeps the last N sessions word for word instead, counting back
   from the end the same way.
 - **An agent of a charge comes with the agents before it.** The log before an
   agent's is that of the charge's agent that ended just before it, and so on back,
-  whichever session started them. Agents that worked side by side all count, in
-  the order they ended. One that was still running when this one ended is left
-  out. So the transcript of an agent is what the next agent of its charge was
-  given.
+  whichever session started them. The newest work is then everything the charge's
+  agents finished since one of them last took over. That's this agent's own work
+  when they ran one after another, and the work of all of them when several ran
+  side by side. One that was still running when this one ended is left out. So the
+  transcript of an agent is what the next agent of its charge was given.
 - **`--since-gap [DAYS]`** treats a long silence as a boundary too. It's off
   unless you ask for it: a silence might end a piece of work or just pause it,
   and the log doesn't say which.
@@ -150,16 +151,18 @@ nothing, unless you named it: then it gives its summaries.
 - **`--cap N`** (or `--around N`) is the size, 2000 lines by default. Recent work
   comes first: a session goes in word for word before any summary of older work
   does. Of the summaries, the older ones are dropped until the transcript is at
-  around N lines, but never the first or the newest. It counts the sessions'
-  lines, not the fixed note at the start, and says how many summaries were dropped.
+  around N lines, but never the first, or the newest of any session. It counts the
+  sessions' lines, not the fixed note at the start, and says how many summaries
+  were dropped.
 - **`--parts N`** keeps the transcript within N parts of at most 10,000 UTF-16
   units each, cut between lines, the way pipefall's hooks send it, one part per
   hook. An earlier session that wouldn't fit whole is left out, and older
-  summaries go before any recent work does. The last session can still be too
-  long by itself, such as a long one that never compacted. Then this drops its
-  oldest turns, as few as it can, and marks the place with **Left out for
-  length.**, how many lines went, and that they're in the whole record. A line too
-  long for one part is split in two.
+  summaries go before any recent work does. The newest work can still be too long
+  by itself: a long session that never compacted, or the work of many agents that
+  ran side by side. Then this drops its oldest turns, as few as it can, and marks
+  the place with **Left out for length.**, how many lines went and whose they were,
+  and that they're in the whole record. A line too long for one part is split in
+  two.
 - **`--no-summaries`** makes the same cut with no summaries in front. It's the
   smallest transcript, and the only one with a stretch of work that isn't covered
   at all.

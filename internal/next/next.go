@@ -1,8 +1,9 @@
 // Package next says, before an agent of a charge starts, what its handover
 // will be: which of the charge's agents go in, whole, and which are left out
 // because they are still running; how many parts its transcript cuts into, its
-// lines, the sessions it covers, and its last lines, so a wrong or missing
-// handover is seen before an agent starts on it.
+// lines, the sessions it covers, where work was left out to fit the parts, and
+// its last lines, so a wrong or missing handover is seen before an agent starts
+// on it.
 //
 // It renders through the hook's own code into the hook's own folder, so the
 // hook reuses the rendering as long as no agent of the charge ends, or goes on,
@@ -33,6 +34,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/register"
+	"github.com/elijahmontenegro/pipefall/internal/render"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
@@ -79,7 +81,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
 	}
-	rendering, err := carry.Render(lineage.Logs(), parts.Count, folder)
+	rendering, err := carry.Render(lineage, parts.Count, folder)
 	if err != nil {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
@@ -93,9 +95,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	running(stdout, lineage)
 	lines := text.SplitLines(rendering, false)
-	fmt.Fprintf(stdout, "parts: %d, lines: %d, transcript: %s.md\n", len(parts.Cut(rendering)), len(lines), carry.Stem(lineage.Logs(), parts.Count))
+	fmt.Fprintf(stdout, "parts: %d, lines: %d, transcript: %s.md\n", len(parts.Cut(rendering)), len(lines), carry.Stem(lineage, parts.Count))
 	for number, line := range lines {
-		if strings.HasPrefix(line, "# Session:") {
+		if strings.HasPrefix(line, "# Session:") || strings.HasPrefix(line, render.LeftOut) {
 			fmt.Fprintf(stdout, "  line %d: %s\n", number+1, runes(line, 110))
 		}
 	}

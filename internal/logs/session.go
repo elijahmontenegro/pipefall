@@ -2,6 +2,7 @@ package logs
 
 import (
 	"strings"
+	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/text"
@@ -14,8 +15,10 @@ type Session struct {
 	Title string
 	// Cwd and Branch are the first a record carries.
 	Cwd, Branch string
-	// Started and Ended are the first and last records' timestamps, as
-	// written.
+	// Started is the first record's timestamp, as written, and Ended the
+	// last's. Claude Code opens a new agent's log with copies of what the person
+	// had told the session that started it, each with the time it was said, which
+	// can be a day before: the agent started after those, with its first step.
 	Started, Ended string
 	// Prompt is the newest last-prompt record's, else the first words the
 	// user typed: a text that does not open with "<" or "[attachment:",
@@ -42,6 +45,21 @@ func Scan(path string, deep bool) Session {
 	return s
 }
 
+// Began is when the session or the agent whose log is at path started
+// (Session.Started), or zero when its log gives no time. It reads the log no
+// further than that.
+func Began(path string) time.Time {
+	var s Session
+	Each(path, func(r Record) error {
+		if s.Add(r.Value); s.Started != "" {
+			return text.ErrStop
+		}
+		return nil
+	})
+	at, _ := Time(s.Started)
+	return at
+}
+
 // Add takes in what the next record of the log, normalised, says about it.
 func (s *Session) Add(d ordered.Value) {
 	if d.Kind != ordered.Object {
@@ -61,7 +79,10 @@ func (s *Session) Add(d ordered.Value) {
 		s.Branch = plain(d.Get("gitBranch"))
 	}
 	if ts := d.Get("timestamp"); Truthy(ts) {
-		if s.Started == "" {
+		// A message is queued while there is work for it to wait for: one before
+		// any work is a copy.
+		copied := s.Turns == 0 && d.Get("attachment").Get("type").Str() == "queued_command"
+		if s.Started == "" && !copied {
 			s.Started = plain(ts)
 		}
 		s.Ended = plain(ts)

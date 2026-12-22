@@ -21,7 +21,6 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
-	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
@@ -30,8 +29,8 @@ import (
 // its start, or the rendering.
 const Wait = 240 * time.Second
 
-// Transcript renders logs as `pipefall transcript` does, in this process, and
-// gives the files it wrote. A test puts a stand-in in its place.
+// Transcript renders a lineage as `pipefall transcript` does, in this process,
+// and gives the files it wrote. A test puts a stand-in in its place.
 var Transcript = transcript.Render
 
 // DataRoot is pipefall's state folder: the one given (a tool's --data), else
@@ -73,12 +72,12 @@ func Lineage(folder, agentID string, find func() charge.Lineage) (charge.Lineage
 // lineage as far as it is taken, so that it is made again when any of them has
 // changed, by the parts it is kept within, and by this program, known by its
 // file's time.
-func Stem(lineage []logs.Upto, count int) string {
+func Stem(lineage charge.Lineage, count int) string {
 	h := sha256.New()
 	newest := ""
-	for _, l := range lineage {
-		fmt.Fprintf(h, "%s\n%d\n", l.Path, l.Size)
-		newest = claude.Stem(l.Path)
+	for _, a := range lineage.Ended {
+		fmt.Fprintf(h, "%s\n%d\n", a.Path, a.Size)
+		newest = a.ID()
 	}
 	return fmt.Sprintf("%s-%s-%d-parts%d", newest, hex.EncodeToString(h.Sum(nil)[:8]), built(), count)
 }
@@ -98,7 +97,7 @@ func built() int64 {
 
 // Render is the lineage's transcript, within count parts, rendered once
 // however many parts ask for it, and kept in folder by its Stem.
-func Render(lineage []logs.Upto, count int, folder string) (string, error) {
+func Render(lineage charge.Lineage, count int, folder string) (string, error) {
 	return once(filepath.Join(folder, Stem(lineage, count)+".md"), func(staging string) error {
 		_, err := Transcript(lineage, "--parts", fmt.Sprint(count), "-o", staging)
 		return err

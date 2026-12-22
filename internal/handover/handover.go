@@ -14,8 +14,9 @@
 // The parts are the transcript and nothing else: no label, no note. Joined as
 // Claude Code joins them, they are the transcript file byte for byte
 // (parts.Cut). How much of the lineage it holds is the transcript's own to
-// settle, as a restore's is: the newest work whole, up to around 2,000 lines,
-// within the parts there are entries for (the renderer's --parts).
+// settle, as a restore's is: the newest work whole, whatever it comes to, then
+// the work before it, up to around 2,000 lines, all within the parts there are
+// entries for (the renderer's --parts).
 //
 // Each part notes the handover for the next session's upkeep, which reads
 // Claude Code's record of what went in and tells the person of any part
@@ -164,8 +165,8 @@ func (h *hook) run(args []string, stdin io.Reader) {
 	if len(lineage.Ended) == 0 {
 		return
 	}
-	stem := carry.Stem(lineage.Logs(), count)
-	text, err := render(lineage.Logs(), count, h.folder)
+	stem := carry.Stem(lineage, count)
+	text, err := render(lineage, count, h.folder)
 	if err != nil {
 		h.fail(err)
 		return

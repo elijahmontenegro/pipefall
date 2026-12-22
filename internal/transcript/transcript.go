@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/health"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/targs"
@@ -21,7 +22,7 @@ import (
 // it did what was asked, 1 when what was asked for is not there, 2 when the
 // command line cannot be read or Claude Code's projects folder is missing.
 func Run(argv []string, stdout, stderr io.Writer) int {
-	return execute(nil, argv, stdout, stderr, nil)
+	return execute(charge.Lineage{}, argv, stdout, stderr, nil)
 }
 
 // Written is what a render wrote: the document, and the whole record beside
@@ -30,12 +31,12 @@ type Written struct{ Document, Whole string }
 
 // Render renders as `pipefall transcript args...` does, in this process: how
 // pipefall's own hooks render, for a handover or a restore. The lineage is the
-// logs to render, in order, the newest last, each as far as it is given; with
-// none, args name them, as a command line does. It gives the files it wrote.
+// work to render: a charge's, or a session's own log alone; with none, args name
+// the logs, as a command line does. It gives the files it wrote.
 // When it fails, what the command would have said is in the error; a panic is
 // an error too, so that a hook lets its lock go, and is noted as the version's
 // fault.
-func Render(lineage []logs.Upto, args ...string) (w Written, err error) {
+func Render(lineage charge.Lineage, args ...string) (w Written, err error) {
 	var said bytes.Buffer
 	defer func() {
 		if v := recover(); v != nil {
@@ -53,9 +54,9 @@ func Render(lineage []logs.Upto, args ...string) (w Written, err error) {
 	return w, nil
 }
 
-// execute is Run, on the logs of lineage when there are any, telling w, when
-// given, what it wrote.
-func execute(lineage []logs.Upto, argv []string, stdout, stderr io.Writer, w *Written) int {
+// execute is Run, on the lineage when one is given, telling w, when given, what
+// it wrote.
+func execute(lineage charge.Lineage, argv []string, stdout, stderr io.Writer, w *Written) int {
 	a, err := targs.Parse(argv)
 	var usage *targs.UsageError
 	switch {
@@ -74,12 +75,8 @@ func execute(lineage []logs.Upto, argv []string, stdout, stderr io.Writer, w *Wr
 		fmt.Fprintf(stderr, "transcript: no Claude projects directory at %s\n  set CLAUDE_CONFIG_DIR if your install lives elsewhere\n", root)
 		return 2
 	}
-	if len(lineage) > 0 {
-		var list []source
-		for _, u := range lineage {
-			list = append(list, source{Upto: u})
-		}
-		return renderDocument(&a, list, stdout, stderr, w)
+	if len(lineage.Ended) > 0 {
+		return renderDocument(&a, sourcesOf(lineage, ""), stdout, stderr, w)
 	}
 	// -l and --tags look in every project unless one is named.
 	every := a.AllProjects || a.Project == ""

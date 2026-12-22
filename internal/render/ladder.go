@@ -435,7 +435,8 @@ const Fewest = -1
 
 // FitLadders brings a document to around `around` lines by leaving out
 // older summaries, while each one left out brings it nearer the size: never
-// the record after the cut, the first summary or the newest. With a size of 0
+// the record after the cut, the document's first summary, or a session's newest,
+// which is all it has of its work before its record. With a size of 0
 // none goes. It expects the rungs' marks, and gives the text without them and
 // how many summaries it left out.
 func FitLadders(doc string, around int) (string, int) {
@@ -450,7 +451,6 @@ func FitLaddersMarked(doc string, around int) (string, int) {
 
 func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 	lines := strings.Split(doc, "\n")
-	isMark := func(l string) bool { return l == LadderOpen || l == LadderClose }
 	sp := spans(lines, func(l string) bool { return l == LadderOpen }, func(l string) bool { return l == LadderClose })
 	// A session's ladder is a run of rungs with only blank lines between.
 	group := make([]int, len(sp))
@@ -469,13 +469,16 @@ func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 	}
 	total := 0
 	for _, l := range lines {
-		if !isMark(l) {
+		if !IsMark(l) {
 			total++
 		}
 	}
 	drop := map[int]bool{}
 	if (around == Fewest || around > 0 && total > around) && len(sp) > 2 {
 		for k := 1; k < len(sp)-1; k++ {
+			if group[k+1] != group[k] {
+				continue
+			}
 			s, e := sp[k][0], sp[k][1]
 			opens := !drop[k-1] || group[k-1] != group[k]
 			without := total - (e - s - 1) - after(e)
@@ -511,7 +514,7 @@ func fitLadders(doc string, around int, keepMarks bool) (string, int) {
 			i = sp[k][1] + 1 + after(sp[k][1])
 			continue
 		}
-		if keepMarks || !isMark(lines[i]) {
+		if keepMarks || !IsMark(lines[i]) {
 			out = append(out, lines[i])
 		}
 		i++

@@ -17,7 +17,16 @@ import (
 const (
 	LadderOpen  = "\U0000E000"
 	LadderClose = "\U0000E001"
+	// SessionMark opens a line in front of each session's record in a document
+	// of several, the session's name after it, by which FitSize says whose work
+	// it left out.
+	SessionMark = "\U0000E005"
 )
+
+// IsMark reports whether a line is one of those marks, which no document keeps.
+func IsMark(line string) bool {
+	return line == LadderOpen || line == LadderClose || strings.HasPrefix(line, SessionMark)
+}
 
 const (
 	// summaryTail ends the ladder: what follows is the record itself.

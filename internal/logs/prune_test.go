@@ -205,3 +205,35 @@ func TestScanSaysWhatALogSaysOfItself(t *testing.T) {
 		t.Errorf("prompt: %q", s.Prompt)
 	}
 }
+
+// TestAnAgentsLogStartsWithItsFirstStep: what the person had told the session
+// that started an agent, copied into the agent's log before its first step, was
+// said before the agent was there. A message queued for a session at work was
+// not.
+func TestAnAgentsLogStartsWithItsFirstStep(t *testing.T) {
+	w := newWorld(t)
+	queued := func(said, ts string) string {
+		return `{"type":"attachment","timestamp":"` + ts + `","cwd":"/repo","attachment":{"type":"queued_command","prompt":` + quote(said) + `}}`
+	}
+	for name, c := range map[string]struct {
+		records []string
+		began   string
+	}{
+		"copies before the first step": {[]string{queued("plan it", "2026-01-01T08:00:00Z"), queued("go", "2026-01-01T09:00:00Z"),
+			rec("user", "Build it.", "u1", "", "2026-01-02T10:00:00Z"), rec("assistant", "Built.", "a1", "u1", "2026-01-02T11:00:00Z")}, "2026-01-02T10:00:00Z"},
+		"a message queued at work": {[]string{`{"type":"mode"}`, rec("user", "Build it.", "u1", "", "2026-01-02T10:00:00Z"),
+			queued("and the gate", "2026-01-02T10:30:00Z"), rec("assistant", "Built.", "a1", "u1", "2026-01-02T11:00:00Z")}, "2026-01-02T10:00:00Z"},
+		"hooks before the first prompt": {[]string{`{"type":"attachment","timestamp":"2026-01-02T09:59:00Z","attachment":{"type":"hook_success"}}`,
+			rec("user", "Build it.", "u1", "", "2026-01-02T10:00:00Z")}, "2026-01-02T09:59:00Z"},
+		"copies alone": {[]string{queued("plan it", "2026-01-01T08:00:00Z")}, ""},
+	} {
+		path := w.log(filepath.Join(w.root, "agent-one.jsonl"), 0, c.records...)
+		want, _ := Time(c.began)
+		if s := Scan(path, true); s.Started != c.began || !Began(path).Equal(want) {
+			t.Errorf("%s: started %q, began %s, want %q", name, s.Started, Began(path), c.began)
+		}
+	}
+	if at := Began(filepath.Join(w.root, "none.jsonl")); !at.IsZero() {
+		t.Errorf("a log that isn't there began at %s", at)
+	}
+}

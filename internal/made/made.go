@@ -140,6 +140,21 @@ func (l *Log) Asked(words string) *Log {
 	return l.Add("user", map[string]any{"message": map[string]any{"role": "user", "content": words}})
 }
 
+// Told is what Claude Code opens a new agent's log with, from 2.1.347 on, before
+// the agent's first step: a copy of what the person had told the session that
+// started it, with the time it was said. The log's clock stays as it was.
+func (l *Log) Told(at time.Time, words string) *Log {
+	l.t.Helper()
+	now := l.now
+	l.now = at.Add(-time.Second)
+	l.Add("attachment", map[string]any{"attachment": map[string]any{"type": "queued_command", "prompt": words, "isMeta": true,
+		"source_uuid": fmt.Sprintf("%08x-0000-4000-8000-000000000000", crc32.ChecksumIEEE([]byte(words))), "origin": map[string]any{"kind": "unclassified"},
+		"timestamp": at.UTC().Format("2006-01-02T15:04:05.000Z"), "forwardedIntent": map[string]any{"lineage": l.session, "source": "typed"}, "reminderId": "made"},
+		"rendered": []any{map[string]any{"content": "What the person told the session, copied in: " + words}}, "renderedRole": "user"})
+	l.now = now
+	return l
+}
+
 // message writes a record of an assistant's message of one block.
 func (l *Log) message(id, stop string, block map[string]any, more map[string]any) *Log {
 	l.t.Helper()

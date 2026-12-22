@@ -35,6 +35,8 @@ import (
 // time asked about.
 type Agent struct {
 	logs.Upto
+	// Began is when the agent started, with the work before it in its context.
+	Began time.Time `json:"began"`
 	// Ended is the time of the log's last record then: the agent's end, once
 	// it has ended.
 	Ended time.Time `json:"ended"`
@@ -47,7 +49,8 @@ func (a Agent) ID() string { return claude.Stem(a.Path) }
 // its log.
 func (a Agent) Session() string { return filepath.Base(filepath.Dir(filepath.Dir(a.Path))) }
 
-// Lineage is a charge's agents in a project, as they stood at one time.
+// Lineage is a charge's agents in a project, as they stood at one time. A
+// session, which goes on from its own log alone, is a lineage of one.
 type Lineage struct {
 	// Ended are the agents whose work had ended, each with a reply of its own,
 	// in the order they ended, the newest last.
@@ -56,14 +59,25 @@ type Lineage struct {
 	Running []Agent `json:"running,omitempty"`
 }
 
-// Logs are the logs of the agents whose work had ended, in the order they
-// ended.
-func (l Lineage) Logs() []logs.Upto {
-	var list []logs.Upto
+// Newest is how many of the agents in Ended, the last of them, hold the newest
+// work of the lineage: everything that ended since the lineage last filled a
+// context. That was the last start of an agent that has itself ended: what
+// ended before it, some agent went on from. An agent still running doesn't count:
+// it was handed the work, but no one can go on from it yet. So agents one after
+// another give 1, the agent before; and however many ran side by side, none is
+// passed over, since the first agent to start after its end finds it here.
+func (l Lineage) Newest() int {
+	var filled time.Time
 	for _, a := range l.Ended {
-		list = append(list, a.Upto)
+		if a.Began.After(filled) {
+			filled = a.Began
+		}
 	}
-	return list
+	n := 0
+	for n < len(l.Ended) && !l.Ended[len(l.Ended)-1-n].Ended.Before(filled) {
+		n++
+	}
+	return n
 }
 
 // LineageOf is the lineage of the charge agentType in a project, given by its

@@ -46,7 +46,9 @@ func TestMain(m *testing.M) {
 	// has the claim, as a part's own read of the rendering could.
 	if fails := os.Getenv("PIPEFALL_TEST_FAIL_PART"); fails != "" && slices.Contains(os.Args, fails) &&
 		slices.Index(os.Args, fails) == slices.Index(os.Args, "--part")+1 {
-		render = func([]logs.Upto, int, string) (string, error) { return "", errors.New("a part that fails, as asked") }
+		render = func(charge.Lineage, int, string) (string, error) {
+			return "", errors.New("a part that fails, as asked")
+		}
 	}
 	switch os.Getenv("PIPEFALL_TEST_ROLE") {
 	case "hook":
@@ -770,6 +772,93 @@ func TestAgentsSideBySideAreAllHandedOn(t *testing.T) {
 		!strings.HasSuffix(doc, "Report of busy.\n") {
 		t.Errorf("once it ended: %v; errors.log:\n%s", got, errorsLogged(p))
 	}
+}
+
+// TestADozenSideBySideGoInWholeForEachThatStartsAfterThem: with no stand-in, a
+// dozen agents started together come to more than the size, and all their work
+// goes in, whole, for the next agent; and for another that starts while that one
+// is at work, which has nothing to hand on yet. Once it has ended, the agent
+// after is given what it did, and fills up with the newest of the dozen.
+func TestADozenSideBySideGoInWholeForEachThatStartsAfterThem(t *testing.T) {
+	p := fixture.New(t, 0)
+	p.Set("PIPEFALL_TEST_STANDIN", "")
+	p.Define("builder", "", "")
+	p.Live("s1")
+	clock := func(hour, minute int) time.Time { return time.Date(2026, 3, 1, hour, minute, 0, 0, time.UTC) }
+	builder := func(id string, at time.Time) *made.Log {
+		return made.Agent(t, p.Folder, "s1", id, "builder", p.Real).At(at)
+	}
+	// given is what an agent starting now is handed: the parts that go in,
+	// which joined are one of the transcripts rendered, byte for byte.
+	given := func(id string, entries int) string {
+		t.Helper()
+		texts := inserted(t, start(t, p, id, "builder", entries, "hook", nil))
+		var in []string
+		for _, part := range keys(texts) {
+			in = append(in, texts[part])
+		}
+		doc := parts.Join(in)
+		for _, path := range leftBehind(t, p, "*-parts*.md") {
+			if data, err := os.ReadFile(path); err == nil && string(data) == doc {
+				return doc
+			}
+		}
+		t.Fatalf("what %s is given, in %d parts, is no transcript rendered; errors.log:\n%s", id, len(in), errorsLogged(p))
+		return ""
+	}
+	whole := func(doc string, turns int, ids ...string) {
+		t.Helper()
+		for _, id := range ids {
+			if n := strings.Count(doc, "Counted "+id+" "); n != turns {
+				t.Errorf("%d of the %d turns of %s went in", n, turns, id)
+			}
+		}
+	}
+	builder("zero", clock(8, 0)).Turns(5, "zero").HandedBack("Zero is built.")
+	var dozen, all []string
+	for i := range 12 {
+		id := fmt.Sprintf("d%02d", i+1)
+		builder(id, clock(9, 0)).Turns(65, id).At(clock(11, i)).HandedBack(id + " is built.")
+		dozen, all = append(dozen, id), append(all, "agent-"+id)
+	}
+	doc := given("next", 12)
+	if got := logs.SessionIDs(doc); !slices.Equal(got, all) || strings.Count(doc, "\n") < targs.DefaultAround+300 {
+		t.Errorf("the next agent is handed %v, %d lines", got, strings.Count(doc, "\n"))
+	}
+	whole(doc, 65, dozen...)
+	next := builder("next", clock(12, 0)).Asked("Build next.").Turns(20, "next")
+	// With another count of entries, the transcript is made again, not reused.
+	if doc := given("beside", 13); !slices.Equal(logs.SessionIDs(doc), all) {
+		t.Errorf("the one beside it is handed %v", logs.SessionIDs(doc))
+	} else {
+		whole(doc, 65, dozen...)
+	}
+	next.At(clock(13, 0)).HandedBack("Next is built.")
+	doc = given("after", 12)
+	got := logs.SessionIDs(doc)
+	if n := len(got) - 1; n < 8 || n > 11 || !slices.Equal(got, append(slices.Clone(all[12-n:]), "agent-next")) || !strings.HasSuffix(doc, "Next is built.\n") {
+		t.Errorf("the one after is handed %v", got)
+	}
+	whole(doc, 20, "next")
+
+	// Too much for the entries there are: every agent is named, the oldest
+	// turns are left out where they were, and the rest still goes in exactly.
+	wide := strings.Repeat("a wide line, ", 80)
+	for i := range 6 {
+		id := fmt.Sprintf("w%02d", i+1)
+		l := builder(id, clock(14, 0))
+		l.Many(20, func(k int) {
+			l.Asked(fmt.Sprintf("Count %s %d.", id, k+1)).Said(fmt.Sprintf("Counted %s %d: %s", id, k+1, wide))
+		})
+		l.At(clock(15, i)).HandedBack(id + " is built.")
+	}
+	doc = given("crowded", 8)
+	if got := logs.SessionIDs(doc); !slices.Equal(got, []string{"agent-w01", "agent-w02", "agent-w03", "agent-w04", "agent-w05", "agent-w06"}) ||
+		len(parts.Cut(doc)) != 8 || !strings.Contains(doc, "**Left out for length.** The ") || !strings.Contains(doc, ", all of agent-w01's record, ") {
+		t.Errorf("in 8 entries: %v, %d parts", got, len(parts.Cut(doc)))
+	}
+	whole(doc, 0, "w01")
+	whole(doc, 20, "w05", "w06")
 }
 
 // TestAWordForWordStretchIsKeptWithinTheEntries: a previous agent that never

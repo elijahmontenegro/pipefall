@@ -56,25 +56,34 @@ func (f flags) reads() bool { return f.noTools || f.sinceGap != 0 }
 // lineage that leads to it.
 type source struct {
 	logs.Upto
-	named bool
+	named  bool
+	newest bool // its newest epoch is of the newest work, which goes in whole
+}
+
+// sourcesOf are the logs of a lineage, in the order they ended. named is the one
+// a person named, or "".
+func sourcesOf(l charge.Lineage, named string) []source {
+	var list []source
+	older := len(l.Ended) - l.Newest()
+	for i, a := range l.Ended {
+		list = append(list, source{a.Upto, logs.SamePath(a.Path, named), i >= older})
+	}
+	return list
 }
 
 // sources are the logs of a command line, oldest first: several in the order
-// they started; one of an agent of a charge, after the charge's agents before
-// it, in the order they ended, as they stood when it ended itself: what the
-// agent after it was given.
+// they started, of which the last holds the newest work; one of an agent of a
+// charge, after the charge's agents before it, in the order they ended, as they
+// stood when it ended itself: what the agent after it was given.
 func sources(paths []string) []source {
-	var list []source
 	if len(paths) == 1 {
 		if l, ok := charge.Of(paths[0]); ok {
-			for _, u := range l.Logs() {
-				list = append(list, source{u, logs.SamePath(u.Path, paths[0])})
-			}
-			return list
+			return sourcesOf(l, paths[0])
 		}
 	}
+	var list []source
 	for _, p := range paths {
-		list = append(list, source{logs.Upto{Path: p}, true})
+		list = append(list, source{Upto: logs.Upto{Path: p}, named: true})
 	}
 	if len(list) > 1 {
 		started := map[string]string{}
@@ -83,6 +92,7 @@ func sources(paths []string) []source {
 		}
 		sort.SliceStable(list, func(i, j int) bool { return started[list[i].Path] < started[list[j].Path] })
 	}
+	list[len(list)-1].newest = true
 	return list
 }
 
@@ -133,11 +143,14 @@ func (d *draft) options(i, keep int, f flags) render.Options {
 }
 
 // settle decides how much of each log goes in, and leaves out the logs that
-// give nothing. The newest epoch goes in whole, then the ones before it, whole,
-// newest first, through one log and then the log before it: as many as --last
-// asks for, else as many as bring the document to around --cap's lines and fit
-// within --parts. The log the walk ends in gives the summaries of what is older in it; the logs
-// before that one give nothing, unless a person named them.
+// give nothing. The newest work goes in whole, whatever it comes to: a session's
+// newest epoch, or a charge's, the newest epoch of each agent that ended since
+// one last went on from them (charge.Lineage.Newest). Then come the epochs before
+// it, whole, newest first, through one log and then the log before it, as many
+// as bring the document to around --cap's lines and fit within --parts. With
+// --last, that many epochs go in instead, counted back the same way. What is
+// older in a log that gave an epoch comes as its summaries; a log that gave none
+// gives nothing, unless a person named it.
 func (d *draft) settle() error {
 	n := len(d.sources)
 	d.keep, d.logs, d.texts, d.alone = make([]int, n), make([]*render.Log, n), make([]measured, n), n == 1
@@ -166,15 +179,33 @@ func (d *draft) settle() error {
 	return nil
 }
 
-// walk takes epochs into the document, from the newest back, until it holds as
-// many as it should.
+// walk takes epochs into the document: the newest work, then one epoch more at a
+// time, from the newest back, until it holds as many as it should.
 func (d *draft) walk() error {
 	taken, size := 0, 0
-	for i := len(d.sources) - 1; i >= 0; i-- {
-		if err := d.read(i); err != nil {
+	for i, s := range d.sources {
+		if !s.newest || d.last > 0 {
+			continue
+		}
+		n, err := d.epochs(i)
+		if err != nil {
 			return err
 		}
-		for k := 1; k <= d.logs[i].Epochs(d.options(i, k, d.flags)); k++ {
+		d.keep[i] = min(1, n)
+		taken += d.keep[i]
+	}
+	if taken > 0 && d.around > 0 {
+		var err error
+		if size, _, err = d.lines(0, d.keep[0]); err != nil {
+			return err
+		}
+	}
+	for i := len(d.sources) - 1; i >= 0; i-- {
+		n, err := d.epochs(i)
+		if err != nil {
+			return err
+		}
+		for k := d.keep[i] + 1; k <= n; k++ {
 			with := 0
 			switch {
 			case d.last > 0:
@@ -203,6 +234,14 @@ func (d *draft) walk() error {
 		}
 	}
 	return nil
+}
+
+// epochs is how many epochs the i-th log holds.
+func (d *draft) epochs(i int) (int, error) {
+	if err := d.read(i); err != nil {
+		return 0, err
+	}
+	return d.logs[i].Epochs(d.options(i, 0, d.flags)), nil
 }
 
 // read reads the i-th log on its own, once.
@@ -237,7 +276,7 @@ func (d *draft) lines(i, keep int) (n int, fits bool, err error) {
 	}
 	body, _, _, _ := compose(paths, texts, render.Fewest)
 	for l := range strings.SplitSeq(body, "\n") {
-		if l != render.LadderOpen && l != render.LadderClose {
+		if !render.IsMark(l) {
 			n++
 		}
 	}
@@ -247,7 +286,7 @@ func (d *draft) lines(i, keep int) (n int, fits bool, err error) {
 // within reports whether a document of head and body fits in room parts, as
 // pipefall's hooks cut it.
 func within(head, body string, room int) bool {
-	return len(parts.CutWith(head+"\n\n"+render.StripLadderMarks(body), sent.Joiner())) <= room
+	return len(parts.CutWith(head+"\n\n"+render.StripMarks(body), sent.Joiner())) <= room
 }
 
 func abs(n int) int { return max(n, -n) }
@@ -255,9 +294,9 @@ func abs(n int) int { return max(n, -n) }
 // compose makes one body of the sessions' texts, each as rendered from the log
 // at the same place in paths: the headers in front, stacked, when there are
 // several, then the sessions in order; what a later summary or a hook's
-// appendix repeats said once; and the summaries fitted to around lines, their
-// marks left in. It gives how many lines were repeats, how many summaries were
-// repeats whole, and how many were left out for length.
+// appendix repeats said once; and the summaries fitted to around lines. The
+// marks (render.IsMark) are left in. It gives how many lines were repeats, how
+// many summaries were repeats whole, and how many were left out for length.
 func compose(paths, texts []string, around int) (body string, repeats, emptied, capped int) {
 	if len(texts) > 1 {
 		// The headers go up front, stacked, each title with its session's
@@ -266,13 +305,13 @@ func compose(paths, texts []string, around int) (body string, repeats, emptied, 
 		for i, part := range texts {
 			h, b := splitHeader(part)
 			lines := text.Lines(strings.TrimRightFunc(h, text.IsSpace))
-			head := ""
+			head, id := "", shortID(claude.Stem(paths[i]))
 			if len(lines) > 0 {
-				lines[0] += " (" + shortID(claude.Stem(paths[i])) + ")"
+				lines[0] += " (" + id + ")"
 				head = strings.Join(lines, "\n")
 			}
 			heads = append(heads, head)
-			bodies = append(bodies, b)
+			bodies = append(bodies, render.SessionMark+id+"\n"+b)
 		}
 		body = strings.Join(heads, "\n\n") + "\n\n" + strings.Join(bodies, "\n\n")
 	} else {
@@ -353,7 +392,7 @@ func document(paths, texts []string, head string, around, room int) (string, []s
 		joiner := sent.Joiner() // as pipefall's hooks cut it
 		fitted, left, fits := render.FitSize(head, body, func(doc string) bool { return len(parts.CutWith(doc, joiner)) <= room })
 		if left > 0 {
-			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s lines of the verbatim stretch to keep the document within %d parts; they are in the whole record",
+			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s verbatim lines to keep the document within %d parts; they are in the whole record",
 				text.Commas(int64(left)), room))
 		}
 		if !fits {
@@ -361,7 +400,7 @@ func document(paths, texts []string, head string, around, room int) (string, []s
 		}
 		body = fitted
 	}
-	return head + "\n\n" + render.StripLadderMarks(body), notes, nil
+	return head + "\n\n" + render.StripMarks(body), notes, nil
 }
 
 // breakLong breaks every line too long for a part (parts.Longest) into lines

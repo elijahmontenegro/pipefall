@@ -119,7 +119,7 @@ func TestHelpNamesEveryOption(t *testing.T) {
 	flat := strings.Join(strings.Fields(Help), " ")
 	for _, words := range []string{
 		"rows for --list (default 20)",
-		fmt.Sprintf("(default %d; 0 turns it off: the last session and every summary)", DefaultAround),
+		fmt.Sprintf("(default %d; 0 turns it off: the newest work and every summary)", DefaultAround),
 		"By default the last 10 exchanges keep theirs and earlier calls show `Bash(\U00002026)`",
 		"The newest few carry every standing constraint \U00002014 those are restated",
 		"--since-gap [DAYS] treat a silence of DAYS or more (default 7) as a session boundary",

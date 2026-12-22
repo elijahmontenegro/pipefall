@@ -2,31 +2,33 @@ package render
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-// leftNote opens the line that stands where the oldest of a verbatim stretch
+// LeftOut opens the line that stands where the oldest of a verbatim stretch
 // was left out for length.
-const leftNote = "**Left out for length.**"
+const LeftOut = "**Left out for length.**"
 
 // FitSize keeps a document within the size fits allows, when the cap can't:
 // the cap leaves out older summaries, never a word-for-word stretch, and a
 // session that never compacted is nothing else. It leaves out the oldest
 // turns of the sessions' verbatim stretches, as few as it can, each run of
-// them marked with a line saying how many lines it held and where they are.
+// them marked with a line saying how many lines it held, of which session where
+// the document holds several, and where they are.
 // What stays: every session's header, the summaries the cap kept, and the
 // newest turn, with which the document ends.
 //
 // head is what comes before the body (the preamble and its note); body is the
-// sessions with their summaries' ladder marks still in, which it keeps. fits
-// says whether a document, head and body joined as the document is written
-// without the marks, is within the size. It gives the body, the lines it left
-// out, and whether the document then fits.
+// sessions with their marks (IsMark) still in, which it keeps. fits says whether
+// a document, head and body joined as the document is written without the
+// marks, is within the size. It gives the body, the lines it left out, and
+// whether the document then fits.
 func FitSize(head, body string, fits func(doc string) bool) (string, int, bool) {
-	whole := func(b string) string { return head + "\n\n" + StripLadderMarks(b) }
+	whole := func(b string) string { return head + "\n\n" + StripMarks(b) }
 	if fits(whole(body)) {
 		return body, 0, true
 	}
@@ -67,9 +69,9 @@ func FitSize(head, body string, fits func(doc string) bool) (string, int, bool) 
 // the end.
 //
 // A verbatim stretch starts at a turn outside the summaries and runs to the
-// next summaries' ladder, or to the end. What comes before one is kept: the
-// sessions' headers, the summaries with their marks, the cap's note on the
-// summaries it left out, and the heading over the stretch.
+// next summaries' ladder or the next session, or to the end. What comes before
+// one is kept: the sessions' headers, the summaries with their marks, the cap's
+// note on the summaries it left out, and the heading over the stretch.
 func kept(lines []string) (keep []bool, newest int) {
 	keep = make([]bool, len(lines))
 	ladder, verbatim := false, false
@@ -80,6 +82,8 @@ func kept(lines []string) (keep []bool, newest int) {
 			ladder, verbatim = true, false
 		case l == LadderClose:
 			ladder = false
+		case strings.HasPrefix(l, SessionMark):
+			verbatim = false
 		case !ladder && turnStart(l):
 			verbatim = true
 			newest = i
@@ -103,8 +107,12 @@ func turnStart(l string) bool {
 func leaveOut(lines []string, keep []bool, cut int) (string, int) {
 	var out []string
 	gone := 0
+	session := "" // the one the lines are of, where there are several
 	for i := 0; i < len(lines); {
 		if i >= cut || keep[i] {
+			if name, ok := strings.CutPrefix(lines[i], SessionMark); ok {
+				session = name
+			}
 			out = append(out, lines[i])
 			i++
 			continue
@@ -120,23 +128,23 @@ func leaveOut(lines []string, keep []bool, cut int) (string, int) {
 			run++
 		}
 		gone += run
-		out = append(out, fmt.Sprintf("%s The %s lines before this one, the oldest of this stretch, are not in this document, "+
-			"to keep it within the size it was given; they are verbatim in the whole record.", leftNote, text.Commas(int64(run))), "")
+		which := "the oldest of this stretch"
+		switch {
+		case session != "" && i < cut:
+			which = "all of " + session + "'s record"
+		case session != "":
+			which = "the oldest of " + session + "'s record"
+		}
+		out = append(out, fmt.Sprintf("%s The %s lines before this one, %s, are not in this document, "+
+			"to keep it within the size it was given; they are verbatim in the whole record.", LeftOut, text.Commas(int64(run)), which), "")
 	}
 	return strings.Join(out, "\n"), gone
 }
 
-// StripLadderMarks is a body without its summaries' ladder marks.
-func StripLadderMarks(body string) string {
-	if !strings.Contains(body, LadderOpen) && !strings.Contains(body, LadderClose) {
+// StripMarks is a body without its marks.
+func StripMarks(body string) string {
+	if !strings.ContainsAny(body, LadderOpen+LadderClose+SessionMark) {
 		return body
 	}
-	lines := strings.Split(body, "\n")
-	out := lines[:0]
-	for _, l := range lines {
-		if l != LadderOpen && l != LadderClose {
-			out = append(out, l)
-		}
-	}
-	return strings.Join(out, "\n")
+	return strings.Join(slices.DeleteFunc(strings.Split(body, "\n"), IsMark), "\n")
 }

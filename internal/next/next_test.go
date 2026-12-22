@@ -84,7 +84,8 @@ func TestNextSaysAHandoverKeptWithinItsParts(t *testing.T) {
 	p.Define("builder", "", "")
 	p.Agent("old", "builder", true, nil, 0)
 	code, out, _ := run(t, "--project="+p.Project, "builder")
-	if n := len(parts.Cut(p.Rendering())); code != 0 || n != parts.Count || !strings.Contains(out, fmt.Sprintf("parts: %d, lines: ", n)) {
+	if n := len(parts.Cut(p.Rendering())); code != 0 || n != parts.Count || !strings.Contains(out, fmt.Sprintf("parts: %d, lines: ", n)) ||
+		!strings.Contains(out, "\n  line 2: **Left out for length.** The ") {
 		t.Errorf("exit %d, %d parts:\n%s", code, n, out)
 	}
 }

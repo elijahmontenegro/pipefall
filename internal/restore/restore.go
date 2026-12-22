@@ -13,10 +13,10 @@
 // The rendering is pipefall's own, in this process, as a person renders a
 // session: the log, in the default mode, into a folder, within the parts
 // there are entries for (the renderer's --parts). So it holds the session's
-// newest work whole, up to around 2,000 lines, as a handover holds a charge's.
-// It reads the log only as far as it stood when the event began. An earlier restore in the log is one
-// line in it, as the renderer never renders a restore, so restores never
-// nest.
+// newest work whole, and the work before it up to around 2,000 lines, as a
+// handover holds a charge's. It reads the log only as far as it stood when the
+// event began. An earlier restore in the log is one line in it, as the renderer
+// never renders a restore, so restores never nest.
 //
 // What the compaction kept word for word is in the restore again, at the end
 // of its record: Claude Code names those messages in the compaction's own

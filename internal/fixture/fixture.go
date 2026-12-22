@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
@@ -456,23 +457,23 @@ func Line(shape, logName string, n int) string {
 // restore's): the stand-in while PIPEFALL_TEST_STANDIN is 1, else pipefall's
 // own renderer. The stand-in takes no other arguments, so a handover or a
 // restore rendered any other way fails its tests.
-func Transcript(lineage []logs.Upto, args ...string) (transcript.Written, error) {
+func Transcript(lineage charge.Lineage, args ...string) (transcript.Written, error) {
 	if os.Getenv("PIPEFALL_TEST_STANDIN") != "1" {
 		return transcript.Render(lineage, args...)
 	}
 	if os.Getenv("PIPEFALL_TEST_FAIL") != "" {
 		return transcript.Written{}, errors.New("the stand-in fails, as asked")
 	}
-	if len(lineage) == 0 || len(args) != 4 || args[0] != "--parts" || args[2] != "-o" {
-		return transcript.Written{}, fmt.Errorf("the stand-in does not take %q of %d logs", args, len(lineage))
+	if len(lineage.Ended) == 0 || len(args) != 4 || args[0] != "--parts" || args[2] != "-o" {
+		return transcript.Written{}, fmt.Errorf("the stand-in does not take %q of %d logs", args, len(lineage.Ended))
 	}
 	if out := args[3]; !strings.HasSuffix(out, string(filepath.Separator)) {
 		return standInFile(lineage, args[1], out)
 	}
-	if len(lineage) != 1 {
-		return transcript.Written{}, fmt.Errorf("a restore of %d logs", len(lineage))
+	if len(lineage.Ended) != 1 {
+		return transcript.Written{}, fmt.Errorf("a restore of %d logs", len(lineage.Ended))
 	}
-	return standInFolder(lineage[0], args[1], args[3])
+	return standInFolder(lineage.Ended[0].Upto, args[1], args[3])
 }
 
 // standInFile is a handover's render: it writes a document that names the
@@ -480,11 +481,11 @@ func Transcript(lineage []logs.Upto, args ...string) (transcript.Written, error)
 // the newest of them that the renderer's cap leaves (a cap leaves out what is
 // older, never the newest), with Windows line ends, kept within its parts
 // (within), and counts its runs in runs.txt beside it.
-func standInFile(lineage []logs.Upto, room, out string) (transcript.Written, error) {
+func standInFile(lineage charge.Lineage, room, out string) (transcript.Written, error) {
 	var names, sessions []string
-	for _, l := range lineage {
-		names = append(names, filepath.Base(l.Path))
-		sessions = append(sessions, "- session: `"+claude.Stem(l.Path)+"`")
+	for _, a := range lineage.Ended {
+		names = append(names, filepath.Base(a.Path))
+		sessions = append(sessions, "- session: `"+a.ID()+"`")
 	}
 	newest := names[len(names)-1]
 	if err := count(filepath.Join(filepath.Dir(out), "runs.txt"), strings.Join(names, " ")+" parts="+room); err != nil {

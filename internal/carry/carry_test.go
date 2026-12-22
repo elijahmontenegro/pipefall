@@ -34,17 +34,16 @@ func folderOf(t *testing.T, p *fixture.Project) string {
 }
 
 // whole is a lineage of the logs at paths, each as far as it goes.
-func whole(t *testing.T, paths ...string) []logs.Upto {
+func whole(t *testing.T, paths ...string) (l charge.Lineage) {
 	t.Helper()
-	var list []logs.Upto
 	for _, p := range paths {
 		info, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		list = append(list, logs.Upto{Path: p, Size: info.Size()})
+		l.Ended = append(l.Ended, charge.Agent{Upto: logs.Upto{Path: p, Size: info.Size()}})
 	}
-	return list
+	return l
 }
 
 // TestDataRootIsTheSharedStateFolder: both registrations keep their state
@@ -227,8 +226,8 @@ func TestARenderingIsNamedForAllItRenders(t *testing.T) {
 	}
 	names := map[string]string{"the lineage": name, "without the older": Stem(whole(t, old), parts.Count),
 		"with other parts": Stem(lineage, 12)}
-	grown := slices.Clone(lineage)
-	grown[0].Size += 10
+	grown := whole(t, older, old)
+	grown.Ended[0].Size += 10
 	names["the older log grown"] = Stem(grown, parts.Count)
 	exe, err := os.Executable()
 	if err != nil {
