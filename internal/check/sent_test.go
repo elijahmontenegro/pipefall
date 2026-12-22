@@ -2,6 +2,8 @@ package check
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +53,7 @@ func TestCheckComparesWhatTheModelWasSent(t *testing.T) {
 			t.Errorf("%s: no heading in:\n%s", c.name, out)
 		}
 		model := heading + strings.Join(pieces, c.joiner) + c.after
-		_, at := sent.Compare(model[len(heading):], transcript)
+		_, at, _ := sent.Compare(model[len(heading):], transcript)
 		want := "the model's text after the heading equals the transcript: true\n"
 		if !c.same {
 			want = fmt.Sprintf("the model's text after the heading equals the transcript: false, first difference at byte %d\n", at)
@@ -59,6 +61,82 @@ func TestCheckComparesWhatTheModelWasSent(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("%s: no %q in:\n%s", c.name, want, out)
 		}
+	}
+}
+
+// TestAReminderTagInATranscriptIsNoDifference: Claude Code writes the bracket of its
+// own reminder tag in a hook's text as "&lt;". The check calls the text equal, and says
+// in how many tags it did; a real difference beside a tag is still one.
+func TestAReminderTagInATranscriptIsNoDifference(t *testing.T) {
+	const equal = "the model's text after the heading equals the transcript: "
+	for _, c := range []struct {
+		name string
+		// first and last are what a line near the start of the transcript says, and
+		// one near its end; wrote, how Claude Code wrote the two.
+		first, last string
+		wrote       [2]string
+		want        string
+	}{
+		{"in the first part", "say <system-reminder> here", "", [2]string{"say &lt;system-reminder> here", ""},
+			`true (<system-reminder> tags in it, whose "<" Claude Code writes as "&lt;": 1)`},
+		{"in the last part", "", "say <system-reminder> here", [2]string{"", "say &lt;system-reminder> here"},
+			`true (<system-reminder> tags in it, whose "<" Claude Code writes as "&lt;": 1)`},
+		{"a closing one, and one with an id", "</system-reminder>", `<system-reminder id="x"> <b>`, [2]string{"&lt;/system-reminder>", `&lt;system-reminder id="x"> <b>`},
+			`true (<system-reminder> tags in it, whose "<" Claude Code writes as "&lt;": 2)`},
+		{"a difference beside one", "say <system-reminder> here", "", [2]string{"say &lt;system-reminder> there", ""},
+			`false, first difference at byte %d (<system-reminder> tags in it, whose "<" Claude Code writes as "&lt;": 1)`},
+	} {
+		p := fixture.New(t, 1200)
+		p.Setenv()
+		p.Define("builder", "", "")
+		old := p.Agent("old", "builder", true, nil, time.Hour)
+		pieces, rendering := handedOver(t, p, old)
+		lines := strings.Split(parts.Join(pieces), "\n")
+		lines[9], lines[len(lines)-9] = "ONE "+c.first, "TWO "+c.last
+		transcript := strings.Join(lines, "\n")
+		if err := os.WriteFile(filepath.Join(p.Place(), rendering), []byte(transcript), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		model := strings.NewReplacer("ONE "+c.first, "ONE "+c.wrote[0], "TWO "+c.last, "TWO "+c.wrote[1]).Replace(transcript)
+		pieces = parts.Cut(transcript)
+		if len(pieces) < 3 || !strings.Contains(pieces[0], "ONE ") || !strings.Contains(pieces[len(pieces)-1], "TWO ") {
+			t.Fatalf("%s: the lines are not in the first part and the last of %d", c.name, len(pieces))
+		}
+		p.Agent("new", "builder", true, nil, 0, append(handed(pieces), requested([]string{model}, "", nextAttachment))...)
+		_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
+		want := c.want
+		if strings.Contains(want, "%d") {
+			want = fmt.Sprintf(want, strings.Index(model, "there"))
+		}
+		for _, line := range []string{equal + want + "\n", fmt.Sprintf("Claude Code's heading: %q\n", heading)} {
+			if !strings.Contains(out, line) {
+				t.Errorf("%s: no %q in:\n%s", c.name, line, out)
+			}
+		}
+		if strings.Contains(out, "now joins") {
+			t.Errorf("%s: a join was read that is none:\n%s", c.name, out)
+		}
+	}
+}
+
+// TestAnotherHooksTextBeforeATranscriptIsNoDifference: what another hook printed can go
+// in before pipefall's parts. The transcript is compared from its own start, and the
+// heading is Claude Code's alone.
+func TestAnotherHooksTextBeforeATranscriptIsNoDifference(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	pieces, _ := handedOver(t, p, old)
+	commands, texts := []string{"C:/work/hooks/remind.cmd"}, []string{"Remember the tests.\n\nAll of them."}
+	for k := range pieces {
+		commands, texts = append(commands, fixture.HandoverCommand(k+1, parts.Count)), append(texts, pieces[k])
+	}
+	p.Agent("beside", "builder", true, nil, 0,
+		append(fixture.Hooked("SubagentStart", "builder", commands, texts), requested(texts, "\n", nextAttachment))...)
+	_, out, _ := run(t, "beside", "--show", "--project", p.Project, "--wait", "0")
+	if want := fmt.Sprintf("Claude Code's heading: %q\nthe model's text after the heading equals the transcript: true\n", heading); out != want {
+		t.Errorf("%q", out)
 	}
 }
 

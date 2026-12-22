@@ -232,6 +232,11 @@ after it is the real test. It takes what Claude Code actually sent the model,
 from Claude Code's own record of the request, and compares it byte for byte with
 the transcript. `pipefall check --show` prints just those two lines.
 
+Claude Code changes one thing in a hook's text. It marks its own notes to the model
+with a tag, `<system-reminder>`, and doesn't let a hook's text hold one. So where a
+transcript mentions that tag, the model gets its `<` as `&lt;`. The line then still
+says `true`, and says how many there were.
+
 ## What happens when a session compacts?
 
 When a session's context window fills, or you run `/compact`, Claude Code replaces

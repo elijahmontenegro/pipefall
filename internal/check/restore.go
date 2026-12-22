@@ -83,8 +83,11 @@ func scanRestore(log string) (restoreFound, error) {
 	boundary, restored, from := -1, -1, -1
 	var hooks logs.Hooks
 	reader := bufio.NewReaderSize(f, 1<<20)
+	read := int64(0)
 	for index := 0; ; index++ {
 		line, readErr := reader.ReadBytes('\n')
+		at := read
+		read += int64(len(line))
 		switch {
 		case bytes.Contains(line, boundaryMark):
 			var r struct {
@@ -111,6 +114,7 @@ func scanRestore(log string) (restoreFound, error) {
 				break
 			}
 			if in, ok := hooks.Read(d); ok && in.Kind == logs.RestoreKind && in.Hook == "SessionStart" {
+				in.At = at
 				found.in, found.restored, found.at = in, true, d.Get("timestamp").Str()
 				restored, from = index, boundary
 			}

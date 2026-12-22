@@ -108,6 +108,9 @@ type Insertion struct {
 	// Late and Failed mark the one line said in place of a transcript: it was
 	// not ready in time, or could not be made.
 	Late, Failed bool
+	// At is where in the log Claude Code recorded it, for who reads on from there:
+	// whoever reads the log for it says so.
+	At int64
 }
 
 // Text is what the items make together, as Claude Code joins them: the

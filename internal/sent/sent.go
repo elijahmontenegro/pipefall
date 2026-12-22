@@ -5,10 +5,11 @@
 //
 // Claude Code puts an event's hooks' added contexts into the model's input as
 // one block: a heading of its own, then the texts, joined. Pipefall cuts a
-// transcript for that join, so that the block is the transcript exactly. The
-// join was one line end when measured (Claude Code 2.1.340), and is that until
-// a request record shows another: then the next parts are cut for the join
-// seen (Joiner), and the person is told.
+// transcript for that join, so that the block is the transcript exactly, but for
+// one thing: where a text names Claude Code's own reminder tag, Claude Code writes
+// its bracket another way (Written). The join was one line end when measured
+// (Claude Code 2.1.340), and is that until a request record shows another: then
+// the next parts are cut for the join seen (Joiner), and the person is told.
 package sent
 
 import (
@@ -18,9 +19,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
@@ -78,23 +81,49 @@ func quoted(s string) string {
 	return string(data)
 }
 
+// between is what may stand in the reminder tag before its name, on either side of
+// the slash: white space, control characters, and private-use ones of the basic
+// plane.
+const between = `[\pZ\p{Cc}\x{FEFF}\x{E000}-\x{F8FF}]*`
+
+// tag is Claude Code's reminder tag, opening or closing, as far as its name. The
+// name's letters are spelled out in both cases, for (?i) would take a long s too.
+var tag = regexp.MustCompile("<" + between + "/?" + between + `[Ss][Yy][Ss][Tt][Ee][Mm]-[Rr][Ee][Mm][Ii][Nn][Dd][Ee][Rr]\b`)
+
+// Written is a text of hooks as Claude Code writes it into the model's input, and
+// how many reminder tags in it that changed. <system-reminder> is the tag it marks its
+// own notes to the model with, so a hook's text may hold none: the bracket of each,
+// opening or closing, is written "&lt;", once the texts are joined, and nothing else is
+// changed. (Measured on Claude Code 2.1.355, with every kind of character; the request
+// records of 2.1.337 and 2.1.354 hold the same.)
+func Written(s string) (written string, tags int) {
+	written = tag.ReplaceAllStringFunc(s, func(t string) string {
+		tags++
+		return "&lt;" + t[1:]
+	})
+	return written, tags
+}
+
 // Block is the model's text for one hooks' added context, as a request record
 // holds it.
 type Block struct {
-	// Heading is Claude Code's own text before the first item: from the
+	// Heading is Claude Code's own text before the first hook's: from the
 	// blank line before it, or the start of the text.
 	Heading string
-	// After is the text from the first item on, to the end of the request
-	// text that holds it.
-	After string
+	// After is the text from the first hook's on, to the end of the request
+	// text that holds it, and Own is as much of that as starts with pipefall's
+	// first: another hook's text can stand before it.
+	After, Own string
 }
 
-// Find reads a log from offset for the first request record whose text holds
-// first, the first item of a hooks' added context, and gives the block there.
-// ok is false where no record holds it, as in logs of a Claude Code that kept
-// none.
-func Find(log string, offset int64, first string) (Block, bool) {
-	if first == "" {
+// Find reads a log from an insertion of pipefall's on, for the request that gave it
+// to the model, and gives the block there. Claude Code records that request before
+// the reply to it, so the reading ends at the next reply. The block is known by
+// pipefall's first text: it opens as that does, and where several do, it goes on as
+// it the longest. So a difference in that text is found as one too (Compare). ok is
+// false where no request holds it, as in the logs of a Claude Code that kept none.
+func Find(log string, in logs.Insertion) (found Block, ok bool) {
+	if len(in.Items) == 0 {
 		return Block{}, false
 	}
 	f, err := os.Open(log)
@@ -102,40 +131,72 @@ func Find(log string, offset int64, first string) (Block, bool) {
 		return Block{}, false
 	}
 	defer f.Close()
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+	if _, err := f.Seek(in.At, io.SeekStart); err != nil {
 		return Block{}, false
 	}
+	own, _ := Written(in.Items[0])
+	first, _ := Written(in.All[0])
+	opening, longest := own[:min(len(own), 32)], 0
 	reader := bufio.NewReaderSize(f, 1<<20)
-	for read := int64(0); read < 512<<20; {
+	for {
 		line, err := reader.ReadBytes('\n')
-		read += int64(len(line))
-		if bytes.Contains(line, []byte(`"api-request-blob"`)) {
-			if d, derr := ordered.Decode(bytes.TrimSpace(line)); derr == nil && d.Get("type").Str() == "api-request-blob" {
-				var found Block
-				ok := false
+		if bytes.Contains(line, requestMark) || bytes.Contains(line, replyMark) {
+			d, _ := ordered.Decode(bytes.TrimSpace(line))
+			switch d.Get("type").Str() {
+			case "assistant":
+				return found, longest > 0
+			case "api-request-blob":
 				texts(d.Get("message"), func(s string) bool {
-					if i := strings.Index(s, first); i >= 0 {
-						start := strings.LastIndex(s[:i], "\n\n")
-						if start < 0 {
-							start = 0
-						} else {
-							start += 2
+					for from := 0; longest < len(own); from++ {
+						i := strings.Index(s[from:], opening)
+						if i < 0 {
+							return false
 						}
-						found, ok = Block{Heading: s[start:i], After: s[i:]}, true
-						return true
+						from += i
+						if n := common(s[from:], own); n > longest {
+							found, longest = block(s, from, first, own), n
+						}
 					}
-					return false
+					return true
 				})
-				if ok {
-					return found, true
-				}
 			}
 		}
-		if err != nil {
-			break
+		if err != nil || longest == len(own) {
+			return found, longest > 0
 		}
 	}
-	return Block{}, false
+}
+
+// block is the block in s, where pipefall's own text is at a place, and the first of
+// all, the same or another hook's before it, is first.
+func block(s string, at int, first, own string) Block {
+	start := at
+	if first != own {
+		if i := strings.LastIndex(s[:at], first); i >= 0 {
+			start = i
+		}
+	}
+	heading := 0
+	if i := strings.LastIndex(s[:start], "\n\n"); i >= 0 {
+		heading = i + 2
+	}
+	return Block{Heading: s[heading:start], After: s[start:], Own: s[at:]}
+}
+
+var (
+	requestMark = []byte(`"api-request-blob"`)
+	replyMark   = []byte(`"type":"assistant"`)
+)
+
+// common is how many bytes two texts have in common, from their start.
+func common(a, b string) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return n
 }
 
 // texts calls fn with each string in v, depth first, until fn says stop.
@@ -159,43 +220,36 @@ func texts(v ordered.Value, fn func(string) bool) bool {
 	return false
 }
 
-// Observed is the join between the items as the block holds them, when every
+// Observed is the join between the items as a block (After) holds them, when every
 // two in a row are joined the same way; ok is false with fewer than two items
 // or no one join.
-func Observed(after string, items []string) (string, bool) {
-	if len(items) < 2 || !strings.HasPrefix(after, items[0]) {
+func Observed(after string, items []string) (joiner string, ok bool) {
+	if len(items) < 2 {
 		return "", false
 	}
-	pos := len(items[0])
-	joiner, known := "", false
-	for _, item := range items[1:] {
-		i := strings.Index(after[pos:], item)
-		if i < 0 {
+	pos := 0
+	for i, item := range items {
+		item, _ = Written(item)
+		at := strings.Index(after[pos:], item)
+		gap := after[pos : pos+max(0, at)]
+		if at < 0 || i == 0 && at > 0 || i > 1 && gap != joiner {
 			return "", false
 		}
-		gap := after[pos : pos+i]
-		if known && gap != joiner {
-			return "", false
-		}
-		joiner, known = gap, true
-		pos += i + len(item)
+		joiner = gap
+		pos += at + len(item)
 	}
 	return joiner, true
 }
 
-// Compare says whether the model's text after the heading is the transcript,
-// byte for byte: where the block ends the record doesn't say, so whatever
-// Claude Code put after it may follow. It gives the first byte that differs,
-// or -1.
-func Compare(after, transcript string) (bool, int) {
-	n := min(len(after), len(transcript))
-	for i := range n {
-		if after[i] != transcript[i] {
-			return false, i
-		}
+// Compare says whether the model's text, from pipefall's first on (Block.Own), is the
+// transcript as Claude Code writes it, byte for byte: where the block ends the record doesn't
+// say, so whatever Claude Code put after it may follow. It gives the first byte of
+// the model's text that differs, or -1, and how many reminder tags in the transcript
+// Claude Code writes its own way.
+func Compare(own, transcript string) (same bool, at, tags int) {
+	transcript, tags = Written(transcript)
+	if at = common(own, transcript); at < len(transcript) {
+		return false, at, tags
 	}
-	if len(after) < len(transcript) {
-		return false, n
-	}
-	return true, -1
+	return true, -1, tags
 }

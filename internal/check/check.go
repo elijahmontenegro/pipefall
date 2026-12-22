@@ -344,7 +344,10 @@ func attachments(records []map[string]any) []map[string]any {
 // the hooks Claude Code records say: the handover, or a restore.
 func insertion(raw []byte, kind string) (logs.Insertion, bool) {
 	var hooks logs.Hooks
-	for line := range bytes.SplitSeq(raw, []byte("\n")) {
+	at := int64(0)
+	for line := range bytes.Lines(raw) {
+		here := at
+		at += int64(len(line))
 		if !bytes.Contains(line, []byte(`"hook_success"`)) && !bytes.Contains(line, []byte(`"hook_additional_context"`)) {
 			continue
 		}
@@ -353,6 +356,7 @@ func insertion(raw []byte, kind string) (logs.Insertion, bool) {
 			continue
 		}
 		if in, ok := hooks.Read(d); ok && in.Kind == kind {
+			in.At = here
 			return in, true
 		}
 	}
@@ -436,7 +440,9 @@ match:
 
 // modelSaw says how the text the model was sent, after Claude Code's heading
 // for this insertion, compares with the transcript, byte for byte, from the
-// request record the log keeps of it; never what either says. With no such
+// request record the log keeps of it; never what either says. Where the transcript
+// names Claude Code's reminder tag, it says how often, for Claude Code writes the
+// bracket of each its own way (sent.Written), and that is no difference. With no such
 // record, as an older Claude Code kept none, it says the parts were joined
 // here, as the join last seen joins them: a rebuild. Where the record shows a
 // join other than that, it keeps it for the parts to come, and says so.
@@ -447,7 +453,7 @@ func modelSaw(stdout io.Writer, log string, in logs.Insertion, transcript, joine
 			content = string(data)
 		}
 	}
-	block, found := sent.Find(log, 0, first(in.All))
+	block, found := sent.Find(log, in)
 	if !found {
 		same := transcript != "" && joined == content
 		fmt.Fprintf(stdout, "what the model was sent: no record of it in the log (an older Claude Code); "+
@@ -455,14 +461,18 @@ func modelSaw(stdout io.Writer, log string, in logs.Insertion, transcript, joine
 		return
 	}
 	fmt.Fprintf(stdout, "Claude Code's heading: %q\n", block.Heading)
-	switch same, at := sent.Compare(block.After, content); {
+	same, at, tags := sent.Compare(block.Own, content)
+	line := fmt.Sprintf("the model's text after the heading equals the transcript: %v", same && transcript != "")
+	switch {
 	case transcript == "":
-		fmt.Fprintln(stdout, "the model's text after the heading equals the transcript: false (no transcript of pipefall's matches its parts)")
-	case same:
-		fmt.Fprintln(stdout, "the model's text after the heading equals the transcript: true")
-	default:
-		fmt.Fprintf(stdout, "the model's text after the heading equals the transcript: false, first difference at byte %d\n", at)
+		line += " (no transcript of pipefall's matches its parts)"
+	case !same:
+		line += fmt.Sprintf(", first difference at byte %d", at)
 	}
+	if tags > 0 {
+		line += fmt.Sprintf(` (<system-reminder> tags in it, whose "<" Claude Code writes as "&lt;": %d)`, tags)
+	}
+	fmt.Fprintln(stdout, line)
 	if seen, ok := sent.Observed(block.After, in.All); ok && seen != joiner {
 		if learned, err := sent.Learn(seen, log); err == nil && learned {
 			fmt.Fprintln(stdout, sent.Changed(joiner, seen))

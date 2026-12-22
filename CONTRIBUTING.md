@@ -167,6 +167,13 @@ entries made to finish in reverse went in last first. (Measured on Claude Code
 2.1.340, in a scratch home with no credentials and a local stand-in for the
 API: the request the model was sent, and the records the session's log keeps.)
 
+One thing it does change. `<system-reminder>` is the tag it marks its own notes
+to the model with, so in the joined texts it writes the `<` of any such tag,
+opening or closing, as `&lt;`, whatever the case of its name and with white space
+or not around the slash. (Measured the same way on 2.1.355.) `sent.Written` is
+that rule, and a transcript goes through it before it's compared with what the
+model was sent.
+
 So the parts are the transcript and nothing else. `parts.Cut` cuts it at line
 ends, each line end left for the join to put back, never leaving an empty part:
 joined as Claude Code joins them, the parts are the transcript file byte for
@@ -174,27 +181,27 @@ byte. The transcript tool keeps a transcript within the parts there are entries
 for (`--parts`), breaking a line too long for one.
 
 A later transcript knows what pipefall put in by where it came from, never by a
-person's words (`logs.Hooks`). First by pipefall's own record: each part notes
-a fingerprint of the exact text it printed, with the agent or session and the
+person's words (`logs.Hooks`). First by pipefall's own record: each part notes a
+fingerprint of the exact text it printed, with the agent or session and the
 event (`internal/printed`, kept 90 days). Then by Claude Code's record of the
 hook that printed it: a `hook_success` record before the
 `hook_additional_context`, with the hook's event, its command and what it
 printed. Some interactive sessions, since Claude Code 2.1.330, record only
-`command hook N` for some hooks; where the command isn't recorded and
-pipefall's record has no note, a text is pipefall's by how it opens: the
-transcript's preamble, with the texts after it continuing it. `pipefall check`
-compares what the model was sent, from Claude Code's
-record of the request (`api-request-blob`), with the transcript byte for byte,
-and falls back to joining the parts itself where a log keeps no such record. It
-and the next session's upkeep also read the join Claude Code used there; if it
-is ever not one line end, pipefall keeps the join seen in its state, cuts the
-parts to come for it (`parts.CutWith`), and tells the person once. A handover
-made before labels were dropped is also known by its parts'
-labels, `[The transcript of ... before you, part K of N]`. A handover or a restore
-stands there as one line. `pipefall check`
-reads the same records to compare the parts with the transcript, and the next
-session's upkeep tells the person, in a `systemMessage` the model never sees,
-of any that went in with parts missing.
+`command hook N` for some hooks; where the command isn't recorded and pipefall's
+record has no note, a text is pipefall's by how it opens: the transcript's
+preamble, with the texts after it continuing it. `pipefall check` compares what
+the model was sent, from Claude Code's record of the request
+(`api-request-blob`), with the transcript as Claude Code writes it, byte for
+byte, and falls back to joining the parts itself where a log keeps no such
+record. It and the next session's upkeep also read the join Claude Code used
+there; if it is ever not one line end, pipefall keeps the join seen in its
+state, cuts the parts to come for it (`parts.CutWith`), and tells the person
+once. A handover made before labels were dropped is also known by its parts'
+labels, `[The transcript of ... before you, part K of N]`. A handover or a
+restore stands there as one line. `pipefall check` reads the same records to
+compare the parts with the transcript, and the next session's upkeep tells the
+person, in a `systemMessage` the model never sees, of any that went in with
+parts missing.
 
 ## What a handover holds
 

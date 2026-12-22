@@ -171,14 +171,12 @@ func (n Noted) check(now time.Time) (*Found, bool, string) {
 	case ok:
 		seen := none
 		differs := -1
-		if len(in.All) > 0 {
-			if block, found := sent.Find(log, n.Offset, in.All[0]); found {
-				if j, ok := sent.Observed(block.After, in.All); ok {
-					seen = j
-				}
-				if same, at := sent.Compare(block.After, transcript); !same {
-					differs = at
-				}
+		if block, found := sent.Find(log, in); found {
+			if j, ok := sent.Observed(block.After, in.All); ok {
+				seen = j
+			}
+			if same, at, _ := sent.Compare(block.Own, transcript); !same {
+				differs = at
 			}
 		}
 		missing, placed := Gaps(in, pieces)
@@ -220,11 +218,13 @@ func inserted(log string, offset int64, kind string) (logs.Insertion, bool, bool
 	reader := bufio.NewReaderSize(f, 1<<20)
 	for read := int64(0); read < 256<<20; {
 		line, err := reader.ReadBytes('\n')
+		at := offset + read
 		read += int64(len(line))
 		switch {
 		case bytes.Contains(line, []byte(`"hook_success"`)) || bytes.Contains(line, []byte(`"hook_additional_context"`)):
 			if d, derr := ordered.Decode(bytes.TrimSpace(line)); derr == nil {
 				if in, ok := hooks.Read(d); ok && in.Kind == kind {
+					in.At = at
 					return in, true, true
 				}
 			}

@@ -222,3 +222,49 @@ func TestAJoinSeenOtherwiseIsToldAndLearned(t *testing.T) {
 		t.Errorf("%q, the join kept %q", changed, sent.Joiner())
 	}
 }
+
+// TestAReminderTagIsToldNothing: a transcript that names Claude Code's reminder tag, in
+// its first part and in a later one, went in as it is, though Claude Code writes the
+// bracket of each its own way. A difference beside one is told.
+func TestAReminderTagIsToldNothing(t *testing.T) {
+	p, path, _ := made(t, 3)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const open, shut = "<system-reminder>", "</system-reminder>"
+	text := strings.Replace(string(data), "part 1 "+strings.Repeat("x", len(open)), "part 1 "+open, 1)
+	text = strings.Replace(text, "part 3 "+strings.Repeat("x", len(shut)), "part 3 "+shut, 1)
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pieces := parts.Cut(text)
+	wrote := strings.NewReplacer(open, "&lt;system-reminder>", shut, "&lt;/system-reminder>").Replace(text)
+	for id, model := range map[string]string{"tagged": wrote, "changed": strings.Replace(wrote, "/system-reminder>x", "/system-reminder>y", 1)} {
+		noteHandover(t, p, id, path, 0)
+		request := map[string]any{"type": "api-request-blob", "hash": "h", "message": map[string]any{"role": "user",
+			"content": []any{map[string]any{"type": "text", "text": "SubagentStart hook additional context: " + model + "\n\nnext"}}}}
+		p.Agent(id, "builder", true, nil, 0, append(handed(pieces, 1, 2, 3), request)...)
+	}
+	found, changed := Check(time.Now())
+	if line := Line(found); line != "pipefall: the handover to agent changed went in, but not as its transcript is (`pipefall check changed`)." || changed != "" {
+		t.Errorf("told %q and %q", line, changed)
+	}
+}
+
+// TestAnotherHooksTextIsToldNothing: what another hook printed can go in before
+// pipefall's parts, which are whole after it.
+func TestAnotherHooksTextIsToldNothing(t *testing.T) {
+	p, path, pieces := made(t, 3)
+	noteHandover(t, p, "beside", path, 0)
+	commands, texts := []string{"C:/work/hooks/remind.cmd"}, []string{"Remember the tests."}
+	for k := range pieces {
+		commands, texts = append(commands, fixture.HandoverCommand(k+1, parts.Count)), append(texts, pieces[k])
+	}
+	request := map[string]any{"type": "api-request-blob", "hash": "h", "message": map[string]any{"role": "user",
+		"content": []any{map[string]any{"type": "text", "text": "SubagentStart hook additional context: " + strings.Join(texts, "\n") + "\n\nnext"}}}}
+	p.Agent("beside", "builder", true, nil, 0, append(fixture.Hooked("SubagentStart", "builder", commands, texts), request)...)
+	if found, changed := Check(time.Now()); Line(found) != "" || changed != "" || Pending() {
+		t.Errorf("told %q and %q, a note left: %v", Line(found), changed, Pending())
+	}
+}
