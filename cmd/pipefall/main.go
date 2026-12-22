@@ -6,8 +6,8 @@
 //	pipefall restore prepare               the PreCompact hook: render the session's record
 //	pipefall restore --part K --parts N    the SessionStart hook after a compaction: one part of it
 //	pipefall next CHARGE                   what a charge's next agent will be given
-//	pipefall check [AGENT_ID]              whether an agent started as it should (the newest, with none)
-//	pipefall check --restore [SESSION_ID]  whether a session's last restore went in as it should
+//	pipefall check [ID]                    whether an agent's handover, or a session's last
+//	                                       restore, went in as it should (the newest, with none)
 //	pipefall transcript [SESSION ...]      render a session as a readable document
 //	pipefall upkeep                        the SessionStart hook at a session's start
 //	pipefall install [--exact]             install pipefall's own copy, from this binary
@@ -33,16 +33,15 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/check"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
-	"github.com/elijahmontenegro/pipefall/internal/handover"
 	"github.com/elijahmontenegro/pipefall/internal/health"
 	"github.com/elijahmontenegro/pipefall/internal/hooks"
 	"github.com/elijahmontenegro/pipefall/internal/next"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/register"
 	"github.com/elijahmontenegro/pipefall/internal/release"
-	"github.com/elijahmontenegro/pipefall/internal/restore"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
 	"github.com/elijahmontenegro/pipefall/internal/update"
 )
@@ -68,16 +67,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (status int) 
 		ended()
 	}()
 	switch name {
-	case "handover":
-		ended = health.Watch("handover")
-		return handover.Main(rest, stdin, stdout)
-	case "restore":
+	case "handover", "restore":
+		command := name
 		if len(rest) > 0 && rest[0] == "prepare" {
-			ended = health.Watch("restore prepare")
-		} else {
-			ended = health.Watch("restore")
+			command = health.Render
 		}
-		return restore.Main(rest, stdin, stdout)
+		ended = health.Watch(command)
+		return carry.Main(rest, stdin, stdout)
 	case "upkeep":
 		ended = health.Watch("upkeep")
 		return register.Upkeep(stdin, stdout)

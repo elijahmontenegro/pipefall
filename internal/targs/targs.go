@@ -107,7 +107,8 @@ func options(a *Args) []option {
 			on(&a.Tags)},
 		{[]string{"--limit"}, number, "N", fmt.Sprintf("rows for --list (default %d)", DefaultLimit), whole(&a.Limit)},
 		{[]string{"-o", "--output"}, value, "DIR|FILE",
-			"a directory to write into, or a full path to write exactly (default: ~/Documents; use - for stdout)",
+			"a directory to write into, or a full path to write exactly (default: ~/Documents); - prints the " +
+				"document, and the whole record goes into pipefall's state folder, for a month",
 			text(&a.Output)},
 		{[]string{"-n", "--name"}, value, "NAME",
 			"name the transcript yourself, in place of the session's own name. The session id and the .md keep their " +

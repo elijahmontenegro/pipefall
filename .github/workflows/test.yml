@@ -149,12 +149,13 @@ jobs:
 
       # Every part of a handover, and of a restore, started at once in random
       # order, must go in in order; and without the wait they must not. A part
-      # missing, or one of two registrations' parts, must not break the order.
-      # Repeated runs are never cached; they run where what decides the order
-      # changed (tools/ci), and in every fresh run.
+      # missing or killed, or one of two registrations' parts, must not break
+      # the order, nor may the parts do different things. Repeated runs are
+      # never cached; they run where what decides the order changed (tools/ci),
+      # and in every fresh run.
       - name: Every part started at once finishes in order, three times over
         if: needs.changes.outputs.order == 'true'
-        run: go test -count=3 -run "TestThePreviousAgentGoesInWholeInOrder|TestTakingTheWaitOutBreaksTheOrder|TestAPartThat|TestOneRegistrationDoesTheWork|TestPrepareThenEveryPartInOrder" ./internal/handover ./internal/restore
+        run: go test -count=3 -timeout 30m -run "TestThePreviousAgentGoesInWholeInOrder|TestTakingTheWaitOutBreaksTheOrder|TestAPartThat|TestAPartKilled|TestADeadPart|TestAllThePartsDoOneThing|TestOneRegistrationDoesTheWork|TestPrepareThenEveryPartInOrder" ./internal/carry
 
       - name: The launcher under sh
         if: runner.os != 'Windows'

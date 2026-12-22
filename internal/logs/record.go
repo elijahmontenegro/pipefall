@@ -2,6 +2,7 @@ package logs
 
 import (
 	"bytes"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -36,7 +37,9 @@ type Record struct {
 // What pipefall put into the session, known by the hook that put it in
 // (Hooks), comes normalised too: a handover is a user message marked
 // hookContext, holding the transcript, so that it meets every rule a pasted
-// one meets; a restore stays an attachment, and RestoreOf reads it.
+// one meets; a restore stays an attachment, and RestoreOf reads it. So does a
+// handover that can't name what it holds: the line said in place of one, or one
+// whose first part never went in.
 func Each(path string, fn func(Record) error) error {
 	var hooks Hooks
 	return each(path, func(d ordered.Value) ordered.Value {
@@ -44,7 +47,7 @@ func Each(path string, fn func(Record) error) error {
 		switch {
 		case !ok:
 			return Normalize(d)
-		case in.Kind == HandoverKind:
+		case in.Kind == HandoverKind && len(in.Items) > 0 && slices.Min(in.Parts) <= 1:
 			return inserted(d, in)
 		}
 		return With(d, restoredKey, restoreValue(in.AsRestore()))

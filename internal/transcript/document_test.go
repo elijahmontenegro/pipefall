@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/targs"
 )
@@ -78,8 +79,6 @@ func TestASlugIsWholeWordsOnly(t *testing.T) {
 // document names it, and the logs it renders.
 func TestTheWholeRecordGoesBesideTheDocument(t *testing.T) {
 	w := newWorld(t)
-	// With -o - the whole record goes to ~/Documents, in the world's home.
-	home := filepath.Join(w.root, "home")
 	_, dir := w.sessions("repo")
 	src := filepath.Join(dir, "0f0f0f0f-0000-4000-8000-000000000000.jsonl")
 	w.log(src, 0, 0, user("sigma first"), `{"type":"assistant","uuid":"a","parentUuid":"u","message":{"role":"assistant","content":[{"type":"text","text":"Sigma done."}]}}`)
@@ -153,8 +152,27 @@ func TestTheWholeRecordGoesBesideTheDocument(t *testing.T) {
 	if code != 0 || !strings.HasSuffix(stdout, "\U000025CF Sigma done.\n\n") {
 		t.Errorf("exit %d, ends %q", code, stdout[max(0, len(stdout)-30):])
 	}
-	if _, err := os.Stat(filepath.Join(home, "Documents", "repo_0f0f0f0f_transcript_all.md")); err != nil {
+	// Printed, it has no folder of its own for its whole record: that goes where
+	// pipefall keeps the project's, and the document says so. Nothing goes into the
+	// person's own folders.
+	kept := filepath.Join(w.root, "claude", "pipefall", "state", filepath.Base(dir), "repo_0f0f0f0f_transcript_all.md")
+	if record, err := os.ReadFile(kept); err != nil || !strings.Contains(string(record), "**This is the whole record:**") {
 		t.Errorf("with -o -, the whole record: %v", err)
+	}
+	if !strings.Contains(stdout, "**The whole record is at `"+kept+"`**") {
+		t.Errorf("the document printed names another whole record: %s", stdout[:min(len(stdout), 900)])
+	}
+	if _, err := os.Stat(filepath.Join(w.root, "home", "Documents")); err == nil {
+		t.Error("with -o -, something went into ~/Documents")
+	}
+	// An export is in no project's folder: its place is named for its own.
+	export := filepath.Join(w.exports, "talk.jsonl")
+	w.log(export, 0, 0, `{"uuid":"m1","sender":"human","content":[{"type":"text","text":"rho first"}]}`,
+		`{"uuid":"m2","sender":"assistant","content":[{"type":"text","text":"Rho done."}]}`)
+	code, stdout, notes = run(export, "-o", "-")
+	found, _ := filepath.Glob(filepath.Join(w.root, "claude", "pipefall", "state", claude.ProjectKey(w.exports), "*_transcript_all.md"))
+	if code != 0 || len(found) != 1 || !strings.Contains(stdout, "`"+found[0]+"`") {
+		t.Errorf("an export's whole record: exit %d, %v; %s", code, found, notes)
 	}
 }
 

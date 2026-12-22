@@ -455,9 +455,13 @@ func (r *renderer) restore(rec logs.Record, restored logs.Restore) {
 	r.emit(action+"[inserted by the "+restored.Hook+" hook] "+restoreLine(restored), false, false, false)
 }
 
-// restoreLine says what a restore was, without what it held.
+// restoreLine says what a restore was, or a handover that can't name what it
+// held, without what it held.
 func restoreLine(restored logs.Restore) string {
-	const own = "the session's own record up to this compaction"
+	own, given := "the session's own record up to this compaction", "restored"
+	if restored.Hook == "SubagentStart" {
+		own, given = "the transcript of the charge's work before this agent", "handed on"
+	}
 	switch {
 	case restored.Parts > 0:
 		in := fmt.Sprintf("in %d parts", restored.Parts)
@@ -468,11 +472,11 @@ func restoreLine(restored logs.Restore) string {
 		if restored.Lines == 1 {
 			lines = "line"
 		}
-		return fmt.Sprintf("[%s, restored here by pipefall %s, %s %s, is not repeated]", own, in, text.Commas(int64(restored.Lines)), lines)
+		return fmt.Sprintf("[%s, %s here by pipefall %s, %s %s, is not repeated]", own, given, in, text.Commas(int64(restored.Lines)), lines)
 	case restored.Late:
-		return "[" + own + " was to be restored here by pipefall, but was not ready in time]"
+		return "[" + own + " was to be " + given + " here by pipefall, but was not ready in time]"
 	}
-	return "[" + own + " was to be restored here by pipefall, but could not be made]"
+	return "[" + own + " was to be " + given + " here by pipefall, but could not be made]"
 }
 
 // allResults reports whether content is a list of tool results only.

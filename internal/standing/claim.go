@@ -111,9 +111,17 @@ func inForce(path string, window time.Duration) (c claim, ok, known bool) {
 	return c, true, true
 }
 
-// replace renames staging to path. On Windows a claim being read can't be
-// replaced for that moment, so it tries again for a while.
+// replace puts staging at path, the lock held: linked there, once a claim that is
+// over is gone, as Windows takes a tenth of a second to rename a file just written,
+// and every part waits for the claim. Where it can't be linked it is renamed. On
+// Windows a claim being read can't be replaced for that moment, so it tries again
+// for a while.
 func replace(staging, path string) error {
+	os.Remove(path)
+	if os.Link(staging, path) == nil {
+		os.Remove(staging)
+		return nil
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		err := os.Rename(staging, path)

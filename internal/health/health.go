@@ -58,6 +58,11 @@ type note struct {
 	Error   string    `json:"error,omitempty"`
 }
 
+// Render is what a run that renders notes itself as. A session that ends can stop
+// such a run, which is no fault of its version, so Judge passes it over; and so
+// does the version before, which judges this one by the same name.
+const Render = "restore prepare"
+
 // Watch notes that a hook run of this binary started, if it is pipefall's
 // own copy and its version is on trial, and returns what notes how it ended.
 // Elsewhere it does nothing.
@@ -130,8 +135,8 @@ func Judge(version string, since, now time.Time) (Verdict, string) {
 		case ".fail":
 			return Failed, fmt.Sprintf("a run of %s (%s) failed: %s", version, n.Command, firstLine(n.Error))
 		case ".run":
-			if n.Command == "restore prepare" {
-				continue // a long render; a session that ends stops it, which is no fault of the version
+			if n.Command == Render {
+				continue
 			}
 			p, parsed := proc.Parse(strings.ReplaceAll(strings.TrimSuffix(name, ".run"), "-", " "))
 			if parsed && !p.Alive() && now.Sub(n.Started) > starting {

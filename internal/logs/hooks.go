@@ -27,7 +27,7 @@ import (
 //     (olderLabel), whatever printed it, so that it still stands as one line;
 //   - else, only where Claude Code did not record the command (a label, or
 //     no record at all), by how pipefall's texts open: an older restore's
-//     label, the restore's late and failed lines, or the transcript's
+//     label, the line said in place of a transcript, or the transcript's
 //     preamble, the items after which continue it. This is for insertions
 //     older than pipefall's record, or whose record was pruned.
 //
@@ -105,8 +105,8 @@ type Insertion struct {
 	// Between how many of those went in between two of them, breaking the
 	// transcript in the model's input.
 	Others, Between int
-	// Late and Failed mark a restore's one line said in place of the record:
-	// it was not ready in time, or could not be made.
+	// Late and Failed mark the one line said in place of a transcript: it was
+	// not ready in time, or could not be made.
 	Late, Failed bool
 }
 
@@ -288,14 +288,15 @@ func (h *Hooks) added(d, a ordered.Value) (Insertion, bool) {
 				kind, part = HandoverKind, k
 			}
 		}
+		late, failed := parts.Instead(item)
 		byOpening := false
 		if kind == "" && !recorded && ours != "" {
 			k, labelled := olderRestoreLabel(first)
 			switch {
 			case ours == RestoreKind && labelled:
 				kind, part = RestoreKind, k
-			case ours == RestoreKind && (strings.HasPrefix(item, parts.RestoreLate) || strings.HasPrefix(item, parts.RestoreFailed)):
-				kind, part = RestoreKind, 1
+			case late || failed:
+				kind, part = ours, 1
 			case opens(item):
 				kind, part, byOpening = ours, 1, true
 			case opened && in.Kind == ours:
@@ -315,9 +316,9 @@ func (h *Hooks) added(d, a ordered.Value) (Insertion, bool) {
 		last = part
 		opened = opened || byOpening
 		switch {
-		case kind == RestoreKind && strings.HasPrefix(item, parts.RestoreLate):
+		case late:
 			in.Late = true
-		case kind == RestoreKind && strings.HasPrefix(item, parts.RestoreFailed):
+		case failed:
 			in.Failed = true
 		default:
 			in.Items = append(in.Items, item)

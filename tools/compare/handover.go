@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -144,6 +145,9 @@ type handed struct {
 	parts int
 	took  time.Duration
 	err   error
+	// sum is the document's fingerprint, the folder it was written into, which it
+	// names its whole record in, aside.
+	sum [sha256.Size]byte
 }
 
 func handoverMode(args []string) error {
@@ -154,6 +158,7 @@ func handoverMode(args []string) error {
 	fs.StringVar(&o.old, "a", "", "the build to compare against: a pipefall binary, or a revision of this repository")
 	fs.StringVar(&o.new, "b", "", "the build to check: a pipefall binary, or a revision (default: the working tree)")
 	fs.StringVar(&o.scratch, "scratch", "", "the folder builds and copies go in (default: a new one in the system's temporary folder)")
+	fs.StringVar(&o.now, "now", "2026-01-01T12:00:00+00:00", "the present, for both builds")
 	fs.BoolVar(&o.keep, "keep", false, "leave the scratch folder in place")
 	fs.IntVar(&o.jobs, "j", 1, "how many charges to replay at once")
 	fs.BoolVar(&lines, "each", false, "print a line for each start")
@@ -438,7 +443,7 @@ func (r *replay) run(o *options, a, b *side, newest int, lines bool) (report str
 		}
 		line := fmt.Sprintf("  start %d of %d, %s:", len(r.starts)-len(starts)+i+1, len(r.starts), w.short())
 		for _, s := range []*side{a, b} {
-			h := stage.next(s, w)
+			h := stage.next(o, s, w)
 			got[s] = append(got[s], h)
 			line += fmt.Sprintf(" %s %d agents, %d lines, %d parts;", s.name, len(h.ids), h.lines, h.parts)
 		}
@@ -458,7 +463,13 @@ func (r *replay) run(o *options, a, b *side, newest int, lines bool) (report str
 			ok = fine
 		}
 	}
-	return text, ok
+	same := 0
+	for i := range starts {
+		if got[a][i].sum == got[b][i].sum && got[a][i].err == nil && got[b][i].err == nil {
+			same++
+		}
+	}
+	return text + fmt.Sprintf("  the same document from both at %d of %d starts\n", same, len(starts)), ok
 }
 
 // running are the charge's agents in the middle of a run when w started.
@@ -674,11 +685,11 @@ func appendStretch(to, from string, start, end int64) error {
 
 // next is what a build hands the agent starting: `pipefall next` renders it as
 // the hook does, into a folder that is read and taken away.
-func (s *stage) next(b *side, starting *worker) handed {
+func (s *stage) next(o *options, b *side, starting *worker) handed {
 	data := filepath.Join(s.dir, "state-"+b.name)
 	defer os.RemoveAll(data)
 	cmd := exec.Command(b.bin, "next", s.r.kind, "--project", s.project, "--data", data)
-	cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+s.home, "PIPEFALL_STATE="+data, "CLAUDE_PROJECT_DIR=")
+	cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+s.home, "PIPEFALL_STATE="+data, "PIPEFALL_NOW="+o.now, "CLAUDE_PROJECT_DIR=")
 	began := time.Now()
 	out, err := cmd.Output()
 	h := handed{took: time.Since(began)}
@@ -700,6 +711,7 @@ func (s *stage) next(b *side, starting *worker) handed {
 		return h
 	}
 	h.ids, h.lines, h.parts = logs.SessionIDs(string(doc)), strings.Count(string(doc), "\n")+1, len(parts.Cut(string(doc)))
+	h.sum = sha256.Sum256([]byte(strings.ReplaceAll(string(doc), outFolder(found[0]), "OUT/")))
 	if h.over = bytes.Contains(doc, []byte("\n"+leftOut)); !h.over {
 		return h
 	}

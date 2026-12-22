@@ -235,6 +235,7 @@ func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
 	}
 	for _, want := range []string{
 		": 7 agents, 7 starts replayed\n",
+		"  the same document from both at 7 of 7 starts\n",
 		"start 1 of 7, zero0000: A 0 agents, 0 lines, 0 parts; B 0 agents, 0 lines, 0 parts;\n",
 		"start 2 of 7, aaaa0000: A 1 agents, ",
 		"start 5 of 7, cuts0000: A 1 agents, ",

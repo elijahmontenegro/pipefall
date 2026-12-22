@@ -126,7 +126,7 @@ func TestARestoresMissingPartsAreTold(t *testing.T) {
 		texts = append(texts, pieces[n-1])
 	}
 	fixture.WriteLog(t, log, append(before, fixture.Hooked("SessionStart", "compact", commands, texts)...)...)
-	if line := Line(checked(time.Now())); line != "pipefall: the restore of session 0a1b2c3d went in with parts 2 and 5 missing (`pipefall check --restore 0a1b2c3d`)." {
+	if line := Line(checked(time.Now())); line != "pipefall: the restore of session 0a1b2c3d went in with parts 2 and 5 missing (`pipefall check 0a1b2c3d`)." {
 		t.Errorf("%q", line)
 	}
 }

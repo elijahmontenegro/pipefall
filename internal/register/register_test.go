@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -52,6 +53,7 @@ type world struct {
 	plugin                 string  // the plugin's binary
 	path                   *memory // the user's Path
 	link                   string  // where a direct install's link goes
+	temp                   string  // where Windows keeps temporary files
 }
 
 // thePath is the person's own Path in every test.
@@ -65,9 +67,11 @@ func setup(t *testing.T) *world {
 	w := &world{home: filepath.Join(base, "claude"), project: filepath.Join(base, "project"),
 		managed: filepath.Join(base, "managed.json"), plugin: filepath.Join(base, "plugin", "dist", "pipefall.exe"),
 		path: &memory{value: thePath, kind: userpath.ExpandString, ok: true},
-		link: filepath.Join(base, "home", ".local", "bin", "pipefall")}
+		link: filepath.Join(base, "home", ".local", "bin", "pipefall"), temp: filepath.Join(base, "temp")}
 	t.Setenv("CLAUDE_CONFIG_DIR", w.home)
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	t.Setenv("TMP", w.temp) // an uninstall there moves the program that runs into it
+	os.MkdirAll(w.temp, 0o755)
 	standing.ManagedFiles = func() []string { return []string{w.managed} }
 	selfWas, versionWas, pathWas, linkedWas, linkWas := own.Self, release.Version, UserPath, Linked, LinkPath
 	UserPath, Linked, LinkPath = w.path, false, func() (string, error) { return w.link, nil }
@@ -275,13 +279,20 @@ func TestTheFirstRunRefreshesAnOlderCopyAndNeverDowngrades(t *testing.T) {
 	_ = w
 }
 
+// TestUninstallTakesOutExactlyWhatWentIn: run by the installed program, as a person
+// runs it; Windows can't delete a program that runs, so there it goes to the
+// temporary folder.
 func TestUninstallTakesOutExactlyWhatWentIn(t *testing.T) {
 	w := setup(t)
 	if _, err := Install(binary(t, t.TempDir(), "0.2.0"), "0.2.0", Directly, false); err != nil {
 		t.Fatal(err)
 	}
+	own.Self = func() string { return own.Binary("0.2.0") }
 	if err := Uninstall(); err != nil {
 		t.Fatal(err)
+	}
+	if moved, _ := filepath.Glob(filepath.Join(w.temp, "pipefall-removed-*.exe")); len(moved) != 1 && runtime.GOOS == "windows" {
+		t.Errorf("the program that ran is not in the temporary folder: %v", moved)
 	}
 	if data, _ := os.ReadFile(filepath.Join(w.home, "settings.json")); string(data) != theirSettings {
 		t.Errorf("the person's settings aren't as they were:\n%s", data)

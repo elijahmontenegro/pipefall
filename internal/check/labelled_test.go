@@ -74,7 +74,7 @@ func TestCheckRestoreSeesARestoreUnderLabelledHooks(t *testing.T) {
 			n := len(pieces)
 			out := checkRestoreOf(t, p, append(talk(), compacted(fixture.Labelled(restoredAs(pieces), "", session))...)...)
 			wants(t, out, fmt.Sprintf("parts in order: true, whole: true (%d of %d parts); other hooks' texts in the same block: 1, 0 of them between its parts\n", n, n),
-				"joined parts equal the restore's transcript: "+filepath.Base(document)+"\n")
+				"joined parts equal a transcript: "+filepath.Base(document)+"\n")
 		})
 	}
 }

@@ -5,9 +5,9 @@
 // its last lines, so a wrong or missing handover is seen before an agent starts
 // on it.
 //
-// It renders through the hook's own code into the hook's own folder, so the
-// hook reuses the rendering as long as no agent of the charge ends, or goes on,
-// before the start.
+// It renders as the hook does, into the place the hook does (carry.Render), so an
+// agent that starts is given this very transcript, as long as no agent of the
+// charge ends, or goes on, before then.
 //
 // First it brings pipefall's settings entries up to date with the charges
 // there are (register.Refresh), as a session's start does: a charge made in
@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -76,12 +77,15 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		running(stdout, lineage)
 		return 0
 	}
-	folder, err := carry.Renderings(projectFolder, carry.DataRoot(a.Options["data"]))
-	if err != nil {
-		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
-		return 1
+	place := own.Place(a.Options["data"], projectFolder)
+	path, err := "", os.MkdirAll(place, 0o755)
+	if err == nil {
+		path, err = carry.Render(lineage, parts.Count, place)
 	}
-	rendering, err := carry.Render(lineage, parts.Count, folder)
+	rendering := ""
+	if err == nil {
+		rendering, err = carry.ReadPlaced(path)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
 		return 1
@@ -95,7 +99,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	running(stdout, lineage)
 	lines := text.SplitLines(rendering, false)
-	fmt.Fprintf(stdout, "parts: %d, lines: %d, transcript: %s.md\n", len(parts.Cut(rendering)), len(lines), carry.Stem(lineage, parts.Count))
+	fmt.Fprintf(stdout, "parts: %d, lines: %d, transcript: %s.md\n", len(parts.Cut(rendering)), len(lines), claude.Stem(path))
 	for number, line := range lines {
 		if strings.HasPrefix(line, "# Session:") || strings.HasPrefix(line, render.LeftOut) {
 			fmt.Fprintf(stdout, "  line %d: %s\n", number+1, runes(line, 110))

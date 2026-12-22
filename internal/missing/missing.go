@@ -45,9 +45,9 @@ type Noted struct {
 	// for each handover or restore.
 	Name string `json:"name"`
 	Key  string `json:"key"`
-	// Log is the log that records the insertion: the session's, for a
-	// restore. For a handover it is the agent's, which may not exist yet:
-	// Folder is the project's folder of sessions it will be under.
+	// Log is the log that records the insertion, the conversation's own. An
+	// agent's may not exist yet: Folder is the project's folder of sessions, that
+	// it will be under. Up to 0.5 a handover's note had no Log.
 	Log    string `json:"log,omitempty"`
 	Folder string `json:"folder,omitempty"`
 	// Offset is where in the log the insertion's records start, at the
@@ -151,7 +151,7 @@ func Check(now time.Time) ([]Found, string) {
 // join a request record showed, or a NUL where none did.
 func (n Noted) check(now time.Time) (*Found, bool, string) {
 	log := n.Log
-	if log == "" && n.Kind == logs.HandoverKind {
+	if n.Kind == logs.HandoverKind && !claude.Exists(log) {
 		log = claude.AgentLog(n.Folder, n.Name)
 	}
 	data, err := os.ReadFile(n.Transcript)
@@ -280,10 +280,8 @@ func Line(found []Found) string {
 	var said []string
 	for _, f := range found {
 		what := "the handover to agent " + f.Name
-		check := "pipefall check " + f.Name
 		if f.Kind == logs.RestoreKind {
 			what = "the restore of session " + f.Name
-			check = "pipefall check --restore " + f.Name
 		}
 		switch {
 		case len(f.Missing) > 0 && len(f.Missing) == f.Total:
@@ -295,7 +293,7 @@ func Line(found []Found) string {
 		default:
 			what += " went in, but not as its transcript is"
 		}
-		said = append(said, what+" (`"+check+"`)")
+		said = append(said, what+" (`pipefall check "+f.Name+"`)")
 	}
 	return "pipefall: " + strings.Join(said, "; ") + "."
 }

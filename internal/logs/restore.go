@@ -5,11 +5,13 @@ import (
 )
 
 // Restore is what a restore was: pipefall's insertion, after a session
-// compacts, of the session's own record up to the compaction. It is known by
-// the hook that put it in (Hooks), never by what it holds, so a handover or a
-// paste that holds one is not taken for one.
+// compacts, of the session's own record up to the compaction; or a handover
+// that can't name what it holds (Each). It is known by the hook that put it in
+// (Hooks), never by what it holds, so a handover or a paste that holds one is
+// not taken for one.
 type Restore struct {
-	// Hook is the hook event that inserted it.
+	// Hook is the hook event that inserted it: SessionStart for a restore,
+	// SubagentStart for a handover.
 	Hook string
 	// Parts is how many parts went in, and Lines the lines of record they
 	// hold.

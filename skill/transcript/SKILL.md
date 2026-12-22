@@ -57,10 +57,10 @@ start of its id:
   leaves out.
 
 `-o FOLDER/` (`--output`) writes them into a folder, `-o FILE` names the
-transcript exactly, and `-o -` prints the transcript instead (the whole record
-still goes beside it in `~/Documents`). `-n NAME` (`--name`) names it in place of
-the session's title. What it did is said on stderr: what it left out or cut, and
-where it wrote.
+transcript exactly, and `-o -` prints the transcript instead; its whole record then
+goes into pipefall's state folder, which keeps it for 30 days, and the transcript
+says where. `-n NAME` (`--name`) names it in place of the session's title. What it
+did is said on stderr: what it left out or cut, and where it wrote.
 
 ## The transcript
 

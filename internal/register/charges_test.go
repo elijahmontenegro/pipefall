@@ -17,7 +17,6 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/release"
-	"github.com/elijahmontenegro/pipefall/internal/restore"
 	"github.com/elijahmontenegro/pipefall/internal/settings"
 )
 
@@ -103,7 +102,7 @@ func TestWithNoChargesThereIsNoSubagentStartEntry(t *testing.T) {
 	own.Self, release.Version = func() string { return plugin }, "0.4.0"
 	upkeep(t, "s1")
 	installedAs(t, "0.4.0")
-	if e := ReadEntries(); e.Count["SubagentStart"] != 0 || e.Total != restore.Count+2 {
+	if e := ReadEntries(); e.Count["SubagentStart"] != 0 || e.Total != parts.Count+2 {
 		t.Errorf("with no charges: %+v", e)
 	}
 	if n := firing(t, "helper"); n != 0 {

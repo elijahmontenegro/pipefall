@@ -15,6 +15,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
+	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/paste"
 	"github.com/elijahmontenegro/pipefall/internal/render"
@@ -726,7 +727,11 @@ func placed(a *targs.Args, list []source) place {
 func (p place) files(paths []string) (out, full string) {
 	home, _ := os.UserHomeDir()
 	out = filepath.Join(home, "Documents", fileName(p.name, p.main, len(paths), modesOf(p.args)))
-	if o := p.args.Output; o != "" && o != "-" {
+	switch o := p.args.Output; o {
+	case "":
+	case "-":
+		out = filepath.Join(kept(p.main), filepath.Base(out))
+	default:
 		given := logs.ExpandHome(o)
 		if st, err := os.Stat(given); err == nil && st.IsDir() || strings.HasSuffix(o, "/") || strings.HasSuffix(o, `\`) {
 			out = filepath.Join(given, filepath.Base(out))
@@ -736,6 +741,18 @@ func (p place) files(paths []string) (out, full string) {
 	}
 	whole := strings.Replace(fileName(p.name, p.main, len(paths), nil), "_transcript.md", "_transcript_all.md", -1)
 	return out, filepath.Join(filepath.Dir(out), whole)
+}
+
+// kept is where pipefall keeps what it makes for the project a log is of, and
+// deletes it after a month (own.Place): where the whole record goes when the
+// document is printed. A log that is in no project's folder, as an export, gives
+// the folder it is in.
+func kept(log string) string {
+	sessions := claude.ProjectFolder(log)
+	if !under(sessions, logs.ProjectsRoot()) {
+		sessions = claude.ProjectKey(filepath.Dir(log))
+	}
+	return own.Place("", sessions)
 }
 
 // more says how to render the logs at paths for what neither file shows.

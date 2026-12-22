@@ -40,8 +40,7 @@ func run(t *testing.T, args ...string) (int, string, string) {
 // parts the hook would insert, and the rendering's name.
 func handedOver(t *testing.T, p *fixture.Project, paths ...string) ([]string, string) {
 	t.Helper()
-	folder, err := carry.Renderings(p.Folder, carry.DataRoot(""))
-	if err != nil {
+	if err := os.MkdirAll(p.Place(), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var lineage charge.Lineage
@@ -52,11 +51,15 @@ func handedOver(t *testing.T, p *fixture.Project, paths ...string) ([]string, st
 		}
 		lineage.Ended = append(lineage.Ended, charge.Agent{Upto: logs.Upto{Path: path, Size: info.Size()}})
 	}
-	text, err := carry.Render(lineage, parts.Count, folder)
+	path, err := carry.Render(lineage, parts.Count, p.Place())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return parts.Cut(text), carry.Stem(lineage, parts.Count) + ".md"
+	text, err := carry.ReadPlaced(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parts.Cut(text), filepath.Base(path)
 }
 
 // handed is a handover's parts as Claude Code records them, numbered as
@@ -109,11 +112,7 @@ func TestCheckSeesAnOlderHandoverEndingWithTheResumeLineWhole(t *testing.T) {
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour)
 	_, rendering := handedOver(t, p, old)
-	folder, err := carry.Renderings(p.Folder, carry.DataRoot(""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(folder, rendering)
+	path := filepath.Join(p.Place(), rendering)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -168,11 +167,7 @@ func TestCheckFindsAHandoverAnEarlierVersionRendered(t *testing.T) {
 	p.Define("builder", "", "")
 	old := p.Agent("old", "builder", true, nil, time.Hour)
 	pieces, rendering := handedOver(t, p, old)
-	folder, err := carry.Renderings(p.Folder, carry.DataRoot(""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	earlier := "agent-old-1234-5678-9012-parts40-last3.md"
+	folder, earlier := p.Place(), "agent-old-1234-5678-9012-parts40-last3.md"
 	if err := os.Rename(filepath.Join(folder, rendering), filepath.Join(folder, earlier)); err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +180,64 @@ func TestCheckFindsAHandoverAnEarlierVersionRendered(t *testing.T) {
 		}
 		_, out, _ := run(t, "new", "--project", p.Project, "--wait", "0")
 		wants(t, out, "whole: true", "joined parts equal a transcript: "+name+"\n")
+	}
+}
+
+// TestCheckSaysALineWentInInPlaceOfAHandover: an agent whose transcript was late, or
+// could not be made, was told so in one line, by this version or an earlier one.
+func TestCheckSaysALineWentInInPlaceOfAHandover(t *testing.T) {
+	p := fixture.New(t, 10)
+	p.Setenv()
+	p.Define("builder", "", "")
+	p.Agent("old", "builder", true, nil, time.Hour)
+	for line, want := range map[string]string{
+		parts.Late + " It is still being written, to X.": parts.Late,
+		parts.Failed + " The reason is in X.":            parts.Failed,
+		"[pipefall: your charge's handover could not be made; the reason is in pipefall's errors.log. Tell the session that started you.]": parts.Failed,
+	} {
+		p.Agent("new", "builder", true, nil, 0, handed([]string{line})...)
+		code, out, errs := run(t, "new", "--project", p.Project, "--wait", "0")
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		wants(t, out, "handover: one line went in in place of the transcript: "+want+"\n", "model: ['test-model'];")
+		if strings.Contains(out, "joined parts") {
+			t.Errorf("the line was compared with a transcript:\n%s", out)
+		}
+	}
+}
+
+// TestCheckTakesAnyConversationsID: an agent's id, as its log is named or without
+// its prefix, checks its start; a session's checks its last restore. With --restore
+// or without, one id is one check.
+func TestCheckTakesAnyConversationsID(t *testing.T) {
+	p := fixture.New(t, 400)
+	p.Setenv()
+	p.Define("builder", "", "")
+	old := p.Agent("old", "builder", true, nil, time.Hour)
+	pieces, _ := handedOver(t, p, old)
+	p.Agent("new", "builder", true, nil, 0, handed(pieces)...)
+	log := filepath.Join(p.Folder, session+".jsonl")
+	fixture.WriteLog(t, log, talk()...)
+	fixture.WriteLog(t, log, append(talk(), compacted(restoredAs(restored(t, prepared(t, p, log))))...)...)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"new"}, "agent new: builder\nagents handed on: 1, the newest last: agent-old\nparts in order: true, whole: true"},
+		{[]string{"agent-new"}, "agent new: builder\nagents handed on: 1, the newest last: agent-old\nparts in order: true, whole: true"},
+		{[]string{session}, "session " + session + ": compactions in its log: 1\nrestore inserted at 2026-01-02T11:00:00Z\nparts in order: true, whole: true"},
+		{[]string{"--restore", session}, "session " + session + ": compactions in its log: 1\nrestore inserted at 2026-01-02T11:00:00Z\nparts in order: true, whole: true"},
+	} {
+		code, out, errs := run(t, append(c.args, "--project", p.Project, "--wait", "0")...)
+		if code != 0 || !strings.HasPrefix(out, c.want) {
+			t.Errorf("%q: exit %d, %s\n%s", c.args, code, errs, out)
+		}
+	}
+	for _, args := range [][]string{{"none"}, {"--restore", "new"}} {
+		if code, _, errs := run(t, append(args, "--project", p.Project, "--wait", "0")...); code != 1 || !strings.Contains(errs, "session "+args[len(args)-1]) {
+			t.Errorf("%q: exit %d, %s", args, code, errs)
+		}
 	}
 }
 
@@ -381,7 +434,7 @@ func TestCheckWaitsForAReply(t *testing.T) {
 	p.Agent("silent", "builder", false, nil, 0)
 	began := time.Now()
 	code, _, errs := run(t, "silent", "--project", p.Project, "--wait", "1")
-	if code != 1 || !strings.Contains(errs, "no reply from agent silent") || time.Since(began) < time.Second {
+	if code != 1 || !strings.Contains(errs, "no reply from an agent silent") || time.Since(began) < time.Second {
 		t.Errorf("exit %d after %s: %s", code, time.Since(began), errs)
 	}
 }
@@ -422,11 +475,11 @@ func TestCheckWithNoIdTakesTheNewestStartOfACharge(t *testing.T) {
 		!strings.Contains(out, "handover: NONE was inserted (none of the charge's agents had ended: those there were, were still running)") {
 		t.Errorf("an agent whose log opens with older messages:\n%s", out)
 	}
-	if code, _, errs := run(t, "one", "two", "--project", p.Project); code != 1 || !strings.Contains(errs, "name one agent id, or none") {
+	if code, _, errs := run(t, "one", "two", "--project", p.Project); code != 1 || !strings.Contains(errs, "name one id, or none") {
 		t.Errorf("two ids: exit %d, %s", code, errs)
 	}
-	if _, out, _ := run(t, "--help"); !strings.Contains(out, "usage: pipefall check [AGENT_ID]") ||
-		!strings.Contains(out, "pipefall check --restore [SESSION_ID]") || !strings.Contains(out, "With no\nAGENT_ID, the newest agent of a charge") {
+	if _, out, _ := run(t, "--help"); !strings.Contains(out, "usage: pipefall check [ID] [--restore]") ||
+		!strings.Contains(out, "With no ID,\nit is the newest agent of a charge to start in the project.") {
 		t.Errorf("usage:\n%s", out)
 	}
 }

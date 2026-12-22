@@ -46,7 +46,23 @@ type Project struct {
 // New makes a project whose stand-in transcript tool writes lines lines.
 func New(t *testing.T, lines int) *Project {
 	t.Helper()
+	return newIn(t, lines, t.TempDir())
+}
+
+// NewDeep is New in a folder so deep that the paths of what pipefall keeps for the
+// project are longer than the 260 characters that Windows gives a path unless
+// asked for more, and never gives a process's working folder.
+func NewDeep(t *testing.T, lines int) *Project {
+	t.Helper()
 	base := t.TempDir()
+	for len(base) < 200 {
+		base = filepath.Join(base, "a folder in a deep tree")
+	}
+	return newIn(t, lines, base)
+}
+
+func newIn(t *testing.T, lines int, base string) *Project {
+	t.Helper()
 	p := &Project{t: t, Base: base, Claude: filepath.Join(base, "claude"), Project: filepath.Join(base, "the project")}
 	p.Data = filepath.Join(p.Claude, "pipefall", "state")
 	must(t, os.MkdirAll(filepath.Join(p.Project, ".claude", "agents"), 0o755))
@@ -70,6 +86,7 @@ func New(t *testing.T, lines int) *Project {
 	// A test that fails shows how its parts kept the order, and what they
 	// logged as errors.
 	t.Cleanup(func() {
+		p.Settle()
 		if !t.Failed() {
 			return
 		}
@@ -84,6 +101,26 @@ func New(t *testing.T, lines int) *Project {
 	return p
 }
 
+// Settle waits for the runs that render the project's events, each on its own, to
+// end: a test's folder goes only once nothing works in it.
+func (p *Project) Settle() {
+	events, _ := filepath.Glob(filepath.Join(p.Data, "*", "*.event.json"))
+	for _, path := range events {
+		var ev struct {
+			Owner string `json:"owner"`
+		}
+		data, _ := os.ReadFile(path)
+		if json.Unmarshal(data, &ev) == nil {
+			if owner, ok := proc.Parse(ev.Owner); ok && owner.PID != os.Getpid() {
+				owner.Wait(60 * time.Second)
+			}
+		}
+	}
+}
+
+// Place is where pipefall keeps what it makes for the project.
+func (p *Project) Place() string { return filepath.Join(p.Data, filepath.Base(p.Folder)) }
+
 // Set changes one variable of the project's environment.
 func (p *Project) Set(name, value string) {
 	for i, kv := range p.Env {
@@ -93,6 +130,19 @@ func (p *Project) Set(name, value string) {
 		}
 	}
 	p.Env = append(p.Env, name+"="+value)
+}
+
+// Hold keeps the stand-in from finishing any transcript until release is called,
+// or the test ends: what the parts do meanwhile is the same then on any machine,
+// however slow.
+func (p *Project) Hold() (release func()) {
+	p.t.Helper()
+	path := filepath.Join(p.Base, "held")
+	must(p.t, os.WriteFile(path, nil, 0o644))
+	p.Set("PIPEFALL_TEST_HELD", path)
+	release = func() { os.Remove(path) }
+	p.t.Cleanup(release)
+	return release
 }
 
 // FollowedInOrder reports, from the parts' own order notes, whether the parts
@@ -422,21 +472,21 @@ func Restored(count int, texts ...string) []map[string]any {
 
 // Renders is what the stand-in transcript tool was run on, in order.
 func (p *Project) Renders() []string {
-	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "runs.txt"))
-	if len(found) == 0 {
+	data, err := os.ReadFile(filepath.Join(p.Place(), "runs.txt"))
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	data, err := os.ReadFile(found[0])
 	must(p.t, err)
 	return text.SplitLines(string(data), false)
 }
 
-// Rendering is the one rendering the hook made, read as the hook reads it:
+// Rendering is the one transcript the hook made, read as the hook reads it:
 // exactly as written.
 func (p *Project) Rendering() string {
-	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "*-parts*.md"))
+	p.t.Helper()
+	found, _ := filepath.Glob(filepath.Join(p.Place(), "*-parts*.md"))
 	if len(found) == 0 {
-		p.t.Fatal("no rendering")
+		p.t.Fatal("no transcript")
 	}
 	data, err := os.ReadFile(found[0])
 	must(p.t, err)
@@ -453,54 +503,88 @@ func Line(shape, logName string, n int) string {
 }
 
 // Transcript renders as carry.Transcript does, the logs of a lineage with
-// `--parts P -o <file>` (a handover's) or `--parts P -o <folder>/` (a
-// restore's): the stand-in while PIPEFALL_TEST_STANDIN is 1, else pipefall's
-// own renderer. The stand-in takes no other arguments, so a handover or a
-// restore rendered any other way fails its tests.
+// `--parts P -o FILE`: the stand-in while PIPEFALL_TEST_STANDIN is 1, else
+// pipefall's own renderer. The stand-in takes no other arguments, so a
+// transcript rendered any other way fails its tests.
+//
+// It writes a document, kept within its parts (within), and the whole record
+// beside it, and counts its runs in runs.txt there. Of a charge's agents the
+// document names each, and has Windows line ends; of a session it names the log,
+// and has a line for every record of it as far as it is read, marking an earlier
+// restore. Then come PIPEFALL_TEST_LINES lines, the newest that the renderer's cap
+// leaves (it leaves out what is older, never the newest), and nothing after them,
+// as the renderer adds nothing after the last thing a log records.
+// PIPEFALL_TEST_SLEEP makes it slow, PIPEFALL_TEST_HELD keeps it from finishing while
+// the file it names is there (Hold), and PIPEFALL_TEST_FAIL makes it fail.
 func Transcript(lineage charge.Lineage, args ...string) (transcript.Written, error) {
 	if os.Getenv("PIPEFALL_TEST_STANDIN") != "1" {
 		return transcript.Render(lineage, args...)
 	}
-	if os.Getenv("PIPEFALL_TEST_FAIL") != "" {
-		return transcript.Written{}, errors.New("the stand-in fails, as asked")
-	}
 	if len(lineage.Ended) == 0 || len(args) != 4 || args[0] != "--parts" || args[2] != "-o" {
 		return transcript.Written{}, fmt.Errorf("the stand-in does not take %q of %d logs", args, len(lineage.Ended))
 	}
-	if out := args[3]; !strings.HasSuffix(out, string(filepath.Separator)) {
-		return standInFile(lineage, args[1], out)
+	if os.Getenv("PIPEFALL_TEST_FAIL") != "" {
+		return transcript.Written{}, errors.New("the stand-in fails, as asked")
 	}
-	if len(lineage.Ended) != 1 {
-		return transcript.Written{}, fmt.Errorf("a restore of %d logs", len(lineage.Ended))
-	}
-	return standInFolder(lineage.Ended[0].Upto, args[1], args[3])
-}
-
-// standInFile is a handover's render: it writes a document that names the
-// lineage's sessions, then PIPEFALL_TEST_LINES lines named for the newest log,
-// the newest of them that the renderer's cap leaves (a cap leaves out what is
-// older, never the newest), with Windows line ends, kept within its parts
-// (within), and counts its runs in runs.txt beside it.
-func standInFile(lineage charge.Lineage, room, out string) (transcript.Written, error) {
-	var names, sessions []string
+	room, out := args[1], args[3]
+	var names, all []string
 	for _, a := range lineage.Ended {
 		names = append(names, filepath.Base(a.Path))
-		sessions = append(sessions, "- session: `"+a.ID()+"`")
 	}
 	newest := names[len(names)-1]
 	if err := count(filepath.Join(filepath.Dir(out), "runs.txt"), strings.Join(names, " ")+" parts="+room); err != nil {
 		return transcript.Written{}, err
 	}
+	if pause, err := time.ParseDuration(os.Getenv("PIPEFALL_TEST_SLEEP")); err == nil {
+		time.Sleep(pause)
+	}
+	for begun := time.Now(); time.Since(begun) < 2*time.Minute; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(os.Getenv("PIPEFALL_TEST_HELD")); err != nil {
+			break
+		}
+	}
+	head, end := "# Context for continuing this work", "\n"
+	if strings.HasPrefix(newest, "agent-") {
+		head, end = head+" ("+newest+")", "\r\n"
+		for _, a := range lineage.Ended {
+			all = append(all, "- session: `"+a.ID()+"`")
+		}
+	} else {
+		var err error
+		if all, err = session(lineage.Ended[0].Upto); err != nil {
+			return transcript.Written{}, err
+		}
+	}
 	lines, _ := strconv.Atoi(os.Getenv("PIPEFALL_TEST_LINES"))
-	shape := os.Getenv("PIPEFALL_TEST_LINE")
-	all := append([]string{fmt.Sprintf("# Context for continuing this work (%s)", newest)}, sessions...)
 	for n := max(0, lines-targs.DefaultAround); n < lines; n++ {
-		all = append(all, Line(shape, newest, n))
+		all = append(all, Line(os.Getenv("PIPEFALL_TEST_LINE"), newest, n))
 	}
-	if err := os.WriteFile(out, []byte(within(all, "\r\n", room)), 0o644); err != nil {
-		return transcript.Written{}, err
+	stem := strings.TrimSuffix(newest, ".jsonl")
+	w := transcript.Written{Document: out,
+		Whole: filepath.Join(filepath.Dir(out), "a-test-session_"+stem[:min(8, len(stem))]+"_transcript_all.md")}
+	whole := strings.Join(append([]string{"# The whole record"}, all...), end) + end
+	return w, errors.Join(os.WriteFile(out, []byte(within(append([]string{head}, all...), end, room)), 0o644),
+		os.WriteFile(w.Whole, []byte(whole), 0o644))
+}
+
+// session is what the stand-in says of a session's log.
+func session(log logs.Upto) ([]string, error) {
+	undo, err := logs.Limit(log.Path, log.Size)
+	if err != nil {
+		return nil, err
 	}
-	return transcript.Written{Document: out}, nil
+	defer undo()
+	body := []string{fmt.Sprintf("It is the session log `%s` rendered.", log.Path)}
+	var hooks logs.Hooks
+	err = logs.EachRaw(log.Path, func(r logs.Record) error {
+		mark := ""
+		if in, ok := hooks.Read(r.Value); ok && in.Kind == logs.RestoreKind {
+			mark = " (an earlier restore)"
+		}
+		body = append(body, fmt.Sprintf("record %d of the log%s", r.Line, mark))
+		return nil
+	})
+	return body, err
 }
 
 // within is lines joined by end, each ended by it, kept within room parts as
@@ -529,77 +613,6 @@ func count(path, line string) error {
 	defer runs.Close()
 	_, err = fmt.Fprintln(runs, line)
 	return err
-}
-
-// standInFolder is a restore's render, as a person renders a session. As
-// the renderer does, it needs CLAUDE_CONFIG_DIR's projects folder, and writes
-// two files into the folder, a document and the whole record, each naming the
-// log. Each has a line for every record of the log as far as it is read,
-// marking an earlier restore, then PIPEFALL_TEST_LINES lines, and nothing
-// after them, as the renderer adds nothing after the last thing a log records.
-// PIPEFALL_TEST_SLEEP makes it slow. It counts its runs in runs.txt
-// beside the folder.
-func standInFolder(session logs.Upto, room, folder string) (transcript.Written, error) {
-	log := session.Path
-	if session.Size > 0 {
-		undo, err := logs.Limit(log, session.Size)
-		if err != nil {
-			return transcript.Written{}, err
-		}
-		defer undo()
-	}
-	projects := filepath.Join(Home(), "projects")
-	if info, err := os.Stat(projects); err != nil || !info.IsDir() {
-		return transcript.Written{}, fmt.Errorf("transcript: no Claude projects directory at %s", projects)
-	}
-	if pause, err := time.ParseDuration(os.Getenv("PIPEFALL_TEST_SLEEP")); err == nil {
-		time.Sleep(pause)
-	}
-	if err := count(filepath.Join(filepath.Dir(filepath.Clean(folder)), "runs.txt"), filepath.Base(log)+" restore"); err != nil {
-		return transcript.Written{}, err
-	}
-	body := []string{fmt.Sprintf("It is the session log `%s` rendered.", log)}
-	var hooks logs.Hooks
-	err := logs.EachRaw(log, func(r logs.Record) error {
-		mark := ""
-		if in, ok := hooks.Read(r.Value); ok && in.Kind == logs.RestoreKind {
-			mark = " (an earlier restore)"
-		}
-		body = append(body, fmt.Sprintf("record %d of the log%s", r.Line, mark))
-		return nil
-	})
-	if err != nil {
-		return transcript.Written{}, err
-	}
-	lines, _ := strconv.Atoi(os.Getenv("PIPEFALL_TEST_LINES"))
-	for n := range lines {
-		body = append(body, Line(os.Getenv("PIPEFALL_TEST_LINE"), filepath.Base(log), n))
-	}
-	stem := strings.TrimSuffix(filepath.Base(log), ".jsonl")
-	id8 := stem[:min(8, len(stem))]
-	w := transcript.Written{
-		Document: filepath.Join(folder, "a-test-session_"+id8+"_transcript.md"),
-		Whole:    filepath.Join(folder, "a-test-session_"+id8+"_transcript_all.md"),
-	}
-	for path, head := range map[string]string{w.Document: "# Context for continuing this work", w.Whole: "# The whole record"} {
-		text := strings.Join(append([]string{head}, body...), "\n") + "\n"
-		if path == w.Document {
-			text = within(append([]string{head}, body...), "\n", room)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			return transcript.Written{}, err
-		}
-	}
-	return w, nil
-}
-
-// Home is Claude Code's folder as the stand-in finds it.
-func Home() string {
-	if configured := os.Getenv("CLAUDE_CONFIG_DIR"); configured != "" {
-		return filepath.Clean(configured)
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude")
 }
 
 // WriteLog writes records as a log, one JSON object a line.

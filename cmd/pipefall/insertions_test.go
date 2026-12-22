@@ -178,7 +178,7 @@ func restoreOf(t *testing.T, p *fixture.Project, s *session) []string {
 // wholeRecord is the whole record of the session's newest restore.
 func wholeRecord(t *testing.T, p *fixture.Project, id string) string {
 	t.Helper()
-	found, _ := filepath.Glob(filepath.Join(p.Data, filepath.Base(p.Folder), "restore", id, "*_transcript_all.md"))
+	found, _ := filepath.Glob(filepath.Join(p.Place(), "*_"+id[:8]+"_transcript_all.md"))
 	if len(found) != 1 {
 		t.Fatalf("whole records: %v", found)
 	}
@@ -233,8 +233,11 @@ func TestASessionCompactedTwiceEachTimeRestored(t *testing.T) {
 	s.inserted("SessionStart", "SessionStart:compact", "restore", second)
 	// The check finds what went in to be the rendering pipefall made.
 	checked := string(pipefall(t, p, nil, "check", "--restore", id, "--project", p.Project))
-	if !strings.Contains(checked, "joined parts equal the restore's transcript: ") || strings.Contains(checked, "transcript: NONE") {
+	if !strings.Contains(checked, "joined parts equal a transcript: ") || strings.Contains(checked, "transcript: NONE") {
 		t.Errorf("check --restore:\n%s", checked)
+	}
+	if again := string(pipefall(t, p, nil, "check", id, "--project", p.Project)); again != checked {
+		t.Errorf("check with the session's id alone:\n%s\nand with --restore:\n%s", again, checked)
 	}
 	s.turn("And the plums?", "Five plums in the bowl.")
 
@@ -250,6 +253,47 @@ func TestASessionCompactedTwiceEachTimeRestored(t *testing.T) {
 	}
 	if n := strings.Count(string(whole), standIn); n != 2 || strings.Contains(string(whole), parts.RestorePrefix) {
 		t.Errorf("the session's whole record stands in for %d restores, not 2", n)
+	}
+}
+
+// TestWhatNextRenderedIsWhatTheAgentIsGiven: `pipefall next`, which a person runs
+// through the copy of the program that is there to run by hand, renders the very
+// transcript that the hooks' copy then gives the agent, and it is made once.
+func TestWhatNextRenderedIsWhatTheAgentIsGiven(t *testing.T) {
+	p := insertingProject(t)
+	p.Define("builder", "", "")
+	const main = "5e551011-0000-4000-8000-000000000003"
+	a := newSession(t, filepath.Join(p.Folder, main, "subagents", "agent-0000b1.jsonl"), main, p.Project, true)
+	a.turn("Count the quinces.", "Eleven quinces in the loft.")
+	os.WriteFile(filepath.Join(filepath.Dir(a.path), "agent-0000b1.meta.json"), []byte(`{"agentType":"builder"}`), 0o644)
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byHand := filepath.Join(p.Base, "by hand", filepath.Base(self))
+	os.MkdirAll(filepath.Dir(byHand), 0o755)
+	if err := os.WriteFile(byHand, program, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	next := exec.Command(byHand, "next", "builder", "--project", p.Project)
+	next.Env = append(p.Environ(), "PIPEFALL_TEST_AS=pipefall")
+	said, err := next.Output()
+	if err != nil {
+		t.Fatalf("next: %v\n%s", err, said)
+	}
+	texts := hookParts(t, p, map[string]string{"hook_event_name": "SubagentStart", "session_id": main,
+		"transcript_path": filepath.Join(p.Folder, main+".jsonl"), "cwd": p.Real, "agent_id": "0000b2", "agent_type": "builder"}, "handover", parts.Count)
+	made, _ := filepath.Glob(filepath.Join(p.Place(), "*-parts*.md"))
+	if len(made) != 1 || !strings.Contains(string(said), "transcript: "+filepath.Base(made[0])+"\n") {
+		t.Fatalf("transcripts made: %v; next said:\n%s", made, said)
+	}
+	if document, err := os.ReadFile(made[0]); err != nil || joined(texts) != string(document) {
+		t.Errorf("the agent was not given what next rendered: %v", err)
 	}
 }
 

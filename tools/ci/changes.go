@@ -13,8 +13,8 @@ import (
 // repeats the tests of the order. go.mod names the Go release, and the test
 // workflow the step itself.
 var orderPaths = []string{
-	"internal/parts/", "internal/handover/", "internal/restore/", "internal/standing/",
-	"internal/proc/", "internal/fixture/", "go.mod", ".github/workflows/test.yml",
+	"internal/carry/", "internal/parts/", "internal/standing/", "internal/proc/", "internal/fixture/",
+	"go.mod", ".github/workflows/test.yml",
 }
 
 // wordingPaths are what only words are in: what no code of pipefall's reads

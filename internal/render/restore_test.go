@@ -103,12 +103,51 @@ func TestEachKindOfRestoreHasItsLine(t *testing.T) {
 	}{
 		{restoredParts(1), "restored here by pipefall in 1 part, 5 lines, is not repeated]"},
 		{restoredParts(5), "restored here by pipefall in 5 parts, 13 lines, is not repeated]"},
-		{[]string{parts.RestoreLate + " It is still being rendered."}, "was to be restored here by pipefall, but was not ready in time]"},
-		{[]string{parts.RestoreFailed + " The reason is in errors.log."}, "was to be restored here by pipefall, but could not be made]"},
+		{[]string{parts.Late + " It is still being written."}, "was to be restored here by pipefall, but was not ready in time]"},
+		{[]string{parts.Failed + " The reason is in errors.log."}, "was to be restored here by pipefall, but could not be made]"},
+		{[]string{parts.RestorePrefix + ": not ready in time.] It is still being rendered."}, "was to be restored here by pipefall, but was not ready in time]"},
+		{[]string{parts.RestorePrefix + ": it could not be made.] The reason is in errors.log."}, "was to be restored here by pipefall, but could not be made]"},
 	} {
 		out := render(t, restoredSession(true, c.texts...)...)
 		if !strings.Contains(out, "[inserted by the SessionStart hook] [the session's own record up to this compaction") ||
 			!strings.Contains(out, c.line) || strings.Contains(out, "It is still") || strings.Contains(out, "errors.log") {
+			t.Errorf("%s", out)
+		}
+	}
+}
+
+// TestAHandoverThatNamesNothingHasALine: a handover stands as a line that names the
+// sessions it held, from its own first part. The line said in place of one names
+// none, nor does one whose first part never went in: each still stands as a line,
+// never whole.
+func TestAHandoverThatNamesNothingHasALine(t *testing.T) {
+	texts := restoredParts(3)
+	for _, c := range []struct {
+		first int
+		texts []string
+		line  string
+	}{
+		{1, []string{parts.Late + " It is still being written."}, "was to be handed on here by pipefall, but was not ready in time]"},
+		{1, []string{parts.Failed + " The reason is in errors.log."}, "was to be handed on here by pipefall, but could not be made]"},
+		{2, texts[1:], "handed on here by pipefall in 2 parts, 4 lines, is not repeated]"},
+	} {
+		var commands []string
+		for k := range c.texts {
+			commands = append(commands, handoverCommand(c.first+k))
+		}
+		rows := hooked("h1", "u1", commands, c.texts)
+		for _, r := range rows {
+			if a, ok := r["attachment"].(row); ok {
+				a["hookEvent"], a["hookName"] = "SubagentStart", "SubagentStart:builder"
+				if out, ok := a["stdout"].(string); ok {
+					a["stdout"] = strings.Replace(out, "SessionStart", "SubagentStart", 1)
+				}
+			}
+		}
+		rows = append(append([]row{rec("user", "u1", "", "Count the apples.")}, rows...), rec("assistant", "a1", "h1", words("Seven apples.")))
+		out := render(t, rows...)
+		if !strings.Contains(out, "[inserted by the SubagentStart hook] [the transcript of the charge's work before this agent") ||
+			!strings.Contains(out, c.line) || strings.Contains(out, "quince") || strings.Contains(out, "errors.log") || !strings.Contains(out, "Seven apples.") {
 			t.Errorf("%s", out)
 		}
 	}

@@ -22,8 +22,8 @@ func TestThePathRule(t *testing.T) {
 		{"every kind of wording", []string{"CONTRIBUTING.md", "docs/transcript.md", "docs/case-study.md", "skill/SKILL.md",
 			"skill/transcript/SKILL.md", "templates/charge.md"}, Changed{Wording: true}},
 		{"a renderer's file", []string{"internal/render/render.go"}, Changed{Code: true}},
-		{"a handover's file", []string{"internal/handover/handover.go"}, Changed{Code: true, Order: true}},
-		{"each of the order's folders", []string{"internal/parts/parts.go", "internal/restore/part.go", "internal/standing/claim.go",
+		{"the pipeline's file", []string{"internal/carry/carry.go"}, Changed{Code: true, Order: true}},
+		{"each of the order's folders", []string{"internal/parts/order.go", "internal/carry/event.go", "internal/standing/claim.go",
 			"internal/proc/proc.go", "internal/fixture/fixture.go"}, Changed{Code: true, Order: true}},
 		{"the Go release", []string{"go.mod"}, Changed{Code: true, Order: true}},
 		{"the test workflow", []string{".github/workflows/test.yml"}, Changed{Code: true, Order: true}},
@@ -86,7 +86,7 @@ func TestWhatARunHasToTest(t *testing.T) {
 		{"a push of words", event{name: "push", branch: "main", head: "c"},
 			&fake{answers: map[string]string{"gh run list": "a1b2c3\n", "git diff": "README.md\nskill/SKILL.md\n"}}, Changed{Wording: true}},
 		{"a push of code and words", event{name: "push", branch: "main", head: "c"},
-			&fake{answers: map[string]string{"gh run list": "a1b2c3\n", "git diff": "README.md\ninternal/restore/part.go\n"}}, everything},
+			&fake{answers: map[string]string{"gh run list": "a1b2c3\n", "git diff": "README.md\ninternal/carry/event.go\n"}}, everything},
 		{"a push that changes nothing tested", event{name: "push", branch: "main", head: "c"},
 			&fake{answers: map[string]string{"gh run list": "a1b2c3\n", "git diff": ""}}, Changed{}},
 		{"no run has passed yet", event{name: "push", branch: "main", head: "c"}, &fake{answers: map[string]string{"gh run list": "\n"}}, everything},
@@ -142,13 +142,13 @@ func commit(t *testing.T, dir string, files map[string]string) string {
 }
 
 // TestAPushOfSeveralCommitsIsComparedWhole: the last commit whose tests
-// passed, then one that changes a handover's file, whose run is cancelled by
-// the next push, of words only: the next run tests the handover's change,
+// passed, then one that changes the pipeline's file, whose run is cancelled by
+// the next push, of words only: the next run tests the pipeline's change,
 // with the order, though its own push changed only words.
 func TestAPushOfSeveralCommitsIsComparedWhole(t *testing.T) {
 	dir := repository(t)
-	passed := commit(t, dir, map[string]string{"go.mod": "module x\n", "README.md": "one\n", "internal/handover/handover.go": "package handover\n"})
-	commit(t, dir, map[string]string{"internal/handover/handover.go": "package handover // changed\n"})
+	passed := commit(t, dir, map[string]string{"go.mod": "module x\n", "README.md": "one\n", "internal/carry/carry.go": "package carry\n"})
+	commit(t, dir, map[string]string{"internal/carry/carry.go": "package carry // changed\n"})
 	head := commit(t, dir, map[string]string{"README.md": "two\n"})
 	real := command
 	with(t, &fake{})

@@ -59,9 +59,8 @@ a question already answered.
   - **Code changed:** the tests on all six platforms, from Go's build and test
     cache of the runs before (by system, machine and Go release), so only the
     packages whose code or inputs changed test again. The order's tests repeat
-    three times only where what decides the order changed: `internal/parts`,
-    `handover`, `restore`, `standing`, `proc`, `fixture`, `go.mod` or the test
-    workflow.
+    three times only where what decides the order changed: `internal/carry`,
+    `parts`, `standing`, `proc`, `fixture`, `go.mod` or the test workflow.
   - **Only words changed** (`*.md`, `docs/`, `skill/`, `templates/`): the docs
     tests and the plugin branch's README test, on one Linux runner.
   - **Nothing tested changed:** nothing.
@@ -93,7 +92,8 @@ into the user's `settings.json`, where they do the work:
 | 1 `restore prepare` | Before a compaction, in the background |
 | 1 `upkeep` | A session starts |
 
-An agent that isn't a charge starts no pipefall process. The upkeep keeps the
+A part, of either kind, has 180 seconds: `internal/parts/times.go` says why. An
+agent that isn't a charge starts no pipefall process. The upkeep keeps the
 list of charges current: it records each project's at a session's start, and
 writes the entries again only when the list changes. `pipefall next` does the
 same, so a charge made in the middle of a session is named before its next agent
@@ -107,6 +107,52 @@ event does it, and the others stand down.
 
 `hooks/hooks.json` is generated from the binary's constants by
 `go run ./tools/hooksjson`; a test fails until the committed file matches.
+
+## One pipeline
+
+An agent of a charge that starts, and a session that has compacted, are one thing
+to pipefall: a context is being filled, and it puts in the work that context goes
+on from. `internal/carry` does it, the same way for both:
+
+```
+event → conversation → lineage → transcript → parts → deliver → check
+```
+
+1. **The event names the conversation:** an agent or a session. One function reads
+   what Claude Code gives a hook (`carry.go`, `read`), and only there does it matter
+   which hook fired.
+2. **The event is recorded, and a run of its own renders it.** A compaction gives
+   notice (`restore prepare`), so its render begins before the parts start. Nothing
+   gives notice of an agent's start, so the first part to come records it, under a
+   lock, and starts that run. The render goes on even when the hooks have stopped
+   waiting for it.
+3. **The parts wait for one verdict:** ready, late or failed. The first part that
+   knows writes it, with a hard link, which only one can make, and every part does
+   what is written. So no part gives up while another goes in.
+4. **The parts go in in order** (`internal/parts/order.go`). A part takes its place
+   as soon as it knows its event. Once the verdict is in, it follows the nearest
+   part before it that says its piece. A part that dies after taking its place is
+   passed over at once; one that never started is waited for, for 20 seconds, and
+   then shut out. Either way only its own piece is missing.
+
+Which compaction a part belongs to is read from the session's log, never from a
+clock. The newest event is the parts' own as long as the log holds no reply since,
+as Claude Code records none while it compacts. Once there's a verdict, the log must
+also hold as many compactions since the event as it did then. Claude Code writes a
+compaction's boundary after its hooks have all returned, so a part that starts late
+still finds the same number, and the next compaction's parts find one more.
+
+Everything a project's events leave is in one folder, `state/<project>/`: the
+transcripts, named for the logs they hold and for this build of pipefall, so that
+`pipefall next` and the hook share one; the whole records; the events, their
+verdicts and the parts' markers; and `errors.log`. Each render deletes what is over
+30 days old, in every project's folder, and in the folders earlier versions used
+(`keep.go`). It deletes only files with names pipefall gives, and never through a
+link.
+
+Two versions can be at work on one machine, while a new one is on trial, and the
+older can take over again. So a file whose format or meaning changes gets a new
+name.
 
 ## How the parts go in
 
@@ -124,9 +170,8 @@ API: the request the model was sent, and the records the session's log keeps.)
 So the parts are the transcript and nothing else. `parts.Cut` cuts it at line
 ends, each line end left for the join to put back, never leaving an empty part:
 joined as Claude Code joins them, the parts are the transcript file byte for
-byte. Each part finishes only after the one before it. The transcript tool keeps
-a transcript within the parts there are entries for (`--parts`), breaking a
-line too long for one.
+byte. The transcript tool keeps a transcript within the parts there are entries
+for (`--parts`), breaking a line too long for one.
 
 A later transcript knows what pipefall put in by where it came from, never by a
 person's words (`logs.Hooks`). First by pipefall's own record: each part notes
@@ -170,10 +215,10 @@ An agent is still running, and so left out, only when three things all hold:
 Where any of these can't be told, the agent has ended. So work cut off by a restart
 is handed on, never lost. Nothing is decided by how long ago something was written.
 
-The first of a start's parts to come finds the lineage, and keeps it for the rest
-(`carry.Lineage`): an agent can end while the parts are starting, and parts of two
-transcripts would make neither. The transcript tool then takes the work into the
-transcript, for handovers and restores alike (`draft.walk` in
+The run that renders the start finds the lineage, once, and records it with the event:
+an agent can end while the parts are starting, and parts of two transcripts would
+make neither. A session's lineage is its own log alone. The transcript tool then
+takes the work into the transcript, for handovers and restores alike (`draft.walk` in
 `internal/transcript`):
 
 1. **The newest work, whole, whatever it comes to:** everything that ended since the
@@ -213,17 +258,18 @@ go run ./tools/compare handover -a HEAD -j 4
 - `render` runs `pipefall transcript` on each log with both builds, the flags
   after `--` included. It compares the transcripts, the whole records beside them,
   their names and the notes.
-- `restore` does the same for what pipefall puts back after a compaction, then
-  starts the parts as Claude Code does, and checks that they insert the transcript
-  whole and in order.
+- `restore` does the same for what pipefall puts back after a compaction. It gives
+  each build the hooks' own events, as Claude Code does, then starts the parts, and
+  checks that they insert the transcript whole and in order.
 - `handover` replays every past start of your charges, in the projects you name by
   their folders or in all of them: it lays the charge's logs out in a scratch folder
   as they stood when each agent started, and has both builds hand them on. It says
   how many agents, lines and parts the starts were handed; which finished agents each
   build leaves out of every later start; which starts had more work to hand on than
-  fits the 40 parts, and whose work went entirely; and which starts were handed the
-  work of an agent that was still running. It names agents by the first eight
-  characters of their ids, and `-each` prints a line for every start.
+  fits the 40 parts, and whose work went entirely; which starts were handed the
+  work of an agent that was still running; and at how many starts both builds handed
+  on the same document. It names agents by the first eight characters of their ids,
+  and `-each` prints a line for every start.
 - Each difference is reported by kind (a block missing, extra, moved or reworded,
   spacing, an elision, the transcript's structure) and by position, never by what a
   log says, so a run can be shared.
@@ -261,7 +307,7 @@ make two releases into a scratch repository.
 | Where | What |
 | --- | --- |
 | `cmd/pipefall/` | The command, and the tests that run it whole |
-| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), the hooks (`handover`, `restore`, `carry`, `parts`, `charge`, `check`), installing and updating (`register`, `settings`, `update`, `own`) |
+| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), what the hooks put in (`carry`, the pipeline; `charge`, which work it is; `parts`, the cut and the order; `check` and `missing`, whether it went in), installing and updating (`register`, `hooks`, `settings`, `update`, `own`) |
 | `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its one hook, and the launcher it runs |
 | `skill/`, `templates/`, `docs/` | The skills pipefall installs, and what they carry |
 | `install.sh`, `install.ps1` | The one-line installers |

@@ -24,9 +24,9 @@ else, whoever is at hand does; a charge isn't a gate.
 
 The hook acts only for an agent whose definition says `pipefall: true`, and only
 when it starts new (a message to a live agent resumes it, whole, with nothing
-added). It renders with pipefall's own renderer, in its own process: the same
-one `"${PIPEFALL}" transcript` runs, so a handover reads as that command's
-transcript does.
+added). It renders with pipefall's own renderer, the same one
+`"${PIPEFALL}" transcript` runs, so a handover reads as that command's transcript
+does.
 
 Why the practice below is shaped as it is, from the two charges that built a web
 application (what carried forward, and the incident behind each rule):
@@ -87,17 +87,22 @@ PowerShell, start each with `& `.
   one.
 - **After starting one,** check its start with the agent's id from the result:
   `"${PIPEFALL}" check <agent id>`
-  (With no id, it checks the newest agent of a charge to start in the project.)
+  (With no id, it checks the newest agent of a charge to start in the project.
+  With a session's id, it checks that session's last restore.)
   It names the agents whose work went in. Every line after should hold: the parts
-  in order, joined equal to a transcript; the
-  model's text after Claude Code's heading equal to the
-  transcript, as the request Claude Code recorded shows it; the model meant; no
-  hook errors; every line of its memory's index given. `--show` says only the
-  heading and that comparison. If one does not, say so and stop that agent before it works on a
-  handover in doubt. A part that did not go in (its process crashed or was
-  killed) is named here as missing, and the rest still go in, in order; the
-  next session's start tells the person too. Nothing in the agent's context
-  says so.
+  in order, joined equal to a transcript; the model's text after Claude Code's
+  heading equal to the transcript, as the request Claude Code recorded shows it;
+  the model meant; no hook errors; every line of its memory's index given. `--show`
+  says only the heading and that comparison. If one does not, say so and stop that
+  agent before it works on a handover in doubt. A part that did not go in (its
+  process crashed or was killed) is named here as missing, and the rest still go
+  in, in order; the next session's start tells the person too. Nothing in the
+  agent's context says so.
+- **If `check` says that one line went in in place of the transcript,** the agent
+  started without its handover, and its own context says so. Either the transcript
+  was not ready within 2 minutes, and that line says where it will be: have the
+  agent read it there before it works. Or it could not be made, and the line says
+  where the reason is.
 - **If an agent of a charge seems to have started without its handover,**
   `"${PIPEFALL}" status` says whether pipefall does the work in this project, and
   if not, why: turned off, locked by the organisation, or not installed. It also
@@ -129,8 +134,9 @@ PowerShell, start each with `& `.
 
 ## Where things are
 
-- Handovers as rendered, part markers and `errors.log`: pipefall's state
-  folder, `${PIPEFALL_STATE}`, one folder per project.
+- Handovers and restores as rendered, their whole records, and `errors.log`:
+  pipefall's state folder, `${PIPEFALL_STATE}`, one folder per project. All but
+  `errors.log` goes after 30 days.
 - To stop pipefall for one project: `claude plugin disable pipefall@pipefall --scope local`,
   or, where the plugin isn't installed, `"enabledPlugins": { "pipefall@pipefall": false }`
   in the project's `.claude/settings.local.json`. To remove it:

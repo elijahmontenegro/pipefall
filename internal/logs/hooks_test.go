@@ -143,15 +143,35 @@ func TestPipefallsInsertionIsKnownByTheHookThatMadeIt(t *testing.T) {
 	}
 }
 
-func TestARestoresLineSaidInsteadIsKnown(t *testing.T) {
-	late := readAll(t, added("SessionStart", hookOut{fmt.Sprintf(restoreCommand, 1), parts.RestoreLate + " It is still being rendered."}))
-	failed := readAll(t, added("SessionStart", hookOut{fmt.Sprintf(restoreCommand, 1), parts.RestoreFailed + " The reason is in errors.log."}))
-	if len(late) != 1 || !late[0].Late || len(late[0].Items) != 0 || len(failed) != 1 || !failed[0].Failed {
-		t.Errorf("late %+v, failed %+v", late, failed)
-	}
-	quoted := readAll(t, added("SessionStart", hookOut{otherHook, parts.RestoreLate}))
-	if len(quoted) != 0 {
-		t.Error("another hook saying the same line was taken for a restore")
+// TestALineSaidInsteadIsKnown: the one line said in place of a transcript, for an
+// agent's start or a session's restore, by this version and those before it, where
+// Claude Code recorded the hook's command and where it did not. Another hook that
+// says the same is another hook.
+func TestALineSaidInsteadIsKnown(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for _, c := range []struct {
+		event, command, kind, line string
+		late                       bool
+	}{
+		{"SubagentStart", settingsHandover, HandoverKind, parts.Late + " It is still being written, to X.", true},
+		{"SubagentStart", settingsHandover, HandoverKind, parts.Failed + " The reason is in X.", false},
+		{"SessionStart", restoreCommand, RestoreKind, parts.Late + " It is still being written, to X.", true},
+		{"SessionStart", restoreCommand, RestoreKind, parts.Failed + " The reason is in X.", false},
+		{"SessionStart", restoreCommand, RestoreKind, parts.RestorePrefix + ": not ready in time.] It is still being rendered into X.", true},
+		{"SessionStart", restoreCommand, RestoreKind, parts.RestorePrefix + ": it could not be made.] The reason is in X.", false},
+		{"SubagentStart", settingsHandover, HandoverKind, "[pipefall: your charge's handover could not be made; the reason is in pipefall's " +
+			"errors.log. Tell the session that started you.]", false},
+	} {
+		records := added(c.event, hookOut{fmt.Sprintf(c.command, 1), c.line})
+		for how, records := range map[string][]string{"by its command": records, "by its words": labelled(t, records, "a1", "s1")} {
+			found := readAll(t, records)
+			if len(found) != 1 || found[0].Kind != c.kind || found[0].Late != c.late || found[0].Failed == c.late || len(found[0].Items) != 0 {
+				t.Errorf("%s: %q: %+v", how, c.line, found)
+			}
+		}
+		if found := readAll(t, added(c.event, hookOut{otherHook, c.line})); len(found) != 0 {
+			t.Errorf("another hook saying %q was taken for pipefall: %+v", c.line, found)
+		}
 	}
 }
 

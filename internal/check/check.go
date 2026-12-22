@@ -1,15 +1,22 @@
-// Package check says, after an agent of a charge starts, whether it started as
-// it should: the agent named, or the newest agent of a charge to start in the
-// project. It waits for the agent's first reply, then checks, from its own
-// log and pipefall's errors.log:
-//   - the handover the hook inserted, known by the hooks Claude Code records
-//     as having printed it: which of the charge's agents it holds, and whose
-//     work was left out of it to fit the parts; its parts in order and none
-//     missing, and joined as Claude Code joins them, equal byte for byte to a
-//     transcript the hook rendered (and which one); or, when none went in,
-//     whether one was due;
-//   - the model it runs on, and what failed;
-//   - its memory: every line of its memory's index among what it was given.
+// Package check says whether what pipefall put into a conversation went in as it
+// should: an agent's handover, as it started, or a session's last restore. The id
+// says which, an agent's or a session's; with none, it is the newest agent of a
+// charge to start in the project, or, with --restore, the session restored last.
+//
+// It reads the conversation's own log, where Claude Code records what its hooks
+// printed (logs.Hooks), and what pipefall keeps, this version's and those
+// before it:
+//   - the parts are in order and none is missing, and joined as Claude Code joins
+//     them, they equal a transcript pipefall made (and which one), byte for byte;
+//     so does what the model was sent;
+//   - or one line went in in place of the transcript, or nothing did;
+//   - what failed: the hooks, by Claude Code's records, and pipefall, by its
+//     errors.log.
+//
+// Of an agent it says more, once it has replied: which of the charge's agents its
+// handover holds, whose work was left out of it to fit the parts, or, when none
+// went in, whether one was due; the model it runs on; and its memory, every line
+// of its index among what it was given.
 //
 // Claude Code records a hook's output only when it printed something, so the
 // check never counts on a record of a hook that printed nothing: whether a
@@ -32,31 +39,29 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/cli"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/missing"
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
+	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/render"
 	"github.com/elijahmontenegro/pipefall/internal/sent"
 	"github.com/elijahmontenegro/pipefall/internal/text"
 )
 
-const usage = `usage: pipefall check [AGENT_ID] [--show] [--project DIR] [--data DIR] [--wait SECONDS]
-       pipefall check --restore [SESSION_ID] [--show] [--project DIR] [--data DIR]
+const usage = `usage: pipefall check [ID] [--restore] [--show] [--project DIR] [--data DIR] [--wait SECONDS]
 
-After starting an agent of a charge: did it start as it should? With no
-AGENT_ID, the newest agent of a charge to start in the project.
-With --restore, after a session compacted: did its record go back in as it
-should? With no SESSION_ID, the session pipefall restored last in the project.
+Did what pipefall put in go in as it should? ID is an agent's, for the handover it
+started with, or a session's, for the last restore after it compacted. With no ID,
+it is the newest agent of a charge to start in the project.
 
+  --restore        with no ID, the session pipefall restored last in the project
   --project DIR    the project's folder (default: this one)
   --data DIR       the state folder to use (default: pipefall's)
-  --wait SECONDS   how long to wait for the agent's first reply (default: 300)
-  --restore        check a session's last restore instead
+  --wait SECONDS   how long to wait for an agent's first reply (default: 300)
   --show           say only what the model was sent: Claude Code's heading, and
                    whether the text after it is the transcript, byte for byte
 `
@@ -64,28 +69,31 @@ should? With no SESSION_ID, the session pipefall restored last in the project.
 // Poll is how often the check looks for the agent's first reply.
 var Poll = 2 * time.Second
 
+// checker checks a project's conversations.
+type checker struct {
+	stdout, stderr io.Writer
+	project        string
+	sessions       string // Claude Code's folder of the project's sessions
+	place          string // where pipefall keeps what it makes for the project
+	show           bool   // say only what the model was sent
+	wait           time.Duration
+}
+
 // Main runs `pipefall check` and returns its exit status.
 func Main(args []string, stdout, stderr io.Writer) int {
-	// --restore takes its session after it, or as --restore=ID, or none.
+	// --restore stands alone, or takes the session as --restore=ID.
 	a, err := cli.ParseWith(args, []string{"project", "data", "wait", "restore"}, []string{"restore", "show"})
-	show := a.Flags["show"]
 	if errors.Is(err, cli.ErrHelp) {
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
-	if session, ok := a.Options["restore"]; (ok || a.Flags["restore"]) && err == nil {
-		rest := a.Positional
-		if !ok && len(rest) > 0 {
-			session, rest = rest[0], rest[1:]
-		}
-		if len(rest) > 0 || (ok && session == "") {
-			fmt.Fprintf(stderr, "pipefall check: --restore takes one session id, or none, and nothing else\n\n%s", usage)
-			return 1
-		}
-		return checkRestore(stdout, stderr, session, a.Options["project"], a.Options["data"], show)
+	ids := a.Positional
+	session, named := a.Options["restore"]
+	if named {
+		ids = append(ids, session)
 	}
-	if err == nil && len(a.Positional) > 1 {
-		err = errors.New("name one agent id, or none")
+	if err == nil && (len(ids) > 1 || named && session == "") {
+		err = errors.New("name one id, or none")
 	}
 	wait := 300
 	if value, ok := a.Options["wait"]; ok && err == nil {
@@ -99,53 +107,72 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pipefall check: %v\n\n%s", err, usage)
 		return 1
 	}
-	project := claude.ProjectDir(a.Options["project"])
-	projectFolder := claude.SessionsFolder(project)
-	var id string
-	if len(a.Positional) == 1 {
-		id = a.Positional[0]
-	} else if id = newestStart(projectFolder, project); id == "" {
-		fmt.Fprintf(stderr, "no agent of a charge has started in %s yet\n", project)
-		return 1
-	} else {
+	c := checker{stdout: stdout, stderr: stderr, project: claude.ProjectDir(a.Options["project"]),
+		show: a.Flags["show"], wait: time.Duration(wait) * time.Second}
+	c.sessions = claude.SessionsFolder(c.project)
+	c.place = own.Place(a.Options["data"], c.sessions)
+	restore, id := named || a.Flags["restore"], first(ids)
+	switch {
+	case id == "" && restore:
+		if id = c.lastRestored(); id == "" {
+			fmt.Fprintf(stderr, "pipefall has restored no session in %s yet: name one\n", c.project)
+			return 1
+		}
+		fmt.Fprintf(stdout, "the session pipefall restored last here: %s\n", id)
+	case id == "":
+		if id = newestStart(c.sessions, c.project); id == "" {
+			fmt.Fprintf(stderr, "no agent of a charge has started in %s yet\n", c.project)
+			return 1
+		}
 		fmt.Fprintf(stdout, "the newest agent of a charge to start here: %s\n", id)
 	}
-	log := firstReply(projectFolder, id, time.Duration(wait)*time.Second)
+	if log := filepath.Join(c.sessions, id+".jsonl"); claude.Exists(log) {
+		return c.session(id, log)
+	} else if restore {
+		fmt.Fprintf(stderr, "no log of session %s in %s\n", id, c.sessions)
+		return 1
+	}
+	return c.agent(strings.TrimPrefix(id, "agent-"))
+}
+
+// agent checks an agent's start.
+func (c checker) agent(id string) int {
+	stdout := c.stdout
+	log := firstReply(c.sessions, id, c.wait)
 	if log == "" {
-		fmt.Fprintf(stderr, "no reply from agent %s in %s after %ds\n", id, project, wait)
+		fmt.Fprintf(c.stderr, "no session %s in %s, and no reply from an agent %s after %.0fs\n", id, c.project, id, c.wait.Seconds())
 		return 1
 	}
 	agentType, _ := claude.AgentType(claude.MetaFile(log))
 	if agentType == "" {
 		agentType = "?"
 	}
-	c := charge.Find(agentType, project)
+	ch := charge.Find(agentType, c.project)
 	note := ""
-	if c == nil {
+	if ch == nil {
 		note = " (takes no charge here)"
 	}
-	if !show {
+	if !c.show {
 		fmt.Fprintf(stdout, "agent %s: %s%s\n", id, agentType, note)
 	}
 
 	raw, err := os.ReadFile(log)
 	if err != nil {
-		fmt.Fprintf(stderr, "pipefall check: %v\n", err)
+		fmt.Fprintf(c.stderr, "pipefall check: %v\n", err)
 		return 1
 	}
 	records := decode(raw)
 	given := attachments(records)
 	started := began(log)
-	folder := filepath.Join(carry.DataRoot(a.Options["data"]), filepath.Base(projectFolder))
 
 	if in, ok := insertion(raw, logs.HandoverKind); !ok {
 		line := "handover: NONE was inserted"
-		if c != nil {
-			line += due(charge.LineageOf(projectFolder, agentType, id, started))
+		if ch != nil {
+			line += due(charge.LineageOf(c.sessions, agentType, id, started))
 		}
 		fmt.Fprintln(stdout, line)
 	} else {
-		if held := logs.SessionIDs(in.Text()); !show && len(held) > 0 {
+		if held := logs.SessionIDs(in.Text()); !c.show && len(held) > 0 {
 			fmt.Fprintf(stdout, "agents handed on: %d, the newest last: %s\n", len(held), strings.Join(held, ", "))
 			for line := range strings.Lines(in.Text()) {
 				if strings.HasPrefix(line, render.LeftOut) {
@@ -153,9 +180,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 				}
 			}
 		}
-		report(stdout, in, renderings(folder), "a transcript", log, show)
+		c.report("handover", in, id, log)
 	}
-	if show {
+	if c.show {
 		return 0
 	}
 
@@ -191,11 +218,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if len(hookErrors) > 0 {
 		failed += " (" + strings.Join(hookErrors, ", ") + ")"
 	}
-	errorsLog := filepath.Join(folder, "errors.log")
-	fmt.Fprintf(stdout, "model: [%s]; hook errors in its log: %s; pipefall errors for it: %d (%s)\n",
-		strings.Join(quoted, ", "), failed, failures(errorsLog, id), errorsLog)
+	fmt.Fprintf(stdout, "model: [%s]; hook errors in its log: %s; pipefall errors for it: %s\n",
+		strings.Join(quoted, ", "), failed, c.failures(id))
 
-	memory(stdout, c, project, given, started)
+	memory(stdout, ch, c.project, given, started)
 	return 0
 }
 
@@ -333,14 +359,26 @@ func insertion(raw []byte, kind string) (logs.Insertion, bool) {
 	return logs.Insertion{}, false
 }
 
-// report says how what pipefall put in compares with the transcript it
-// rendered (noun): the parts in order, by the hooks that printed them, none
-// missing, and joined, equal byte for byte to which of the candidates; then
-// how what the model was sent compares with it (modelSaw). A part that went
-// missing (its process crashed or was killed, or it could not say its piece)
-// leaves a gap in the transcript's parts, which this names. With show, only
-// what the model was sent is said.
-func report(stdout io.Writer, in logs.Insertion, candidates []string, noun, log string, show bool) {
+// report says how what pipefall put into the conversation id (what: a handover or
+// a restore) compares with the transcript it made: the parts in order, by the
+// hooks that printed them, none missing, and joined, equal byte for byte to which
+// transcript; then how what the model was sent compares with it (modelSaw). A
+// part that went missing (its process crashed or was killed, or it could not say
+// its piece) leaves a gap in the transcript's parts, which this names. Where one
+// line went in in place of the transcript, it says that. With show, only what the
+// model was sent is said.
+func (c checker) report(what string, in logs.Insertion, id, log string) {
+	stdout := c.stdout
+	if in.Late || in.Failed {
+		line := parts.Late
+		if in.Failed {
+			line = parts.Failed
+		}
+		fmt.Fprintf(stdout, "%s: one line went in in place of the transcript: %s\n", what, line)
+		if len(in.Items) == 0 {
+			return
+		}
+	}
 	inOrder := missing.InOrder(in)
 	matched, path, total := "NONE", "", 0
 	var gone []int
@@ -353,7 +391,7 @@ func report(stdout io.Writer, in logs.Insertion, candidates []string, noun, log 
 	}
 match:
 	for _, j := range joiners {
-		for _, candidate := range candidates {
+		for _, candidate := range c.transcripts(id) {
 			data, err := os.ReadFile(candidate)
 			if err != nil {
 				continue
@@ -376,7 +414,7 @@ match:
 		}
 	}
 	joined := parts.JoinWith(in.Items, joiner)
-	if !show {
+	if !c.show {
 		whole := inOrder && len(gone) == 0 && matched != "NONE" && in.Between == 0 && len(in.Items) == total
 		line := fmt.Sprintf("parts in order: %v, whole: %v (%d of %d parts)", inOrder, whole, len(in.Items), max(total, len(in.Items)))
 		if len(gone) > 0 {
@@ -390,7 +428,7 @@ match:
 			line += fmt.Sprintf("; other hooks' texts in the same block: %d, %d of them between its parts", in.Others, in.Between)
 		}
 		fmt.Fprintln(stdout, line)
-		fmt.Fprintf(stdout, "joined parts equal %s: %s\n", noun, matched)
+		fmt.Fprintf(stdout, "joined parts equal a transcript: %s\n", matched)
 		fmt.Fprintf(stdout, "lines: %d\n", len(text.SplitLines(joined, false)))
 	}
 	modelSaw(stdout, log, in, path, joined, joiner)
@@ -440,26 +478,28 @@ func first(list []string) string {
 	return list[0]
 }
 
-// renderings are the hook's renderings in a project's folder, newest first.
-func renderings(folder string) []string {
-	entries, _ := os.ReadDir(folder)
+// transcripts are those pipefall keeps that the conversation id may have been
+// given, newest first; no whole record. Up to 0.5 a session's were in a folder of
+// its own.
+func (c checker) transcripts(id string) []string {
 	type found struct {
 		path string
 		time time.Time
 	}
 	var all []found
-	for _, entry := range entries {
-		name := entry.Name()
-		// Until 0.5 a rendering's name ended in the number of sessions it held.
-		if !claude.MatchName(name, "", ".md") || !strings.Contains(name, "-parts") && !strings.Contains(name, "-last") || strings.HasSuffix(name, ".rendering.md") {
-			continue
-		}
-		path := filepath.Join(folder, name)
-		if info, err := os.Stat(path); err == nil {
-			all = append(all, found{path, info.ModTime()})
+	for _, folder := range []string{c.place, filepath.Join(c.place, "restore", id)} {
+		entries, _ := os.ReadDir(folder)
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".md") || strings.HasSuffix(name, "_transcript_all.md") || strings.HasSuffix(name, ".rendering.md") {
+				continue
+			}
+			if info, err := entry.Info(); err == nil {
+				all = append(all, found{filepath.Join(folder, name), info.ModTime()})
+			}
 		}
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].time.After(all[j].time) })
+	slices.SortStableFunc(all, func(a, b found) int { return b.time.Compare(a.time) })
 	paths := make([]string, len(all))
 	for i, f := range all {
 		paths[i] = f.path
@@ -467,14 +507,45 @@ func renderings(folder string) []string {
 	return paths
 }
 
-// failures counts the entries errors.log holds for the agent.
-func failures(errorsLog, id string) int {
-	data, err := os.ReadFile(errorsLog)
-	if err != nil {
-		return 0
+// lastRestored is the session pipefall restored last in the project, by its
+// records of the compactions, or "". Up to 0.5 they were in a folder of their own,
+// and named the session so.
+func (c checker) lastRestored() string {
+	newest, newestTime := "", time.Time{}
+	for _, folder := range []string{c.place, filepath.Join(c.place, "restore")} {
+		entries, _ := os.ReadDir(folder)
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".event.json") {
+				continue
+			}
+			var ev struct {
+				Conversation string    `json:"conversation"`
+				Hook         string    `json:"hook"`
+				Session      string    `json:"session"`
+				Created      time.Time `json:"created"`
+			}
+			data, err := os.ReadFile(filepath.Join(folder, entry.Name()))
+			if err != nil || json.Unmarshal(data, &ev) != nil {
+				continue
+			}
+			if ev.Hook == "SessionStart" {
+				ev.Session = ev.Conversation
+			}
+			if ev.Session != "" && (newest == "" || ev.Created.After(newestTime)) {
+				newest, newestTime = ev.Session, ev.Created
+			}
+		}
 	}
-	head := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(id) + ` part \d+`)
-	return len(head.FindAllIndex(data, -1))
+	return newest
+}
+
+// failures counts the entries the project's errors.log holds for the
+// conversation, whichever version wrote them, and says where that is.
+func (c checker) failures(id string) string {
+	path := filepath.Join(c.place, "errors.log")
+	data, _ := os.ReadFile(path)
+	head := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(id) + ` (?:restore|render|(?:restore )?part \d+)`)
+	return fmt.Sprintf("%d (%s)", len(head.FindAllIndex(data, -1)), path)
 }
 
 // memory says how many lines of the charge's memory index the agent was given.

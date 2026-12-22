@@ -9,7 +9,6 @@ import (
 
 	"github.com/elijahmontenegro/pipefall/internal/hooks"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
-	"github.com/elijahmontenegro/pipefall/internal/restore"
 )
 
 // managed runs `pipefall hooks` with args and reads what it prints.
@@ -40,8 +39,8 @@ func TestHooksManaged(t *testing.T) {
 	if len(every.SubagentStart) != 1 || every.SubagentStart[0].Matcher != "*" || len(every.SubagentStart[0].Hooks) != parts.Count {
 		t.Errorf("SubagentStart: %+v", every.SubagentStart)
 	}
-	if every.Count() != parts.Count+restore.Count+1 {
-		t.Errorf("%d entries, want %d", every.Count(), parts.Count+restore.Count+1)
+	if every.Count() != 2*parts.Count+1 {
+		t.Errorf("%d entries, want %d", every.Count(), 2*parts.Count+1)
 	}
 	for _, groups := range [][]hooks.Group{every.SubagentStart, every.SessionStart, every.PreCompact} {
 		for _, g := range groups {

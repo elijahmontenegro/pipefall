@@ -45,7 +45,7 @@ oldest first, just those. A claude.ai conversation exported as `.jsonl`, in
 | `-l`, `--list` | Lists the sessions instead | |
 | `--limit N` | How many sessions `--list` shows | 20 |
 | `--tags` | Counts the tags in the logs, and says how each is treated | |
-| `-o`, `--output DIR\|FILE` | A folder to write into, or the transcript's exact path; `-` prints it | `~/Documents` |
+| `-o`, `--output DIR\|FILE` | A folder to write into, or the transcript's exact path. `-` prints it, and puts the whole record in pipefall's own folder, `~/.claude/pipefall/state/`, for 30 days | `~/Documents` |
 | `-n`, `--name NAME` | Names the transcript, in place of the session's title | |
 | `--last N` | Keeps the last N sessions word for word | the newest work, and the sessions before it as far as `--cap` allows |
 | `--verbose` | Every session word for word, and every command in full | |
@@ -169,7 +169,8 @@ nothing, unless you named it: then it gives its summaries.
 - **`--verbose`** writes out every session word for word.
 
 **The whole record is always saved next to the transcript,** with every session
-word for word and no summaries in place of anything, marked the same way. The
+word for word and no summaries in place of anything, marked the same way. When the
+transcript is printed (`-o -`), it's saved in pipefall's own folder instead. The
 note at the start of the transcript names it, so a reader who has only the
 transcript can search the whole record for anything it left out, with line
 numbers to point to.
@@ -258,8 +259,9 @@ rest is written out as usual.
 
 ## Inside pipefall
 
-The code that makes transcripts is part of pipefall's program, uses only Go's
-standard library, and runs inside the hook's own process: nothing else is
-installed or run. A handover is written out once, however many of the hook's
-parts ask for it. A restore reads the session's log only as far as it went when
-the compaction began, even though Claude Code keeps writing to it.
+The code that makes transcripts is part of pipefall's program and uses only Go's
+standard library: nothing else is installed or run. A handover or a restore is
+written out once, by a separate run of pipefall, while the hook's parts wait for it.
+If it takes too long, the parts stop waiting, and that run still finishes. A restore
+reads the session's log only as far as it went when the compaction began, even
+though Claude Code keeps writing to it.

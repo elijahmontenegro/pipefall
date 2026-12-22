@@ -1,12 +1,13 @@
 // Package own says where pipefall's own copy lives: a folder under Claude's
 // home (CLAUDE_CONFIG_DIR, else ~/.claude) that holds its versioned binaries,
-// its record, and the state both of its registrations share: claims, part
-// markers, renderings, restore events and errors.log.
+// its record, and the state its registrations share: claims, and for each
+// project what a start or a compaction leaves (Place).
 //
 //	<home>/pipefall/
 //	  bin/<version>/pipefall[.exe]   what the settings hooks run
 //	  pipefall[.exe]                 the current version, to run by hand
-//	  state/                         shared by every registration: claims, renderings, charges
+//	  state/                         shared by every registration: claims, charges, and
+//	                                 state/<project>/ for each project's transcripts
 //	  skills/pipefall/               the skills' text, whatever the skills folder allows
 //	  skills/transcript/
 //	  backups/                       settings.json as it was before each change
@@ -36,6 +37,18 @@ func State() string {
 		return filepath.Clean(v)
 	}
 	return filepath.Join(Dir(), "state")
+}
+
+// Place is where pipefall keeps what it makes for a project, all of it in one
+// folder: transcripts and whole records, the records of the starts and the
+// compactions they were made for, and errors.log. sessions is Claude Code's
+// folder of the project's sessions, after which it is named, and state the state
+// folder a tool was given, or "" for pipefall's.
+func Place(state, sessions string) string {
+	if state == "" {
+		state = State()
+	}
+	return filepath.Join(filepath.Clean(state), filepath.Base(sessions))
 }
 
 // Backups is where settings.json is kept as it was before each change.

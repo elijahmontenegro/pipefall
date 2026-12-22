@@ -91,13 +91,13 @@ func TestTheTestWorkflowTestsWhatChanged(t *testing.T) {
 		t.Error("the cache and the stamps don't come before go test")
 	}
 	order := step(test, "Every part started at once finishes in order, three times over")
-	has(t, "the order's step", order, "if: needs.changes.outputs.order == 'true'", "go test -count=3 -run ")
+	has(t, "the order's step", order, "if: needs.changes.outputs.order == 'true'", "go test -count=3 -timeout 30m -run ")
 	// The order's step names tests that are there.
 	pattern := regexp.MustCompile(`-run "([^"]+)"`).FindStringSubmatch(order)
 	if pattern == nil {
 		t.Fatal("the order's step names no tests")
 	}
-	tests := source(t, "internal/handover", "internal/restore")
+	tests := source(t, "internal/carry")
 	for _, name := range strings.Split(pattern[1], "|") {
 		if !strings.Contains(tests, "func "+name) {
 			t.Errorf("the order's step runs %s, which no test is", name)

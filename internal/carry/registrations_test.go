@@ -1,11 +1,9 @@
-package handover
+package carry
 
 import (
 	"bytes"
-	"encoding/json"
 	"math/rand"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -37,10 +35,7 @@ func registrations(p *fixture.Project) (plugin, ownCopy registration) {
 // start; it gives each registration's parts' runs.
 func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) map[string]map[int]finished {
 	t.Helper()
-	event, _ := json.Marshal(map[string]string{
-		"hook_event_name": "SubagentStart", "agent_type": "builder", "agent_id": id, "session_id": "session-1",
-		"cwd": p.Real, "transcript_path": filepath.Join(p.Session, "subagents", "agent-"+id+".jsonl"),
-	})
+	event := agentStart(p, id, "builder")
 	type job struct {
 		reg  registration
 		part int
@@ -55,10 +50,6 @@ func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) 
 		}
 	}
 	rand.Shuffle(len(jobs), func(i, j int) { jobs[i], jobs[j] = jobs[j], jobs[i] })
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	done := map[string]map[int]finished{}
@@ -66,9 +57,8 @@ func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) 
 		done[r.name] = map[int]finished{}
 	}
 	for _, j := range jobs {
-		cmd := exec.Command(self, "--part", strconv.Itoa(j.part), "--parts", strconv.Itoa(j.reg.count))
-		cmd.Env = append(p.Environ(), "PIPEFALL_TEST_ROLE=hook-as", "PIPEFALL_TEST_SELF="+j.reg.binary)
-		cmd.Stdin = bytes.NewReader(event)
+		cmd := command(t, p, event, []string{"PIPEFALL_TEST_ROLE=hook-as", "PIPEFALL_TEST_SELF=" + j.reg.binary},
+			"handover", "--part", strconv.Itoa(j.part), "--parts", strconv.Itoa(j.reg.count))
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Start(); err != nil {
@@ -80,7 +70,7 @@ func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) 
 			err := cmd.Wait()
 			ended := time.Now()
 			mu.Lock()
-			done[j.reg.name][j.part] = finished{out.String(), 0, ended}
+			done[j.reg.name][j.part] = finished{out.String(), ended}
 			mu.Unlock()
 			if err != nil || stderr.Len() > 0 {
 				t.Errorf("%s's part %d: %v %s", j.reg.name, j.part, err, stderr.String())
@@ -89,19 +79,6 @@ func startAs(t *testing.T, p *fixture.Project, id string, regs ...registration) 
 	}
 	wg.Wait()
 	return done
-}
-
-// errorsLogged is what the parts wrote to pipefall's errors.log files, to
-// say why one put nothing in.
-func errorsLogged(p *fixture.Project) string {
-	found, _ := filepath.Glob(filepath.Join(p.Data, "*", "errors.log"))
-	root, _ := filepath.Glob(filepath.Join(p.Data, "errors.log"))
-	var all []byte
-	for _, f := range append(found, root...) {
-		data, _ := os.ReadFile(f)
-		all = append(all, data...)
-	}
-	return string(all)
 }
 
 // TestOneRegistrationDoesTheWork: two registrations' parts all start at once

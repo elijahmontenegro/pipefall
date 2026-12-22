@@ -10,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elijahmontenegro/pipefall/internal/carry"
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
-	"github.com/elijahmontenegro/pipefall/internal/restore"
 )
 
 func TestTheCommittedHooksJSONIsWhatTheConstantsGive(t *testing.T) {
@@ -95,8 +93,8 @@ func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
 		timeout float64
 		async   bool
 	}{
-		"SubagentStart": {"^(builder)$", 40, []string{"handover", "--part", "1", "--parts", "40"}, HandoverTimeout, false},
-		"SessionStart":  {"compact", 40, []string{"restore", "--part", "1", "--parts", "40"}, RestoreTimeout, false},
+		"SubagentStart": {"^(builder)$", 40, []string{"handover", "--part", "1", "--parts", "40"}, 180, false},
+		"SessionStart":  {"compact", 40, []string{"restore", "--part", "1", "--parts", "40"}, 180, false},
 		"PreCompact":    {"", 1, []string{"restore", "prepare"}, PrepareTimeout, true},
 	}
 	if len(events) != len(want) {
@@ -223,7 +221,7 @@ func TestManagedEntries(t *testing.T) {
 	if len(every.SubagentStart) != 1 || every.SubagentStart[0].Matcher != "*" || len(every.SubagentStart[0].Hooks) != parts.Count {
 		t.Errorf("with no charges named: %+v", every.SubagentStart)
 	}
-	if every.Count() != parts.Count+restore.Count+1 || len(every.SessionStart) != 1 || every.SessionStart[0].Matcher != "compact" {
+	if every.Count() != 2*parts.Count+1 || len(every.SessionStart) != 1 || every.SessionStart[0].Matcher != "compact" {
 		t.Errorf("managed entries hold the upkeep, or miss a compaction's: %d entries, %+v", every.Count(), every.SessionStart)
 	}
 	named := Managed("/opt/pipefall/pipefall", []string{"reviewer", "builder"})
@@ -241,19 +239,21 @@ func TestManagedEntries(t *testing.T) {
 	}
 }
 
-// TestTheTimeoutsCoverTheWaits: a part's timeout must outlast what it may
-// wait for, or Claude Code kills it before it goes in.
-func TestTheTimeoutsCoverTheWaits(t *testing.T) {
-	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
-	handover := carry.Wait + time.Duration(parts.Count-1)*parts.AfterExit
-	if seconds(HandoverTimeout) < handover+30*time.Second {
-		t.Errorf("a handover's parts may take %s, and their timeout is %d s", handover, HandoverTimeout)
+// TestTheTimesAreOneSet: a part's timeout outlasts what it may wait for, with half
+// a minute over for a machine slow to start it, or Claude Code would stop it before
+// it goes in; and both hooks' parts have the same.
+func TestTheTimesAreOneSet(t *testing.T) {
+	needed := parts.Deadline + parts.Wait + time.Duration(parts.Count-1)*parts.AfterExit
+	if timeout := time.Duration(PartTimeout) * time.Second; timeout < needed+30*time.Second {
+		t.Errorf("a part may take %s, and its timeout is %s", needed, timeout)
 	}
-	restoring := restore.Deadline + time.Duration(restore.Count-1)*parts.AfterExit
-	if seconds(RestoreTimeout) < restoring+30*time.Second {
-		t.Errorf("a restore's parts may take %s, and their timeout is %d s", restoring, RestoreTimeout)
+	if parts.Wait < 16*time.Second { // parts have started 8 s apart on a loaded machine
+		t.Errorf("a part that starts %s after another is shut out", parts.Wait)
 	}
-	if seconds(PrepareTimeout) < restore.RenderTimeout+60*time.Second {
-		t.Errorf("prepare may render for %s, and its timeout is %d s", restore.RenderTimeout, PrepareTimeout)
+	e := For("/p/pipefall", []string{"builder"})
+	for _, h := range append(e.SubagentStart[0].Hooks, e.SessionStart[0].Hooks...) {
+		if h.Timeout != PartTimeout {
+			t.Errorf("%q has a timeout of %d s", h.Args, h.Timeout)
+		}
 	}
 }

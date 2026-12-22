@@ -26,9 +26,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/parts"
-	"github.com/elijahmontenegro/pipefall/internal/restore"
 )
 
 // PluginCommand is how the plugin's hooks name the binary.
@@ -36,20 +36,13 @@ const PluginCommand = "${CLAUDE_PLUGIN_ROOT}/dist/pipefall"
 
 // The hooks' timeouts, in seconds, as Claude Code takes them.
 const (
-	// HandoverTimeout is one part of a handover's: it waits up to
-	// carry.Wait for the rendering, then the parts go in one after another,
-	// AfterExit apart, about 250 s in all for 40 parts.
-	HandoverTimeout = 300
+	// PartTimeout is a part's, of a handover and of a restore alike: package
+	// parts says why (times.go).
+	PartTimeout = int(parts.Timeout / time.Second)
 
-	// RestoreTimeout is one part of a restore's: it waits up to
-	// restore.Deadline for the rendering, then its parts go in one after
-	// another, AfterExit apart, about 130 s in all for 40 parts.
-	RestoreTimeout = 180
-
-	// PrepareTimeout is the PreCompact hook's: the copy of the log, then a
-	// render of up to restore.RenderTimeout. Claude Code doesn't enforce a
-	// timeout on an async hook, so this says what the hook needs, in case it
-	// ever does.
+	// PrepareTimeout is the PreCompact hook's, which renders a session of any
+	// size. Claude Code doesn't enforce a timeout on an async hook, so this says
+	// what the hook needs, in case it ever does.
 	PrepareTimeout = 1500
 
 	// UpkeepTimeout is the upkeep's, at a session's start: it installs or
@@ -134,14 +127,14 @@ func Named(matcher string) ([]string, bool) {
 // settings, for a binary run as command:
 //   - SubagentStart, for these charges only: parts.Count entries, `handover
 //     --part K --parts N`; with no charges, none;
-//   - SessionStart after a compaction: restore.Count entries, `restore --part
-//     K --parts N`;
+//   - SessionStart after a compaction: parts.Count entries, `restore --part K
+//     --parts N`;
 //   - PreCompact, every trigger: one async entry, `restore prepare`;
 //   - SessionStart at a session's start: one entry, `upkeep`.
 func For(command string, charges []string) Events {
 	e := compaction(command)
 	if matcher := Matcher(charges); matcher != "" {
-		e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover", parts.Count, HandoverTimeout)}}
+		e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover")}}
 	}
 	e.SessionStart = append(e.SessionStart, Group{Matcher: "startup", Hooks: []Hook{upkeep(command)}})
 	return e
@@ -173,7 +166,7 @@ func Managed(command string, charges []string) Events {
 	if matcher == "" {
 		matcher = "*"
 	}
-	e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover", parts.Count, HandoverTimeout)}}
+	e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover")}}
 	return e
 }
 
@@ -181,7 +174,7 @@ func Managed(command string, charges []string) Events {
 // and its preparation before it.
 func compaction(command string) Events {
 	return Events{
-		SessionStart: []Group{{Matcher: "compact", Hooks: numbered(command, "restore", restore.Count, RestoreTimeout)}},
+		SessionStart: []Group{{Matcher: "compact", Hooks: numbered(command, "restore")}},
 		PreCompact: []Group{{Hooks: []Hook{{
 			Type: "command", Command: command, Args: []string{"restore", "prepare"},
 			Timeout: PrepareTimeout, Async: true,
@@ -199,14 +192,15 @@ func upkeep(command string) Hook {
 	return Hook{Type: "command", Command: command, Args: []string{"upkeep"}, Timeout: UpkeepTimeout}
 }
 
-// numbered is n entries running `command name --part K --parts n`.
-func numbered(command, name string, n, timeout int) []Hook {
-	hooks := make([]Hook, n)
+// numbered is an event's parts: parts.Count entries running `command name --part
+// K --parts N`.
+func numbered(command, name string) []Hook {
+	hooks := make([]Hook, parts.Count)
 	for k := range hooks {
 		hooks[k] = Hook{
 			Type: "command", Command: command,
-			Args:    []string{name, "--part", strconv.Itoa(k + 1), "--parts", strconv.Itoa(n)},
-			Timeout: timeout,
+			Args:    []string{name, "--part", strconv.Itoa(k + 1), "--parts", strconv.Itoa(parts.Count)},
+			Timeout: PartTimeout,
 		}
 	}
 	return hooks

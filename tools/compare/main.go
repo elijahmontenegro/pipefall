@@ -27,18 +27,19 @@
 // same way, and so are the files' names and the notes each build wrote to
 // stderr.
 //
-// restore runs each build's `restore prepare` on a log at one size, as a
-// part runs it when PreCompact did not, and compares the documents and
-// whole records they made, and their names, the same way. Then it starts
-// NEW's parts as Claude Code starts a hook's entries, all at once, and checks
-// that what they insert is NEW's document's pieces, in order.
+// restore runs each build's PreCompact hook on a log, as Claude Code does when a
+// session compacts, and compares the documents and the whole records they made
+// the same way, wherever each keeps them. Then it starts NEW's parts as Claude
+// Code starts a hook's entries, all at once, and checks that what they insert is
+// NEW's document's pieces, in order.
 //
 // handover replays every past start of every charge in the projects named by
 // their folders, or in all of them: the charge's logs as they stood when each
 // agent started, handed on by each build. For each it says how many agents and
 // lines the starts were handed, which finished agents were left out of every
 // later start, and which starts were handed the work of an agent still running,
-// by the first eight characters of the agents' ids.
+// by the first eight characters of the agents' ids; and at how many starts the two
+// handed on the same document.
 //
 // With no LOG named, -pick, -agents and -exports choose logs of every size
 // from this machine's sessions and claude.ai exports, and -all takes every

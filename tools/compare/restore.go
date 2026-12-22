@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/parts"
-	"github.com/elijahmontenegro/pipefall/internal/restore"
 )
 
 func restoreMode(args []string) error {
@@ -52,82 +51,104 @@ func restoreMode(args []string) error {
 	return nil
 }
 
-// prepared is what a build's `restore prepare` made of a log.
+// prepared is what a build's PreCompact hook made of a log: the transcript it
+// would put back, and its whole record.
 type prepared struct {
-	rendered restore.Rendered
-	took     time.Duration
+	document, whole string
+	took            time.Duration
 }
 
-// prepare runs a build's `restore prepare` on log at size, with its state
-// in data.
-func (s *side) prepare(o *options, data, log, session string, size int64) (prepared, error) {
+// hook runs one of a build's hooks, `restore ARGS...`, as Claude Code does, with
+// its event on stdin and its state in data. It runs for no project, so that no
+// project's settings turn pipefall off.
+func (s *side) hook(o *options, data string, event map[string]string, args ...string) *exec.Cmd {
+	input, _ := json.Marshal(event)
+	cmd := exec.Command(s.bin, append([]string{"restore"}, args...)...)
+	cmd.Env = append(os.Environ(), "PIPEFALL_STATE="+data, "PIPEFALL_NOW="+o.now, "CLAUDE_PROJECT_DIR="+data)
+	cmd.Stdin = bytes.NewReader(input)
+	return cmd
+}
+
+// prepare runs a build's PreCompact hook on log, with its state in data, an empty
+// folder: what it makes is all there is there, wherever the build keeps it.
+func (s *side) prepare(o *options, data, log, session string) (prepared, error) {
 	var p prepared
-	id := "20260101T000000Z-" + fmt.Sprintf("%08x", time.Now().UnixNano()&0xffffffff)
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		return p, err
+	}
 	began := time.Now()
-	cmd := exec.Command(s.bin, "restore", "prepare", "--session", session, "--log", log, "--size", strconv.FormatInt(size, 10),
-		"--trigger", "manual", "--id", id)
-	cmd.Env = stateEnv(o, data)
-	out, err := cmd.Output()
+	out, err := s.hook(o, data, map[string]string{"hook_event_name": "PreCompact", "session_id": session,
+		"transcript_path": log, "trigger": "manual"}, "prepare").Output()
 	p.took = time.Since(began)
 	s.took(p.took)
 	if err != nil || len(out) > 0 {
 		return p, fmt.Errorf("prepare: %v, printed %d bytes", err, len(out))
 	}
-	folder := filepath.Join(data, filepath.Base(filepath.Dir(log)), "restore")
-	if err := readJSON(filepath.Join(folder, session+"-"+id+".rendered.json"), &p.rendered); err != nil {
-		found, _ := filepath.Glob(filepath.Join(data, "*", "errors.log"))
-		return p, fmt.Errorf("not rendered (%d errors.log; -keep keeps them)", len(found))
+	filepath.WalkDir(data, func(path string, d os.DirEntry, err error) error {
+		switch {
+		case err != nil || d.IsDir() || !strings.HasSuffix(path, ".md"):
+		case strings.HasSuffix(path, "_transcript_all.md"):
+			p.whole = path
+		default:
+			p.document = path
+		}
+		return nil
+	})
+	if p.document == "" || p.whole == "" {
+		logs, _ := filepath.Glob(filepath.Join(data, "*", "errors.log"))
+		return p, fmt.Errorf("it rendered nothing (%d errors.log; -keep keeps them): a session of `claude -p` has no restore", len(logs))
 	}
 	return p, nil
 }
 
-// stateEnv is the environment a build runs in: its state in data, never the
-// real one, and one clock for both builds.
-func stateEnv(o *options, data string) []string {
-	return append(os.Environ(), "PIPEFALL_STATE="+data, "PIPEFALL_NOW="+o.now)
-}
-
-// restoreOne prepares a restore of log with each build, at one size so that
-// a live log is read the same by both, compares what they rendered, and
-// checks what B's parts insert.
+// restoreOne prepares a restore of log with each build, compares what they
+// rendered, and checks what B's parts insert. A log that grew between the two is
+// taken again.
 func restoreOne(o *options, a, b *side, log, dir string) (string, bool) {
 	if !o.keep {
 		defer os.RemoveAll(dir)
 	}
-	info, err := os.Stat(log)
-	if err != nil {
-		return "could not read: " + err.Error(), false
-	}
-	size := info.Size()
 	session := strings.TrimSuffix(filepath.Base(log), ".jsonl")
-	dataA, dataB := filepath.Join(dir, "a"), filepath.Join(dir, "b")
-	pa, err := a.prepare(o, dataA, log, session, size)
-	if err != nil {
-		return "A: " + err.Error(), false
-	}
-	pb, err := b.prepare(o, dataB, log, session, size)
-	if err != nil {
-		return "B: " + err.Error(), false
+	var pa, pb prepared
+	var dataB string
+	for try := 1; ; try++ {
+		before, err := os.Stat(log)
+		if err != nil {
+			return "could not read: " + err.Error(), false
+		}
+		dataA := filepath.Join(dir, strconv.Itoa(try), "a")
+		dataB = filepath.Join(dir, strconv.Itoa(try), "b")
+		if pa, err = a.prepare(o, dataA, log, session); err != nil {
+			return "A: " + err.Error(), false
+		}
+		if pb, err = b.prepare(o, dataB, log, session); err != nil {
+			return "B: " + err.Error(), false
+		}
+		if after, err := os.Stat(log); err == nil && after.Size() == before.Size() {
+			break
+		}
+		if try > o.retries {
+			return "the log grew each time it was taken", false
+		}
 	}
 	var report []string
 	same := true
 	for _, f := range []struct{ role, a, b string }{
-		{"document", pa.rendered.Document, pb.rendered.Document},
-		{"whole record", pa.rendered.Whole, pb.rendered.Whole},
+		{"document", pa.document, pb.document},
+		{"whole record", pa.whole, pb.whole},
 	} {
-		if filepath.Base(f.a) != filepath.Base(f.b) {
-			report = append(report, f.role+": named differently")
-			same = false
-		}
 		r, ok := compareFiles(o, f.a, f.b)
 		same = same && ok
 		report = append(report, f.role+": "+r)
 	}
-	r, ok := checkParts(o, b, dataB, log, session, pb.rendered.Document)
+	if filepath.Base(pa.whole) != filepath.Base(pb.whole) {
+		report = append(report, "the whole records are named differently")
+		same = false
+	}
+	r, ok := checkParts(o, b, dataB, log, session, pb.document)
 	same = same && ok
 	report = append(report, "B's parts: "+r)
-	report = append(report, fmt.Sprintf("prepare A %.1fs, B %.1fs (render %.1fs); %d earlier restores",
-		pa.took.Seconds(), pb.took.Seconds(), pb.rendered.Seconds, pb.rendered.Restores))
+	report = append(report, fmt.Sprintf("prepare A %.1fs, B %.1fs", pa.took.Seconds(), pb.took.Seconds()))
 	return strings.Join(report, "; "), same
 }
 
@@ -139,8 +160,7 @@ func checkParts(o *options, s *side, data, log, session, document string) (strin
 	if err != nil {
 		return err.Error(), false
 	}
-	event, _ := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "session_id": session,
-		"transcript_path": log, "source": "compact"})
+	event := map[string]string{"hook_event_name": "SessionStart", "session_id": session, "transcript_path": log, "source": "compact"}
 	began := time.Now()
 	texts, inOrder, err := s.parts(o, data, event)
 	took := time.Since(began)
@@ -164,15 +184,14 @@ func checkParts(o *options, s *side, data, log, session, document string) (strin
 
 // parts starts every part at once and gives what each inserted, and
 // whether they ended in order.
-func (s *side) parts(o *options, data string, event []byte) (map[int]string, bool, error) {
+func (s *side) parts(o *options, data string, event map[string]string) (map[int]string, bool, error) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	texts := map[int]string{}
 	ended := map[int]time.Time{}
 	var failure error
 	for part := 1; part <= o.parts; part++ {
-		cmd := exec.Command(s.bin, "restore", "--part", strconv.Itoa(part), "--parts", strconv.Itoa(o.parts))
-		cmd.Env, cmd.Stdin = stateEnv(o, data), bytes.NewReader(event)
+		cmd := s.hook(o, data, event, "--part", strconv.Itoa(part), "--parts", strconv.Itoa(o.parts))
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		if err := cmd.Start(); err != nil {
@@ -215,12 +234,4 @@ func keysOf(m map[int]string) []int {
 	}
 	sort.Ints(keys)
 	return keys
-}
-
-func readJSON(path string, v any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, v)
 }

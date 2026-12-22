@@ -62,3 +62,19 @@ func TestOneFileThroughALinkedHome(t *testing.T) {
 		}
 	}
 }
+
+// TestAProjectsPlaceIsInTheSharedStateFolder: every registration keeps a project's
+// files in one folder of the state folder, whatever CLAUDE_PLUGIN_DATA says, named
+// after Claude Code's folder of the project's sessions; a tool's --data still wins.
+func TestAProjectsPlaceIsInTheSharedStateFolder(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	t.Setenv("CLAUDE_PLUGIN_DATA", filepath.Join(config, "plugins", "data", "pipefall-pipefall"))
+	sessions := filepath.Join(config, "projects", "-work-app")
+	if got, want := Place("", sessions), filepath.Join(config, "pipefall", "state", "-work-app"); got != want {
+		t.Errorf("the place is %q, want %q", got, want)
+	}
+	if got, want := Place(filepath.Join(config, "given"), sessions), filepath.Join(config, "given", "-work-app"); got != want {
+		t.Errorf("in a folder given: %q, want %q", got, want)
+	}
+}

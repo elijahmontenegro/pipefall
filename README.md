@@ -120,6 +120,10 @@ In a transcript, `❯` marks a message to the agent, `●` the agent's own words
 how to read it and where its whole record is. It ends with the last thing that
 happened, and nothing after that.
 
+The agent waits while pipefall writes the transcript out, usually a few seconds.
+If it isn't ready after 2 minutes, the agent starts with one line instead, saying
+where the transcript will be.
+
 ## What's in a transcript?
 
 It isn't the raw session log, which holds every byte every tool returned. A
@@ -189,8 +193,8 @@ The first is for macOS and Linux, the second for Windows. A direct install puts
 | Command | What it does |
 | --- | --- |
 | `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, which agents' work goes in, and which are left out because they're still running |
-| `pipefall check [AGENT_ID]` | After it starts: whether it got its whole handover, in order. With no id, it checks the newest agent of a charge in this project |
-| `pipefall check --restore [SESSION_ID]` | After a session compacts: whether its restore went in correctly. With no id, it checks the last restore in this project |
+| `pipefall check [ID]` | After an agent starts, or a session compacts: whether everything went in, whole and in order. The id is the agent's or the session's. With no id, it checks the newest agent of a charge in this project |
+| `pipefall check --restore` | The same, for the last session restored in this project |
 | `pipefall status` | Whether pipefall is working in this project, and if not, why not |
 | `pipefall transcript [SESSION]` | Writes a session out as a transcript: [its options](docs/transcript.md) |
 | `pipefall update` | Updates pipefall now |
@@ -226,8 +230,7 @@ starts.
 The heading is the line Claude Code puts in front of any hook's text. The line
 after it is the real test. It takes what Claude Code actually sent the model,
 from Claude Code's own record of the request, and compares it byte for byte with
-the transcript. `pipefall check --show` prints just those two lines, for an
-agent, or with `--restore`, for a session.
+the transcript. `pipefall check --show` prints just those two lines.
 
 ## What happens when a session compacts?
 
@@ -244,8 +247,14 @@ back, right after the summary.
    doesn't hold your session up. It inserts one line saying where the transcript
    will be, and the session carries on while it finishes.
 
-Pipefall also saves the session's whole record next to the transcript. Both stay
-in `~/.claude/pipefall/state/` for 30 days, then pipefall deletes them.
+A handover goes in the same way. The only difference is that nothing announces an
+agent's start beforehand, so pipefall starts writing only then.
+
+If one of the parts fails, only its piece is missing. The rest go in, in order, and
+you're told when your next session starts.
+
+Pipefall also saves the whole record next to every transcript. Both stay in
+`~/.claude/pipefall/state/` for 30 days, then pipefall deletes them.
 
 Subagents don't get a restore (a charge's agents get their handover instead), and
 neither do `claude -p` and the Agent SDK. To turn restores off, see
@@ -406,12 +415,12 @@ wherever `CLAUDE_CONFIG_DIR` points.
 
 | What | Where |
 | --- | --- |
-| Its own folder | `~/.claude/pipefall/`: its program, the handovers and restores it writes, its working files, and a copy of `settings.json` from before each change it makes |
+| Its own folder | `~/.claude/pipefall/`: its program; the handovers and restores it writes and their whole records, kept for 30 days; its working files; and a copy of `settings.json` from before each change it makes |
 | Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 82: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 41 that run around a compaction, and 1 that runs when a session starts |
 | Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` unless you already have a skill by that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
 | What it reads | Claude Code's session logs, its list of the sessions running now (`~/.claude/sessions/`, to tell whether an agent is still at work), subagent definitions and memory indexes, plugin records, and settings at every level; the list of projects in Claude Code's `.claude.json`, to find their charges |
-| `pipefall transcript` | Writes wherever you tell it, `~/Documents` by default |
+| `pipefall transcript` | Writes wherever you tell it, `~/Documents` by default. When you have it print the transcript (`-o -`), the whole record goes into pipefall's own folder, for 30 days |
 
 It never writes inside a project: a charge's definition and memory belong to the
 project.
@@ -429,13 +438,14 @@ lines, roughly 50,000 to 70,000 tokens, and never more than 40 parts, roughly
 100,000 tokens.
 
 In processes, an agent that isn't a charge starts none. An agent of a charge
-starts 40, which finish in about a fifth of a second when there's nothing to
-hand over. A compaction starts 41, and a session start one or two.
+starts 41, and so does a compaction: one writes the transcript, and 40 put it in.
+When there's nothing to hand over, they finish in about a second. A session start
+runs one or two.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts,
 `pipefall check` after, and the handover itself in `~/.claude/pipefall/state/`,
-in a folder per project. `pipefall transcript` writes out any session the same
-way.
+in a folder per project, for 30 days. `pipefall transcript` writes out any session
+the same way.
 
 ## Licence
 
