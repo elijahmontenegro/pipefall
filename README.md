@@ -267,9 +267,9 @@ latest work of its charge's other agents comes first, with whatever they've fini
 since. The agent's own work comes last.
 
 So a handover and a restore are one record, given at two moments: when an agent of a
-charge starts, and when a session or a subagent has been compacted. The only
-difference is that nothing announces an agent's start beforehand, so pipefall starts
-writing only then.
+charge starts, and when a session or a subagent has been compacted. Two things
+differ. The note at the start of the record is written for whoever is getting it. And
+nothing announces an agent's start beforehand, so pipefall starts writing only then.
 
 What a subagent gets back goes to that subagent alone. The session that started it
 never sees it.
@@ -374,7 +374,7 @@ irm https://github.com/elijahmontenegro/pipefall/releases/latest/download/instal
 Each one checks the signed list of releases and the program's checksum, then
 runs `pipefall install`. The first needs `curl` or `wget`, and `openssl` or
 `perl`. `PIPEFALL_VERSION` picks the release: `latest`, `stable`, or a version
-such as `0.5.0`.
+such as `0.6.0`.
 
 The plugin ends up in the same place. Its only hook, when a session starts,
 installs that same program and adds its hook entries to your `settings.json`, and
