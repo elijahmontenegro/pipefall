@@ -109,7 +109,14 @@ func TestNothingLeftIsUnderANameTheVersionBeforeReads(t *testing.T) {
 	prepare(t, p, log)
 	launch(t, p, "restore", sessionStart(log, "compact"), 8, without(upTo(8), 2))
 	p.Settle()
-	theirs := regexp.MustCompile(`^restore/|\.lineage\.json|^start-|-\d{16,}-parts\d+\.md`)
+	// After the hash, 0.5 named a transcript by when its program was built. A hash can be
+	// all digits too.
+	theirs := regexp.MustCompile(`^restore/|\.lineage\.json|^start-|-[0-9a-f]{16}-\d+-parts\d+\.md`)
+	for name, want := range map[string]bool{"agent-old-5780620802906414-1797961234567890123-parts8.md": true, "agent-old-5780620802906414-parts8.md": false} {
+		if theirs.MatchString(name) != want {
+			t.Errorf("%s taken for one of 0.5's: %v", name, !want)
+		}
+	}
 	left := files(t, p.Place())
 	for _, f := range left {
 		if theirs.MatchString(f) {
