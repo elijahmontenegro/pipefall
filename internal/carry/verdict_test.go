@@ -477,7 +477,7 @@ func TestAFirstAgentLeavesNothingToFollow(t *testing.T) {
 	if v := verdictOf(t, p, "new"); v.Is != Ready || v.Transcript != "" {
 		t.Errorf("the verdict: %+v", v)
 	}
-	notes, _ := os.ReadDir(filepath.Join(p.Data, "missing"))
+	notes, _ := os.ReadDir(filepath.Join(p.Data, "unchecked"))
 	if left := leftBehind(t, p, "*.pid", "*.lock", "*.md"); len(left) > 0 || len(notes) > 0 || errorsLogged(p) != "" {
 		t.Errorf("left behind: %v, notes %d, errors.log %q", left, len(notes), errorsLogged(p))
 	}

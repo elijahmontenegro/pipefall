@@ -214,6 +214,17 @@ compare the parts with the transcript, and the next session's upkeep tells the
 person, in a `systemMessage` the model never sees, of any that went in with
 parts missing.
 
+The two judge alike (`missing.Went`), and the texts come first: where they are the
+transcript's pieces, one after another, it went in whole and in order. The parts'
+numbers only say what is wrong with one that isn't. A session that was compacted twice
+was given much of the same text twice, as other parts each time, so a text's number is
+the one noted nearest to when it went in (`printed.Book.Find`).
+
+Each version leaves what it put in to be checked by itself or a later one
+(`missing.mine`). The plugin brings a program of its own, which Claude Code runs at a
+session's start beside the installed one, and which is only updated with the plugin. So
+it can be months older, and would judge by rules that no longer hold.
+
 ## What a handover and a restore hold
 
 A session, or an agent with no charge, goes on from its own log alone. An agent of

@@ -282,7 +282,9 @@ What a subagent gets back goes to that subagent alone. The session that started 
 never sees it.
 
 If one of the parts fails, only its piece is missing. The rest go in, in order, and
-you're told when your next session starts.
+you're told when your next session starts. That message is about the session or agent it
+names, not the one you've just started. It says when it happened and what's missing, and
+where the whole transcript is.
 
 Pipefall also saves the whole record next to every transcript. Both stay in
 `~/.claude/pipefall/state/` for 30 days, then pipefall deletes them.

@@ -122,24 +122,30 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 	if skillsErr != nil {
 		why = append(why, "it couldn't be written: "+skillsErr.Error())
 	}
-	if (len(why) == 0 && !missing.Pending()) || in.Session == "" {
-		return 0
-	}
-	if mine, err := standing.Claim("upkeep-"+in.Session, 30*time.Second); err != nil || !mine {
-		return 0
+	// Two may run at this start, the plugin's program and the installed one, and one of
+	// them says each thing. The checks have a claim of their own: a program too old for a
+	// note leaves it to the other, whatever else it says.
+	takes := func(what string) bool {
+		if in.Session == "" {
+			return false
+		}
+		mine, err := standing.Claim(what+"-"+in.Session, 30*time.Second)
+		return err == nil && mine
 	}
 	var said []string
-	found, joinChanged := missing.Check(time.Now())
-	var tell []string
-	for _, line := range []string{missing.Line(found), joinChanged} {
-		if line != "" {
-			tell = append(tell, line)
+	if missing.Pending() && takes("checks") {
+		found, joinChanged := missing.Check(time.Now())
+		var tell []string
+		for _, line := range []string{missing.Line(found), joinChanged} {
+			if line != "" {
+				tell = append(tell, line)
+			}
+		}
+		if len(tell) > 0 {
+			said = append(said, `"systemMessage": `+text.QuoteJSON(strings.Join(tell, " ")))
 		}
 	}
-	if len(tell) > 0 {
-		said = append(said, `"systemMessage": `+text.QuoteJSON(strings.Join(tell, " ")))
-	}
-	if len(why) > 0 {
+	if len(why) > 0 && takes("upkeep") {
 		line := fmt.Sprintf("[pipefall: its skill isn't available here (%s); the same text is at %s. "+
 			"Read it before starting or checking an agent of a charge.]",
 			strings.Join(why, "; "), filepath.Join(own.SkillText(), "SKILL.md"))

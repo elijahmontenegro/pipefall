@@ -373,13 +373,12 @@ func insertion(raw []byte, kind string) (logs.Insertion, bool) {
 }
 
 // report says how what pipefall put into the conversation id (what: a handover or
-// a restore) compares with the transcript it made: the parts in order, by the
-// hooks that printed them, none missing, and joined, equal byte for byte to which
-// transcript; then how what the model was sent compares with it (modelSaw). A
-// part that went missing (its process crashed or was killed, or it could not say
-// its piece) leaves a gap in the transcript's parts, which this names. Where one
-// line went in in place of the transcript, it says that. With show, only what the
-// model was sent is said.
+// a restore) compares with the transcript it made: the parts in order, none missing,
+// and joined, equal byte for byte to which transcript; then how what the model was sent
+// compares with it (modelSaw). A part that went missing (its process crashed or was
+// killed, or it could not say its piece) leaves a gap in the transcript's parts, which
+// this names. Where one line went in in place of the transcript, it says that. With
+// show, only what the model was sent is said.
 func (c checker) report(what string, in logs.Insertion, id, log string) {
 	stdout := c.stdout
 	if in.Late || in.Failed {
@@ -412,11 +411,11 @@ match:
 			content := string(data)
 			cut := parts.CutWith(content, j)
 			if content == parts.JoinWith(in.Items, j) {
-				matched, path, total, joiner = filepath.Base(candidate), candidate, len(cut), j
+				matched, path, total, joiner, inOrder = filepath.Base(candidate), candidate, len(cut), j, true
 				break match
 			}
 			// The parts that did go in, at their places among the transcript's.
-			if gaps, ok := missing.Gaps(in, cut); ok {
+			if gaps, _, ok := missing.Went(in, cut); ok {
 				how := " (some of its parts)"
 				if len(gaps) == 0 {
 					how = " (its parts, out of order)"

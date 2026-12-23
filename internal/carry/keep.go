@@ -35,7 +35,7 @@ var names = regexp.MustCompile(`^(?:` + strings.Join([]string{
 
 // others are the folders of the state folder that are no project's: what is in
 // them has a lifetime of its own.
-var others = []string{"claims", "missing", "printed", "trial", "update"}
+var others = []string{"claims", "missing", "printed", "trial", "unchecked", "update"}
 
 // Prune takes away, in every project's place in the state folder at root, the
 // files pipefall made that no one has written to for Keep: only regular files, by

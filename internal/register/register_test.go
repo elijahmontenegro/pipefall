@@ -3,6 +3,7 @@ package register
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -407,11 +408,47 @@ func TestTheNextStartTellsOfAPartMissing(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &said); err != nil {
 		t.Fatalf("upkeep printed %q: %v", out, err)
 	}
-	if said["systemMessage"] != "pipefall: the handover to agent new went in with part 2 missing (`pipefall check new`)." || said["hookSpecificOutput"] != nil {
+	if message := fmt.Sprint(said["systemMessage"]); !strings.HasPrefix(message, "pipefall: a transcript didn't go in as it should. When agent new (builder) started at ") ||
+		!strings.HasSuffix(message, ", part 2 of its transcript didn't go in (the whole transcript is at "+transcript+").") || said["hookSpecificOutput"] != nil {
 		t.Errorf("upkeep said %q", out)
 	}
 	if again := upkeep(t, "s10"); again != "" {
 		t.Errorf("told twice: %q", again)
+	}
+}
+
+// TestAnOlderPluginLeavesTheChecksToTheInstalledVersion: at a session's start Claude Code
+// runs the plugin's program and the installed one, in any order. The plugin's can be from
+// months ago. It tells nothing of what a newer version put in, and doesn't keep that one
+// from telling it, whatever it says of its own.
+func TestAnOlderPluginLeavesTheChecksToTheInstalledVersion(t *testing.T) {
+	w := setup(t)
+	if _, err := Install(binary(t, t.TempDir(), "0.8.0"), "0.8.0", ByPlugin, false); err != nil {
+		t.Fatal(err)
+	}
+	asInstalled("0.8.0")
+	folder := filepath.Join(w.home, "projects", "a-project")
+	transcript := filepath.Join(t.TempDir(), "a-transcript.md")
+	text := strings.Repeat("a", parts.Cap-1) + "\n" + strings.Repeat("b", parts.Cap-1)
+	os.WriteFile(transcript, []byte(text), 0o644)
+	if err := missing.Note(missing.Noted{Kind: logs.HandoverKind, Name: "new", Key: "new", Folder: folder, Transcript: transcript}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.WriteLog(t, filepath.Join(folder, "s1", "subagents", "agent-new.jsonl"),
+		fixture.Hooked("SubagentStart", "builder", []string{fixture.HandoverCommand(1, 40)}, parts.Cut(text)[:1])...)
+
+	plugin := binary(t, filepath.Dir(w.plugin), "0.7.1")
+	own.Self, release.Version = func() string { return plugin }, "0.7.1"
+	if out := upkeep(t, "s9"); out != "" {
+		t.Errorf("the older plugin's program said %q", out)
+	}
+	// One that has something else to say, or up to 0.7.0 any note to check, has claimed that.
+	if mine, err := standing.Claim("upkeep-s9", time.Minute); !mine || err != nil {
+		t.Fatalf("the claim: %v, %v", mine, err)
+	}
+	asInstalled("0.8.0")
+	if out := upkeep(t, "s9"); !strings.Contains(out, "part 2 of its transcript didn't go in") {
+		t.Errorf("the installed program said %q", out)
 	}
 }
 

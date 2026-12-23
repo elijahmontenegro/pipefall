@@ -83,7 +83,7 @@ func TestThePreviousAgentGoesInWholeInOrder(t *testing.T) {
 	p.Setenv()
 	var book printed.Book
 	for part, text := range texts {
-		if found, ok := book.Find([]string{"new"}, "SubagentStart", text); !ok || found.Part != part || found.Kind != logs.HandoverKind || found.Parts != parts.Count {
+		if found, ok := book.Find([]string{"new"}, "SubagentStart", text, time.Time{}); !ok || found.Part != part || found.Kind != logs.HandoverKind || found.Parts != parts.Count {
 			t.Errorf("part %d: pipefall's record has %+v, %v", part, found, ok)
 		}
 	}

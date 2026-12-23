@@ -160,7 +160,7 @@ func TestPrepareThenEveryPartInOrder(t *testing.T) {
 	p.Setenv()
 	var book printed.Book
 	for part, text := range texts {
-		if found, ok := book.Find([]string{sessionID}, "SessionStart", text); !ok || found.Part != part || found.Kind != logs.RestoreKind || found.Parts < len(pieces) {
+		if found, ok := book.Find([]string{sessionID}, "SessionStart", text, time.Time{}); !ok || found.Part != part || found.Kind != logs.RestoreKind || found.Parts < len(pieces) {
 			t.Errorf("part %d: pipefall's record has %+v, %v", part, found, ok)
 		}
 	}

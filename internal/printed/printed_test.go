@@ -15,7 +15,7 @@ func TestWhatIsNotedIsFoundForItsNameAndEvent(t *testing.T) {
 		}
 	}
 	var b Book
-	if p, ok := b.Find([]string{"", "s1", "a1"}, "SubagentStart", "two"); !ok || p.Part != 2 || p.Kind != "handover" || p.Hash != Hash("two") {
+	if p, ok := b.Find([]string{"", "s1", "a1"}, "SubagentStart", "two", time.Time{}); !ok || p.Part != 2 || p.Kind != "handover" || p.Hash != Hash("two") {
 		t.Errorf("found %+v, %v", p, ok)
 	}
 	for name, ask := range map[string]struct {
@@ -27,7 +27,7 @@ func TestWhatIsNotedIsFoundForItsNameAndEvent(t *testing.T) {
 		"another text":  {[]string{"a1"}, "SubagentStart", "three"},
 		"no name":       {nil, "SubagentStart", "one"},
 	} {
-		if p, ok := b.Find(ask.names, ask.event, ask.text); ok {
+		if p, ok := b.Find(ask.names, ask.event, ask.text, time.Time{}); ok {
 			t.Errorf("%s: found %+v", name, p)
 		}
 	}
@@ -40,8 +40,25 @@ func TestTheNewestNoteOfATextIsFound(t *testing.T) {
 	Note("s1", Print{Kind: "restore", Event: "SessionStart", Part: 3, Parts: 40, At: time.Now().Add(-time.Hour)}, "same")
 	Note("s1", Print{Kind: "restore", Event: "SessionStart", Part: 1, Parts: 40}, "same")
 	var b Book
-	if p, ok := b.Find([]string{"s1"}, "SessionStart", "same"); !ok || p.Part != 1 {
+	if p, ok := b.Find([]string{"s1"}, "SessionStart", "same", time.Time{}); !ok || p.Part != 1 {
 		t.Errorf("found %+v, %v", p, ok)
+	}
+}
+
+// TestATextThatWentInTwiceIsFoundByWhen: a session restored twice was given the same text
+// as part 3 and then as part 1. Each time it's the part it was then, seconds before the
+// log says it went in.
+func TestATextThatWentInTwiceIsFoundByWhen(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	first := time.Now().Add(-time.Hour)
+	for part, at := range map[int]time.Time{3: first, 1: first.Add(20 * time.Minute)} {
+		Note("s1", Print{Kind: "restore", Event: "SessionStart", Part: part, Parts: 40, At: at}, "same")
+	}
+	var b Book
+	for part, in := range map[int]time.Time{3: first.Add(8 * time.Second), 1: first.Add(20*time.Minute + 8*time.Second)} {
+		if p, ok := b.Find([]string{"s1"}, "SessionStart", "same", in); !ok || p.Part != part {
+			t.Errorf("for the restore of part %d: found %+v, %v", part, p, ok)
+		}
 	}
 }
 
@@ -57,7 +74,7 @@ func TestANameThatCouldReachOutsideIsNotUsed(t *testing.T) {
 		t.Errorf("written: %v", entries)
 	}
 	var b Book
-	if _, ok := b.Find([]string{"../a1"}, "SubagentStart", "x"); ok {
+	if _, ok := b.Find([]string{"../a1"}, "SubagentStart", "x", time.Time{}); ok {
 		t.Error("found through a path")
 	}
 }

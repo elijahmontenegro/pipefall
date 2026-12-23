@@ -6,7 +6,8 @@
 // record of each (Check): the parts that went in, by the hooks that printed
 // them, against the transcript they were cut from. Any with parts missing, or
 // out of order, it tells the person in one line (Line). `pipefall check`
-// shows the same.
+// judges the same way (Went). What a version put in, only that version or a newer one
+// checks (mine).
 package missing
 
 import (
@@ -19,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/release"
 	"github.com/elijahmontenegro/pipefall/internal/sent"
 )
 
@@ -58,16 +61,62 @@ type Noted struct {
 	Transcript string    `json:"transcript"`
 	Joiner     *string   `json:"joiner,omitempty"`
 	Made       time.Time `json:"made"`
+	// By is the version of pipefall that left the note. Up to 0.7.0 none said.
+	By string `json:"by,omitempty"`
+}
+
+// log is the log that records the insertion, as far as it is there yet.
+func (n Noted) log() string {
+	if n.Kind == logs.HandoverKind && !claude.Exists(n.Log) {
+		return claude.AgentLog(n.Folder, n.Name)
+	}
+	return n.Log
 }
 
 // Folder is where the notes are kept.
-func Folder() string { return filepath.Join(own.State(), "missing") }
+func Folder() string { return filepath.Join(own.State(), "unchecked") }
 
-// Pending reports whether any note waits to be checked.
-func Pending() bool {
-	entries, _ := os.ReadDir(Folder())
-	return len(entries) > 0
+// before is where they were up to 0.7.0. Every version until then checks whatever it
+// finds there, by what it knows itself.
+func before() string { return filepath.Join(own.State(), "missing") }
+
+// file is a note where it lies.
+type file struct {
+	path string
+	Noted
 }
+
+// mine are the notes this program checks: those of its own version, and of those before
+// it. The plugin brings a program of its own, which Claude Code runs at a session's start
+// beside the installed one, and which is only updated with the plugin. So one from
+// months ago may be asked too, and it would judge by rules that no longer hold. It leaves
+// a newer version's notes alone, and that one finds them.
+func mine() []file {
+	var list []file
+	for _, folder := range []string{before(), Folder()} {
+		entries, _ := os.ReadDir(folder)
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			f := file{path: filepath.Join(folder, entry.Name())}
+			data, err := os.ReadFile(f.path)
+			if err != nil || json.Unmarshal(data, &f.Noted) != nil {
+				f.Noted = Noted{} // still being written, or damaged: Check tells by its age
+				if info, err := entry.Info(); err == nil {
+					f.Made = info.ModTime()
+				}
+			}
+			if !release.Newer(f.By, release.Version) {
+				list = append(list, f)
+			}
+		}
+	}
+	return list
+}
+
+// Pending reports whether any note waits for this program to check it.
+func Pending() bool { return len(mine()) > 0 }
 
 // Note leaves a note of a handover or a restore, once however many of its
 // parts make it: the first to write it does.
@@ -75,6 +124,7 @@ func Note(n Noted) error {
 	if n.Made.IsZero() {
 		n.Made = time.Now().UTC()
 	}
+	n.By = release.Version
 	if err := os.MkdirAll(Folder(), 0o755); err != nil {
 		return err
 	}
@@ -115,23 +165,20 @@ type Found struct {
 // the join seen, for the parts to come (sent.Learn), and gives the line that
 // says so.
 func Check(now time.Time) ([]Found, string) {
-	entries, _ := os.ReadDir(Folder())
 	var found []Found
 	changed := ""
-	for _, entry := range entries {
-		path := filepath.Join(Folder(), entry.Name())
-		if !strings.HasSuffix(entry.Name(), ".json") {
+	for _, n := range mine() {
+		age := now.Sub(n.Made)
+		if age > Drop || n.Name == "" && age > Settle {
+			os.Remove(n.path)
 			continue
 		}
-		var n Noted
-		data, err := os.ReadFile(path)
-		if err != nil || json.Unmarshal(data, &n) != nil || now.Sub(n.Made) > Drop {
-			os.Remove(path)
+		if n.Name == "" {
 			continue
 		}
 		f, done, joiner := n.check(now)
 		if done {
-			os.Remove(path)
+			os.Remove(n.path)
 		}
 		if f != nil {
 			found = append(found, *f)
@@ -140,7 +187,7 @@ func Check(now time.Time) ([]Found, string) {
 			continue
 		}
 		before := sent.Joiner()
-		if learned, err := sent.Learn(joiner, n.Log); err == nil && learned {
+		if learned, err := sent.Learn(joiner, n.log()); err == nil && learned {
 			changed = sent.Changed(before, joiner)
 		}
 	}
@@ -150,10 +197,7 @@ func Check(now time.Time) ([]Found, string) {
 // check is what went in for one note, whether the note is done with, and the
 // join a request record showed, or a NUL where none did.
 func (n Noted) check(now time.Time) (*Found, bool, string) {
-	log := n.Log
-	if n.Kind == logs.HandoverKind && !claude.Exists(log) {
-		log = claude.AgentLog(n.Folder, n.Name)
-	}
+	log := n.log()
 	data, err := os.ReadFile(n.Transcript)
 	if err != nil {
 		return nil, true, none // nothing left to check against
@@ -179,8 +223,7 @@ func (n Noted) check(now time.Time) (*Found, bool, string) {
 				differs = at
 			}
 		}
-		missing, placed := Gaps(in, pieces)
-		inOrder := InOrder(in)
+		missing, inOrder, placed := Went(in, pieces)
 		if placed && len(missing) == 0 && inOrder && differs < 0 {
 			return nil, true, seen
 		}
@@ -238,8 +281,20 @@ func inserted(log string, offset int64, kind string) (logs.Insertion, bool, bool
 	return logs.Insertion{}, false, went
 }
 
-// InOrder reports whether the parts went in in order, by the numbers their
-// hooks' commands give them.
+// Went says how the texts that went in compare with the pieces a transcript was cut
+// into: which are missing, by number; whether the rest are in order; and whether they are
+// that transcript's at all. The texts come first: where they are its pieces, one after
+// another, it went in whole and in order, whatever numbers are read for them.
+func Went(in logs.Insertion, pieces []string) (missing []int, inOrder, placed bool) {
+	if slices.Equal(in.Items, pieces) {
+		return nil, true, true
+	}
+	missing, placed = Gaps(in, pieces)
+	return missing, InOrder(in), placed
+}
+
+// InOrder reports whether the parts went in in order, by the numbers pipefall's record
+// of what it printed, or else their hooks' commands, give them.
 func InOrder(in logs.Insertion) bool {
 	for i, part := range in.Parts {
 		if part < 1 || (i > 0 && part <= in.Parts[i-1]) {
@@ -272,33 +327,53 @@ func Gaps(in logs.Insertion, pieces []string) (missing []int, placed bool) {
 	return missing, true
 }
 
-// Line is what the person is told of what Check found, in one line, or "".
+// Line is what the person is told of what Check found, in one line, or "". It comes at
+// the start of a session that has nothing to do with it. So it says of each for whom,
+// where and when it went wrong, and how, and where the transcript is, for whoever went on
+// without a part of it.
 func Line(found []Found) string {
 	if len(found) == 0 {
 		return ""
 	}
-	var said []string
-	for _, f := range found {
-		what := "the handover to agent " + f.Name
-		if f.Kind == logs.RestoreKind {
-			what = "the restore of session " + f.Name
-			if claude.IsAgent(f.Log) {
-				what = "the restore of agent " + f.Name
-			}
-		}
-		switch {
-		case len(f.Missing) > 0 && len(f.Missing) == f.Total:
-			what += fmt.Sprintf(" went in with none of its %d parts", f.Total)
-		case len(f.Missing) > 0:
-			what += " went in with " + numbers(f.Missing) + " missing"
-		case !f.InOrder:
-			what += " went in out of order"
-		default:
-			what += " went in, but not as its transcript is"
-		}
-		said = append(said, what+" (`pipefall check "+f.Name+"`)")
+	said := "pipefall: a transcript didn't go in as it should."
+	if len(found) > 1 {
+		said = fmt.Sprintf("pipefall: %d transcripts didn't go in as they should.", len(found))
 	}
-	return "pipefall: " + strings.Join(said, "; ") + "."
+	for _, f := range found {
+		said += " " + f.String()
+	}
+	return said
+}
+
+// String is what happened, in one sentence.
+func (f Found) String() string {
+	log := f.log()
+	who, what, of := "session ", "was compacted", []string{}
+	if f.Kind == logs.HandoverKind {
+		what = "started"
+	}
+	if f.Kind == logs.HandoverKind || claude.IsAgent(log) {
+		who = "agent "
+		of = append(of, claude.AgentType(log))
+	}
+	if project := claude.ProjectOf(claude.ProjectFolder(log), log); project != "" {
+		of = append(of, filepath.Base(project))
+	}
+	who += f.Name
+	if of = slices.DeleteFunc(of, func(s string) bool { return s == "" }); len(of) > 0 {
+		who += " (" + strings.Join(of, ", ") + ")"
+	}
+	wrong := "what went in isn't exactly its transcript"
+	switch {
+	case len(f.Missing) > 0 && len(f.Missing) == f.Total:
+		wrong = "none of its transcript went in"
+	case len(f.Missing) > 0:
+		wrong = numbers(f.Missing) + " of its transcript didn't go in"
+	case !f.InOrder:
+		wrong = "the parts of its transcript went in out of order"
+	}
+	return fmt.Sprintf("When %s %s at %s, %s (the whole transcript is at %s).",
+		who, what, f.Made.Local().Format("15:04 on 2 January"), wrong, f.Transcript)
 }
 
 // numbers names parts: "part 3", "parts 3 and 7", "parts 3, 7 and 9".

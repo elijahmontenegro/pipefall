@@ -107,9 +107,12 @@ type Book struct {
 }
 
 // Find is what pipefall noted of text, printed for event into the agent or
-// session one of names names, and whether it noted it. Where the same text
-// went in more than once, the newest note is given.
-func (b *Book) Find(names []string, event, text string) (Print, bool) {
+// session one of names names, and whether it noted it. One that was restored more
+// than once was given much of the same text each time, and what was one part then is
+// another now. So the note given is the one made nearest to when the text went in: a
+// part notes what it printed seconds before Claude Code records it. With no time, it
+// is the newest.
+func (b *Book) Find(names []string, event, text string, when time.Time) (Print, bool) {
 	if b.byName == nil {
 		b.byName = map[string]map[string][]Print{}
 	}
@@ -131,12 +134,20 @@ func (b *Book) Find(names []string, event, text string) (Print, bool) {
 			hash = Hash(text)
 		}
 		for _, p := range prints[hash] {
-			if p.Event == event && (!ok || p.At.After(found.At)) {
+			if p.Event == event && (!ok || nearer(p.At, found.At, when)) {
 				found, ok = p, true
 			}
 		}
 	}
 	return found, ok
+}
+
+// nearer reports whether a is nearer than b to when, or, with no when, later.
+func nearer(a, b, when time.Time) bool {
+	if when.IsZero() {
+		return a.After(b)
+	}
+	return a.Sub(when).Abs() < b.Sub(when).Abs()
 }
 
 // load reads name's record, by hash, passing over any line it can't read.

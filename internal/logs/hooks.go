@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/ordered"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
@@ -261,6 +262,7 @@ func (h *Hooks) added(d, a ordered.Value) (Insertion, bool) {
 	// and the kind pipefall puts in at this event.
 	names := []string{d.Get("agentId").Str(), d.Get("sessionId").Str(), d.Get("session_id").Str()}
 	ours := map[string]string{"SubagentStart": HandoverKind, "SessionStart": RestoreKind}[in.Hook]
+	when, _ := time.Parse(time.RFC3339, d.Get("timestamp").Str())
 	used := make([]bool, len(mine))
 	waiting := 0    // other hooks' texts since one of pipefall's
 	opened := false // the insertion was known by its opening: the items after continue it
@@ -279,7 +281,7 @@ func (h *Hooks) added(d, a ordered.Value) (Insertion, bool) {
 				break
 			}
 		}
-		if p, ok := h.book.Find(names, in.Hook, item); ok && (p.Kind == HandoverKind || p.Kind == RestoreKind) {
+		if p, ok := h.book.Find(names, in.Hook, item, when); ok && (p.Kind == HandoverKind || p.Kind == RestoreKind) {
 			kind, part = p.Kind, p.Part
 		}
 		// A handover made before pipefall dropped labels is known by its

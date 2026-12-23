@@ -1,9 +1,11 @@
 package missing
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/printed"
+	"github.com/elijahmontenegro/pipefall/internal/release"
 	"github.com/elijahmontenegro/pipefall/internal/sent"
 )
 
@@ -60,6 +63,14 @@ func noteHandover(t *testing.T, p *fixture.Project, id, transcript string, ago t
 	}
 }
 
+// sentence is what the person is told of one transcript: for whom, what it was given at,
+// how it went wrong, and the transcript.
+func sentence(who, what string, made time.Time, wrong, transcript string) string {
+	return fmt.Sprintf("When %s %s at %s, %s (the whole transcript is at %s).", who, what, made.Local().Format("15:04 on 2 January"), wrong, transcript)
+}
+
+const one = "pipefall: a transcript didn't go in as it should. "
+
 func TestAWholeHandoverIsToldNothing(t *testing.T) {
 	p, path, pieces := made(t, 4)
 	noteHandover(t, p, "whole", path, 0)
@@ -75,16 +86,13 @@ func TestAPartMissingOrOutOfOrderIsTold(t *testing.T) {
 	p.Agent("gap", "builder", true, nil, 0, handed(pieces, 1, 2, 4, 5)...)
 	noteHandover(t, p, "swapped", path, 0)
 	p.Agent("swapped", "builder", true, nil, 0, handed(pieces, 1, 3, 2, 4, 5)...)
-	found := checked(time.Now())
-	line := Line(found)
-	for _, want := range []string{"pipefall: ", "the handover to agent gap went in with part 3 missing (`pipefall check gap`)",
-		"the handover to agent swapped went in out of order (`pipefall check swapped`)"} {
-		if !strings.Contains(line, want) {
-			t.Errorf("no %q in %q", want, line)
-		}
-	}
-	if strings.Count(line, "\n") > 0 || Pending() {
-		t.Errorf("more than one line, or a note left: %q", line)
+	now := time.Now()
+	line := Line(checked(now))
+	want := "pipefall: 2 transcripts didn't go in as they should. " +
+		sentence("agent gap (builder)", "started", now, "part 3 of its transcript didn't go in", path) + " " +
+		sentence("agent swapped (builder)", "started", now, "the parts of its transcript went in out of order", path)
+	if line != want || strings.Contains(line, "\n") || Pending() {
+		t.Errorf("told %q, not %q; a note left: %v", line, want, Pending())
 	}
 }
 
@@ -102,7 +110,7 @@ func TestANoteWaitsForTheRecord(t *testing.T) {
 		t.Fatalf("a young note: %+v, kept %v", found, Pending())
 	}
 	found := checked(time.Now().Add(Settle))
-	if line := Line(found); line != "pipefall: the handover to agent soon went in with none of its 3 parts (`pipefall check soon`)." {
+	if line := Line(found); line != one+sentence("agent soon (builder)", "started", time.Now().Add(-time.Minute), "none of its transcript went in", path) {
 		t.Errorf("%q", line)
 	}
 	noteHandover(t, p, "old", path, Drop+time.Hour)
@@ -117,7 +125,7 @@ func TestARestoresMissingPartsAreTold(t *testing.T) {
 	p, path, pieces := made(t, 5)
 	for name, log := range map[string]string{"0a1b2c3d": filepath.Join(p.Folder, "0a1b2c3d-0000-4000-8000-000000000009.jsonl"),
 		"a1": filepath.Join(p.Session, "subagents", "workflows", "wf_one", "agent-a1.jsonl")} {
-		before := []map[string]any{{"type": "user", "message": map[string]any{"role": "user", "content": "a question"}}}
+		before := []map[string]any{{"type": "user", "cwd": p.Real, "message": map[string]any{"role": "user", "content": "a question"}}}
 		fixture.WriteLog(t, log, before...)
 		info, _ := os.Stat(log)
 		if err := Note(Noted{Kind: logs.RestoreKind, Name: name, Key: name + "-1", Log: log, Offset: info.Size(), Transcript: path}); err != nil {
@@ -129,11 +137,12 @@ func TestARestoresMissingPartsAreTold(t *testing.T) {
 			texts = append(texts, pieces[n-1])
 		}
 		fixture.WriteLog(t, log, append(before, fixture.Hooked("SessionStart", "compact", commands, texts)...)...)
-		what := "session"
+		who := "session " + name + " (the project)"
 		if name == "a1" {
-			what = "agent"
+			os.WriteFile(strings.TrimSuffix(log, ".jsonl")+".meta.json", []byte(`{"agentType": "builder"}`), 0o644)
+			who = "agent a1 (builder, the project)"
 		}
-		want := fmt.Sprintf("pipefall: the restore of %s %s went in with parts 2 and 5 missing (`pipefall check %s`).", what, name, name)
+		want := one + sentence(who, "was compacted", time.Now(), "parts 2 and 5 of its transcript didn't go in", path)
 		if line := Line(checked(time.Now())); line != want {
 			t.Errorf("%q, not %q", line, want)
 		}
@@ -172,6 +181,129 @@ func TestALabelledInsertionIsToldNothing(t *testing.T) {
 	fixture.WriteLog(t, log, append(append(before, restored...), before...)...)
 	if found := checked(time.Now().Add(Settle)); len(found) != 0 || Pending() {
 		t.Errorf("told %q, a note left: %v", Line(found), Pending())
+	}
+}
+
+// restores writes a session's log with a restore for each of given, an hour apart, the
+// last one now, as an interactive session records them ("command hook N"), and notes each.
+// Of a restore's pieces, those in lost never went in.
+func restores(t *testing.T, p *fixture.Project, session string, lost []int, given ...[]string) (transcripts []string, at []time.Time) {
+	t.Helper()
+	log := filepath.Join(p.Folder, session+".jsonl")
+	records := []map[string]any{{"type": "user", "message": map[string]any{"role": "user", "content": "a question"}}}
+	for i, pieces := range given {
+		when := time.Now().Add(time.Duration(i+1-len(given)) * time.Hour)
+		transcript := filepath.Join(p.Data, fmt.Sprintf("%s-%d.md", session, i))
+		if err := os.WriteFile(transcript, []byte(strings.Join(pieces, "\n")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fixture.WriteLog(t, log, records...)
+		info, _ := os.Stat(log)
+		if err := Note(Noted{Kind: logs.RestoreKind, Name: session, Key: fmt.Sprint(session, "-", i), Log: log, Offset: info.Size(), Transcript: transcript, Made: when}); err != nil {
+			t.Fatal(err)
+		}
+		var texts []string
+		for k, piece := range pieces {
+			if i == 0 && slices.Contains(lost, k+1) {
+				continue
+			}
+			texts = append(texts, piece)
+			if err := printed.Note(session, printed.Print{Kind: logs.RestoreKind, Event: "SessionStart", Part: k + 1, Parts: parts.Count,
+				At: when.Add(time.Duration(k-len(pieces)) * 250 * time.Millisecond)}, piece); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, r := range fixture.Labelled(fixture.Restored(parts.Count, texts...), "", session) {
+			r["timestamp"] = when.UTC().Format(time.RFC3339Nano)
+			records = append(records, r)
+		}
+		transcripts, at = append(transcripts, transcript), append(at, when)
+	}
+	fixture.WriteLog(t, log, records...)
+	return transcripts, at
+}
+
+// TestASessionRestoredAgainBeforeTheCheck: a session that was compacted twice before
+// another started was given most of the first transcript again in the second, in pieces
+// that are other parts of it. Nothing is told where both are whole, and what is missing
+// from the first is told by its own numbers. (On 2026-12-22 two that were whole were told
+// to be out of order: their numbers were read from the restore after them.)
+func TestASessionRestoredAgainBeforeTheCheck(t *testing.T) {
+	p, _, first := made(t, 5)
+	second := []string{first[0], first[3], first[4], "the work since then"}
+	restores(t, p, "whole", nil, first, second)
+	if found := checked(time.Now()); len(found) != 0 || Pending() {
+		t.Errorf("both whole: told %q, a note left: %v", Line(found), Pending())
+	}
+	transcripts, at := restores(t, p, "gap", []int{2}, first, second)
+	want := one + sentence("session gap", "was compacted", at[0], "part 2 of its transcript didn't go in", transcripts[0])
+	if line := Line(checked(time.Now())); line != want {
+		t.Errorf("told %q, not %q", line, want)
+	}
+}
+
+// TestTwoPartsWithTheSameTextAreInOrder: pipefall's record can't tell two such parts from
+// each other, and the transcript can.
+func TestTwoPartsWithTheSameTextAreInOrder(t *testing.T) {
+	p, _, pieces := made(t, 4)
+	restores(t, p, "twins", nil, []string{pieces[0], pieces[1], pieces[1], pieces[3]})
+	if found := checked(time.Now()); len(found) != 0 || Pending() {
+		t.Errorf("told %q, a note left: %v", Line(found), Pending())
+	}
+}
+
+// TestANewerVersionsNoteIsLeftToIt: an older program, as the plugin's can be, checks
+// nothing a newer one put in, and leaves the note for that version or one after it.
+func TestANewerVersionsNoteIsLeftToIt(t *testing.T) {
+	p, path, pieces := made(t, 3)
+	was := release.Version
+	t.Cleanup(func() { release.Version = was })
+	for _, checks := range []string{"0.8.0", "0.8.1"} {
+		release.Version = "0.8.0"
+		noteHandover(t, p, "newer", path, 0)
+		p.Agent("newer", "builder", true, nil, 0, handed(pieces, 1, 3)...)
+		for _, older := range []string{"0.7.1", "dev"} {
+			release.Version = older
+			if found := checked(time.Now()); len(found) != 0 || Pending() {
+				t.Errorf("%s judged what 0.8.0 put in: %q, waiting for it: %v", older, Line(found), Pending())
+			}
+		}
+		release.Version = checks
+		if waits, found := Pending(), checked(time.Now()); !waits || len(found) != 1 || Pending() {
+			t.Errorf("%s: waiting %v, found %+v, a note left: %v", checks, waits, found, Pending())
+		}
+	}
+}
+
+// TestNotesOfVersionsUpTo070: they lie in another folder and name no version. This one
+// checks them too, and leaves none of its own there, where every one of those would judge
+// it.
+func TestNotesOfVersionsUpTo070(t *testing.T) {
+	p, path, pieces := made(t, 3)
+	data, _ := json.Marshal(map[string]any{"kind": logs.HandoverKind, "name": "earlier", "key": "earlier", "folder": p.Folder, "transcript": path, "made": time.Now()})
+	os.MkdirAll(before(), 0o755)
+	os.WriteFile(filepath.Join(before(), "handover-earlier.json"), data, 0o644)
+	p.Agent("earlier", "builder", true, nil, 0, handed(pieces, 1, 2)...)
+	if waits, found := Pending(), checked(time.Now()); !waits || len(found) != 1 || fmt.Sprint(found[0].Missing) != "[3]" {
+		t.Errorf("waiting %v, found %+v", waits, found)
+	}
+	noteHandover(t, p, "own", path, 0)
+	if entries, _ := os.ReadDir(before()); len(entries) != 0 {
+		t.Errorf("%d notes where versions up to 0.7.0 look", len(entries))
+	}
+}
+
+// TestANoteBeingWrittenWaits: a session's start can come upon a note that a part of
+// another is just writing. It stays; one still unreadable once it has settled goes.
+func TestANoteBeingWrittenWaits(t *testing.T) {
+	made(t, 1)
+	os.MkdirAll(Folder(), 0o755)
+	os.WriteFile(filepath.Join(Folder(), "restore-s-1.json"), nil, 0o644)
+	if found := checked(time.Now()); len(found) != 0 || !Pending() {
+		t.Errorf("found %+v, kept %v", found, Pending())
+	}
+	if found := checked(time.Now().Add(Settle + time.Minute)); len(found) != 0 || Pending() {
+		t.Errorf("once settled: found %+v, kept %v", found, Pending())
 	}
 }
 
@@ -224,7 +356,7 @@ func TestAJoinSeenOtherwiseIsToldAndLearned(t *testing.T) {
 	if len(found) != 1 || found[0].Differs != len(pieces[0]) {
 		t.Fatalf("found %+v", found)
 	}
-	if line := Line(found); line != "pipefall: the handover to agent joined went in, but not as its transcript is (`pipefall check joined`)." {
+	if line := Line(found); line != one+sentence("agent joined (builder)", "started", time.Now(), "what went in isn't exactly its transcript", path) {
 		t.Errorf("%q", line)
 	}
 	if changed != `pipefall: Claude Code now joins hooks' texts with "", not "\n"; the next handovers and restores are cut for it.` || sent.Joiner() != "" {
@@ -256,7 +388,7 @@ func TestAReminderTagIsToldNothing(t *testing.T) {
 		p.Agent(id, "builder", true, nil, 0, append(handed(pieces, 1, 2, 3), request)...)
 	}
 	found, changed := Check(time.Now())
-	if line := Line(found); line != "pipefall: the handover to agent changed went in, but not as its transcript is (`pipefall check changed`)." || changed != "" {
+	if line := Line(found); line != one+sentence("agent changed (builder)", "started", time.Now(), "what went in isn't exactly its transcript", path) || changed != "" {
 		t.Errorf("told %q and %q", line, changed)
 	}
 }

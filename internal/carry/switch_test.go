@@ -14,6 +14,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
+	"github.com/elijahmontenegro/pipefall/internal/release"
 )
 
 // Two versions work on one machine while the newer is on trial, and the older can
@@ -95,8 +96,9 @@ func TestAStartUnderWayAsTheVersionSwitches(t *testing.T) {
 }
 
 // TestNothingLeftIsUnderANameTheVersionBeforeReads: 0.5, taking over again, or
-// watching, finds nothing of this version's it could take for its own. What it does
-// read of this version's, the note of what went in, has every field it knows.
+// watching, finds nothing of this version's it could take for its own. The notes of what
+// went in don't lie where versions up to 0.7.0 look, which would judge them by their own
+// rules. They name the version that left them, and have every field a later one reads.
 func TestNothingLeftIsUnderANameTheVersionBeforeReads(t *testing.T) {
 	p := fixture.New(t, 500)
 	p.Set("PIPEFALL_TEST_WAIT", "2s")
@@ -117,7 +119,10 @@ func TestNothingLeftIsUnderANameTheVersionBeforeReads(t *testing.T) {
 	if len(left) < 10 {
 		t.Errorf("only %q were left", left)
 	}
-	notes := must(filepath.Glob(filepath.Join(p.Data, "missing", "*.json")))
+	if read := must(filepath.Glob(filepath.Join(p.Data, "missing", "*"))); len(read) != 0 {
+		t.Errorf("versions up to 0.7.0 would judge %q", read)
+	}
+	notes := must(filepath.Glob(filepath.Join(p.Data, "unchecked", "*.json")))
 	kinds := map[string]string{"handover": "new", "restore": sessionID}
 	if len(notes) != 2 {
 		t.Fatalf("notes: %q", notes)
@@ -130,7 +135,7 @@ func TestNothingLeftIsUnderANameTheVersionBeforeReads(t *testing.T) {
 		kind, _ := note["kind"].(string)
 		transcript, _ := note["transcript"].(string)
 		if note["name"] != kinds[kind] || kinds[kind] == "" || !strings.HasPrefix(filepath.Base(path), kind+"-") || !fileExists(transcript) ||
-			note["folder"] != p.Folder || note["joiner"] != "\n" || note["made"] == nil || note["log"] == nil || note["offset"] == nil {
+			note["folder"] != p.Folder || note["joiner"] != "\n" || note["made"] == nil || note["log"] == nil || note["offset"] == nil || note["by"] != release.Version {
 			t.Errorf("the note %s: %v", filepath.Base(path), note)
 		}
 	}

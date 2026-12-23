@@ -102,7 +102,8 @@ PowerShell, start each with `& `.
   says only the heading and that comparison. If one does not, say so and stop that
   agent before it works on a handover in doubt. A part that did not go in (its
   process crashed or was killed) is named here as missing, and the rest still go
-  in, in order; the next session's start tells the person too. Nothing in the
+  in, in order; the next session's start tells the person too, whichever session that
+  is, and names the agent or the session it is about. Nothing in the
   agent's context says so.
 - **If `check` says that one line went in in place of the transcript,** the agent
   started without its handover, and its own context says so. Either the transcript
