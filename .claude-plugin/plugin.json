@@ -1,0 +1,18 @@
+{
+  "name": "pipefall",
+  "version": "0.8.0",
+  "engines": {
+    "claude-code": ">=2.1.337"
+  },
+  "description": "Gives each new subagent its predecessors' transcript, and puts a session's or subagent's own record back after it compacts.",
+  "author": {
+    "name": "elijahmontenegro"
+  },
+  "license": "MIT",
+  "keywords": [
+    "subagents",
+    "continuity",
+    "handover",
+    "hooks"
+  ]
+}
