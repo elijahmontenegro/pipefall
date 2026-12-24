@@ -364,8 +364,9 @@ go run ./tools/compare handover -a HEAD -j 4
   how many agents, lines and parts the starts were handed; which finished agents each
   build leaves out of every later start; which starts had more work to hand on than
   fits the 40 parts, and whose work went entirely; which starts were handed the
-  unfinished task of an agent that was still running, or not what it had finished; and at how many starts both builds handed
-  on the same document. It names agents by the first eight characters of their ids,
+  unfinished task of an agent that was still running, or not what it had finished; and
+  at how many starts both builds handed on the same document. It names agents by the
+  first eight characters of their ids,
   and `-each` prints a line for every start.
 - Each difference is reported by kind (a block missing, extra, moved or reworded,
   spacing, an elision, the transcript's structure) and by position, never by what a
