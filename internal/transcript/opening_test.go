@@ -3,6 +3,7 @@ package transcript
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/made"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/render"
 )
 
@@ -93,6 +95,104 @@ func TestTheOpeningIsForItsReader(t *testing.T) {
 				t.Errorf("%s: the %s opens:\n%s", c.who, what, text[:min(len(text), 2000)])
 			}
 		}
+	}
+}
+
+// said is what a document says at its end of one agent at work.
+func said(id, told, then string) string {
+	return "**Another agent of your charge, `agent-" + id + "`, is at work right now, on this task:**\n\n" + told + "\n\n" +
+		"**That task is taken: don't continue it, redo it or undo it.** It isn't in this record, and what has\nbeen changed for it so far may already be in the files. " + then + "\n"
+}
+
+const (
+	forANewAgent = "Your own task is in the brief\nthat follows. If that only says to carry on, or gives you a task that is taken, there is none for\nyou yet: say so in your report, and stop."
+	forOneAtWork = "Go on with your own work."
+	carryItOn    = "If it only says to carry on, continue the step this record ends on."
+)
+
+// TestWhoGoesOnIsToldWhoElseIsAtWork: a new agent of a charge is given every task that
+// the charge has finished, those too of an agent that is on another now; and at the end,
+// in front of its brief, which task that is, in the words it was told, which is not in
+// the record. Its brief's "carry on" is not made to mean the step the record ends on, as
+// that one can be taken. With no one at work, nothing is said, and it is.
+func TestWhoGoesOnIsToldWhoElseIsAtWork(t *testing.T) {
+	o := newOrchard(t)
+	o.builder("s1", "first", clock(9, 0)).Asked("Plant the pears.").HandedBack("The pears are planted.")
+	busy := o.builder("s1", "busy", clock(10, 0)).Asked("Plant the plums.").Said("Digging for plums.").HandedBack("The plums are planted.").
+		Asked("Plant the figs.").HandedBack("The figs are planted.")
+	next := func(at time.Time) charge.Lineage { return charge.LineageOf(o.folder, "builder", "new", at) }
+	doc, _, _ := o.render(next(clock(10, 30)))
+	if _, note := parted(doc); note != "" || !strings.Contains(doc, carryItOn) || !strings.HasSuffix(doc, "The figs are planted.\n") {
+		t.Errorf("with no one at work:\n%s", doc)
+	}
+
+	busy.At(clock(11, 0)).Asked("Plant the nuts.\n\nIn two rows.").Said("Digging for nuts.").Asked("Make it three.").Said("Three rows, then.").At(clock(13, 0)).HandedBack("The nuts are planted.")
+	doc, whole, _ := o.render(next(clock(12, 0)))
+	const nuts = "\U0000276F Plant the nuts.\n\n  In two rows.\n\n\U0000276F Make it three."
+	record, note := parted(doc)
+	if holds(doc) != "first busy" || !strings.HasSuffix(record, "The figs are planted.") || strings.Count(doc, "The plums are planted.") != 1 || note != said("busy", nuts, forANewAgent) {
+		t.Errorf("while one is on its third task, it holds %q and ends:\n%s", holds(doc), doc[max(0, len(doc)-1500):])
+	}
+	for what, text := range map[string]string{"the document": doc, "the whole record": whole} {
+		if strings.Contains(text, "Digging for nuts.") || strings.Contains(text, "Three rows, then.") || strings.Contains(text, carryItOn) {
+			t.Errorf("%s holds what has no report yet, or has the reader carry it on", what)
+		}
+	}
+	if _, note := parted(whole); note != "" || strings.Contains(whole, "Plant the nuts.") {
+		t.Errorf("the whole record speaks of a moment:\n%s", note)
+	}
+
+	// Two at work; one of them has finished nothing yet.
+	o.builder("s2", "other", clock(11, 30)).Asked("Mend the fence.").Said("Measuring.").At(clock(14, 0)).HandedBack("The fence is mended.")
+	doc, _, _ = o.render(next(clock(12, 0)))
+	want := "**2 other agents of your charge are at work right now, each on a task of its own:**\n\n`agent-busy`:\n\n" + nuts + "\n\n`agent-other`:\n\n\U0000276F Mend the fence." +
+		"\n\n**Those tasks are taken: don't continue them, redo them or undo them.** They aren't in this record,\nand what has been changed for them so far may already be in the files. " + forANewAgent + "\n"
+	if _, note := parted(doc); holds(doc) != "first busy" || note != want {
+		t.Errorf("two at work: it holds %q and ends:\n%s", holds(doc), note)
+	}
+
+	// One that has compacted goes on with its own work, and is told of the other.
+	squeezed := o.builder("s1", "squeezed", clock(12, 30)).Asked("Water it all.").Said("Watering.").Compacted("1. Half watered.")
+	doc, _, _ = o.render(o.after(squeezed))
+	if _, note := parted(doc); holds(doc) != "first busy squeezed" || !strings.Contains(note, "`agent-busy`:\n\n"+nuts) || !strings.HasSuffix(note, " "+forOneAtWork+"\n") {
+		t.Errorf("one that compacted: it holds %q and ends:\n%s", holds(doc), note)
+	}
+	// Who names an agent reads of what is over.
+	if doc, _, _ = o.render(charge.Lineage{}, squeezed.Path); strings.Contains(doc, "at work right now") {
+		t.Errorf("a person is told who is at work:\n%s", doc)
+	}
+}
+
+// TestAChargeWithNothingFinishedYet: a second agent that starts while the first is on its
+// first task has no record to go on from, and is told of the first all the same.
+func TestAChargeWithNothingFinishedYet(t *testing.T) {
+	o := newOrchard(t)
+	o.builder("s1", "first", clock(9, 0)).Asked("Plant the pears.").Said("Digging.").At(clock(11, 0)).HandedBack("The pears are planted.")
+	lineage := charge.LineageOf(o.folder, "builder", "second", clock(10, 0))
+	if len(lineage.Ended) != 0 || len(lineage.Running) != 1 {
+		t.Fatalf("%+v", lineage)
+	}
+	out := filepath.Join(t.TempDir(), "doc.md")
+	w, err := Render(lineage, "--parts", "40", "-o", out)
+	if err != nil || w.Document != out {
+		t.Fatalf("%+v, %v", w, err)
+	}
+	data, _ := os.ReadFile(out)
+	if want := logs.PreambleHeads[0] + "\n\n" + said("first", "\U0000276F Plant the pears.", forANewAgent); string(data) != want {
+		t.Errorf("it is given:\n%s\nnot:\n%s", data, want)
+	}
+}
+
+// TestWhatIsSaidOfOthersIsCountedInTheParts: a document kept within so many parts leaves
+// out more of the oldest work to hold it, and never cuts it.
+func TestWhatIsSaidOfOthersIsCountedInTheParts(t *testing.T) {
+	o := newOrchard(t)
+	o.builder("s1", "long", clock(9, 0)).Turns(900, "pears, one row after another, as many as there are").HandedBack("The pears are planted.")
+	o.builder("s1", "busy", clock(10, 0)).Asked("Plant the plums.\n\n" + strings.Repeat("A long word on how to plant plums, and why.\n", 900)).Said("Digging.").At(clock(13, 0)).HandedBack("Done.")
+	doc, _, _ := o.render(charge.LineageOf(o.folder, "builder", "new", clock(12, 0)), "--parts", "9")
+	_, note := parted(doc)
+	if n := len(parts.Cut(doc)); n > 9 || !strings.Contains(doc, "**Left out for length.**") || strings.Count(note, "how to plant plums, and why.") != 900 || !strings.HasSuffix(note, forANewAgent+"\n") {
+		t.Errorf("%d parts, and it says %d times how to plant plums", n, strings.Count(note, "how to plant plums, and why."))
 	}
 }
 

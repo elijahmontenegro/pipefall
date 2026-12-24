@@ -421,7 +421,7 @@ func TestCheckSaysWhenAHandoverWasDue(t *testing.T) {
 	made.Agent(t, p.Folder, "s2", "beside", "reviewer", p.Real).At(time.Now().Add(-2 * time.Hour)).Asked("Review.").HandedBack("Read.")
 	p.Define("reviewer", "", "")
 	if _, out, _ = run(t, "beside", "--project", p.Project, "--wait", "0"); !strings.Contains(out,
-		"handover: NONE was inserted (none of the charge's agents had ended: those there were, were still running)") {
+		"handover: NONE was inserted, though it was to be told who of its charge was at work, 1 then: see the errors below") {
 		t.Errorf("beside one still running:\n%s", out)
 	}
 }
@@ -471,7 +471,7 @@ func TestCheckWithNoIdTakesTheNewestStartOfACharge(t *testing.T) {
 	made.Agent(t, p.Folder, "s2", "fourth", "builder", p.Real).At(time.Now().Add(-30*time.Minute)).Told(time.Now().Add(-5*time.Hour), "Plan it.").
 		Asked("a step").HandedBack("Done.")
 	if _, out, _ := run(t, "--project", p.Project, "--wait", "0"); !strings.Contains(out, "here: fourth\n") ||
-		!strings.Contains(out, "handover: NONE was inserted (none of the charge's agents had ended: those there were, were still running)") {
+		!strings.Contains(out, "handover: NONE was inserted, though it was to be told who of its charge was at work, 3 then: see the errors below") {
 		t.Errorf("an agent whose log opens with older messages:\n%s", out)
 	}
 	// One that a workflow started has its log in its run's folder.

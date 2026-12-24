@@ -488,8 +488,9 @@ func TestEveryKindOfConversationGetsItsRecordBack(t *testing.T) {
 // TestAnAgentOfAChargeGoesOnFromItsChargeAndItself: with no stand-in, an agent of a charge
 // from its start to its end, compacting twice. At its start it is given its charge's work;
 // each time it compacts, that and what its charge finished meanwhile, and then its own
-// work, all of it, ending where it stopped. What it was given before stands there as a line.
-// And the next agent goes on from what it did.
+// work, all of it, ending where it stopped, and then who else of its charge is at work.
+// What it was given before stands there as a line. And the next agent goes on from what it
+// did.
 func TestAnAgentOfAChargeGoesOnFromItsChargeAndItself(t *testing.T) {
 	p := fixture.New(t, 0)
 	p.Set("PIPEFALL_TEST_STANDIN", "")
@@ -505,7 +506,8 @@ func TestAnAgentOfAChargeGoesOnFromItsChargeAndItself(t *testing.T) {
 		work   = "It ends with your own work, which continues from where it stops."
 	)
 	// given checks what went in: the event's transcript, exactly, of these agents, said to
-	// be this, and ending so.
+	// be this, and ending so, or so and then with the agent at work, where there is one.
+	other := false
 	given := func(name string, texts map[int]string, ids, says, not, end string) []string {
 		t.Helper()
 		doc := string(must(os.ReadFile(renderedOf(t, p, name).Transcript)))
@@ -517,7 +519,14 @@ func TestAnAgentOfAChargeGoesOnFromItsChargeAndItself(t *testing.T) {
 		if got := strings.Join(held, " "); got != ids {
 			t.Errorf("%s is given %q, not %q; errors.log:\n%s", name, got, ids, errorsLogged(p))
 		}
-		if !strings.Contains(doc, charge) || !strings.Contains(doc, says) || strings.Contains(doc, not) || !strings.HasSuffix(doc, end) ||
+		record, note, told := strings.Cut(doc, atWork)
+		if told {
+			record += "\n"
+		}
+		if told != other || told && (!strings.HasPrefix(note, ", `agent-busy`, is at work right now, on this task:**\n\n\U0000276F Build busy.\n\n") || !strings.HasSuffix(note, "Go on with your own work.\n")) {
+			t.Errorf("%s is told of another at work: %v, %q", name, told, note)
+		}
+		if !strings.Contains(doc, charge) || !strings.Contains(doc, says) || strings.Contains(doc, not) || !strings.HasSuffix(record, end) ||
 			strings.Count(doc, logs.PreambleHeads[0]) != 1 {
 			t.Errorf("%s is given:\n%s", name, doc)
 		}
@@ -538,6 +547,7 @@ func TestAnAgentOfAChargeGoesOnFromItsChargeAndItself(t *testing.T) {
 	self := builder("self", clock(10, 0)).Inserted("SubagentStart", "handover", pieces...).Asked("Build self.").Said("The first third of self.")
 	builder("beside", clock(10, 0)).Asked("Build beside.").At(clock(11, 0)).HandedBack("Beside is built.")
 	at := builder("busy", clock(10, 30)).Asked("Build busy.").Said("Half of busy.")
+	other = true
 
 	pieces = given("self", compacts("self", true), "one beside self", work, brief, "\U000025CF The first third of self.\n")
 	self.At(clock(11, 30)).Compacted("1. A third of self.").Inserted("SessionStart", "restore", pieces...).Said("The second third of self.")
@@ -555,6 +565,7 @@ func TestAnAgentOfAChargeGoesOnFromItsChargeAndItself(t *testing.T) {
 	}
 	self.At(clock(12, 0)).Compacted("1. Two thirds of self.").Inserted("SessionStart", "restore", pieces...).Said("The last third.").HandedBack("Self is built.")
 	at.At(clock(12, 30)).HandedBack("Busy is built.")
+	other = false
 
 	given("next", inserted(t, start(t, p, "next", "builder", 4)), "one beside late self busy", brief, work, "Busy is built.\n")
 	if logged := errorsLogged(p); logged != "" {

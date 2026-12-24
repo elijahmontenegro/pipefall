@@ -509,8 +509,9 @@ func TestPipefallsOwnRendererHandsOver(t *testing.T) {
 // TestAgentsSideBySideAreAllHandedOn: with no stand-in, six agents of a charge
 // started at once, each handed the one before them, and one that outlived a
 // later one, are all in what the next agent is given, each once, in the order
-// they ended. An agent still at work is not; once it ends, it is, whole, for the
-// agent after.
+// they ended. Of an agent still at work, the task it has finished is, and at the end
+// the next is told which it is on; once it ends, it is there whole, for the agent after,
+// who is told of no one.
 func TestAgentsSideBySideAreAllHandedOn(t *testing.T) {
 	p := fixture.New(t, 0)
 	p.Set("PIPEFALL_TEST_STANDIN", "")
@@ -529,7 +530,9 @@ func TestAgentsSideBySideAreAllHandedOn(t *testing.T) {
 		want = append(want, "agent-"+id)
 	}
 	long := builder("s2", "long", clock(10, 0)).Inserted("SubagentStart", "handover", handed).Asked("Build long.").Said("Half of long.")
-	busy := builder("s1", "busy", clock(10, 0)).Inserted("SubagentStart", "handover", handed).Asked("Build busy.").Said("Half of busy.")
+	busy := builder("s1", "busy", clock(10, 0)).Inserted("SubagentStart", "handover", handed).Asked("Build busy.").HandedBack("The walls of busy.").
+		At(clock(10, 30)).Asked("Build its roof.").Said("Half of the roof.")
+	want = slices.Insert(want, 1, "agent-busy") // as far as its report, before the others'
 	long.At(clock(12, 0)).HandedBack("Report of long.")
 	want = append(want, "agent-long")
 
@@ -550,14 +553,51 @@ func TestAgentsSideBySideAreAllHandedOn(t *testing.T) {
 			t.Errorf("the report of %s is there %d times", id, n)
 		}
 	}
-	if strings.Contains(doc, "busy") || strings.Contains(doc, "Handed on.") {
-		t.Error("the work of an agent still running, or a handover, was handed on")
+	if strings.Contains(doc, "Half of the roof.") || strings.Contains(doc, "Handed on.") {
+		t.Error("the unfinished task of an agent still running, or a handover, was handed on")
+	}
+	record, note, _ := strings.Cut(doc, atWork)
+	if !strings.HasSuffix(record, "Report of long.") || !strings.HasPrefix(note, ", `agent-busy`, is at work right now, on this task:**\n\n\U0000276F Build its roof.\n\n") ||
+		strings.Count(record, "The walls of busy.") != 1 || strings.Contains(record, "Build its roof.") {
+		t.Errorf("of the one at work, the next is told %q, after %q", note, record[max(0, len(record)-300):])
 	}
 	busy.At(clock(13, 0)).HandedBack("Report of busy.")
 	doc = given("newer")
-	if got := logs.SessionIDs(doc); !slices.Equal(got, append(want, "agent-busy")) || !strings.Contains(doc, "Half of busy.") ||
+	if got := logs.SessionIDs(doc); !slices.Equal(got, append(slices.Delete(want, 1, 2), "agent-busy")) || !strings.Contains(doc, "Half of the roof.") ||
 		!strings.HasSuffix(doc, "Report of busy.\n") {
 		t.Errorf("once it ended: %v; errors.log:\n%s", got, errorsLogged(p))
+	}
+}
+
+// atWork opens what a transcript says at its end of another agent at work.
+const atWork = "\n\n**Another agent of your charge"
+
+// TestASecondAgentWhileTheFirstIsAtWork: with no stand-in, a charge whose first agent is
+// on its first task has nothing to hand on, and the second is told of the first, as the
+// parts put it in; the third, of what the first is on by then.
+func TestASecondAgentWhileTheFirstIsAtWork(t *testing.T) {
+	p := fixture.New(t, 0)
+	p.Set("PIPEFALL_TEST_STANDIN", "")
+	p.Define("builder", "", "")
+	p.Live("s1")
+	first := made.Agent(t, p.Folder, "s1", "first", "builder", p.Real).Asked("Build the walls.").Said("Half of the walls.")
+	tellsOf(t, p, "second", "\n\n\U0000276F Build the walls.\n\n**That")
+	first.Asked("Of brick, please.").Said("Half of the walls, of brick.")
+	tellsOf(t, p, "third", "\n\n\U0000276F Build the walls.\n\n\U0000276F Of brick, please.\n\n**That")
+	if logged := errorsLogged(p); logged != "" {
+		t.Errorf("errors.log: %s", logged)
+	}
+}
+
+// tellsOf checks that an agent that starts is given nothing but what the charge's first
+// agent is on, whole, as its transcript has it.
+func tellsOf(t *testing.T, p *fixture.Project, id, task string) {
+	t.Helper()
+	texts := inserted(t, start(t, p, id, "builder", 8))
+	doc := string(must(os.ReadFile(renderedOf(t, p, id).Transcript)))
+	exactly(t, doc, texts, upTo(1))
+	if !strings.HasPrefix(doc, logs.PreambleHeads[0]+atWork+", `agent-first`, is at work right now, on this task:**"+task) || strings.Contains(doc, "Half of") {
+		t.Errorf("%s is given:\n%s", id, doc)
 	}
 }
 

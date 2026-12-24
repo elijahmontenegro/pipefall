@@ -45,25 +45,50 @@ type source struct {
 
 // sourcesOf are the logs of a lineage, in the order they ended, and who goes on
 // from them: the conversation itself, which has compacted, or an agent of the charge
-// that starts. named is the one a person named, or "". Whether other agents' work is
-// in the document at all, draft.reader says.
-func sourcesOf(l charge.Lineage, named string) ([]source, reader) {
+// that starts, with the other agents of the charge at work then. named is the one a
+// person named, or "". Whether other agents' work is in the document at all,
+// draft.reader says.
+func sourcesOf(l charge.Lineage, named string) ([]source, reader, error) {
 	var list []source
 	older := len(l.Ended) - l.Newest()
 	for i, a := range l.Ended {
 		list = append(list, source{a.Upto, logs.SamePath(a.Path, named), i >= older})
 	}
-	return list, reader{charge: true, own: l.Own}
+	to := reader{charge: true, own: l.Own}
+	for _, a := range l.Running {
+		told, err := told(a)
+		if err != nil {
+			return nil, to, err
+		}
+		to.others = append(to.others, atWork{a.ID(), told})
+	}
+	return list, to, nil
+}
+
+// told is what an agent was last given to do, by all that its log held then. Of the same
+// log, the document takes no more than what the agent had reported on.
+func told(a charge.Agent) (string, error) {
+	undo, err := logs.Limit(a.Path, a.Size)
+	if err != nil {
+		return "", err
+	}
+	defer undo()
+	l, err := render.Read(a.Path, render.Options{ShowTools: true})
+	if err != nil {
+		return "", err
+	}
+	return l.Told(), nil
 }
 
 // sources are the logs of a command line, oldest first, and who goes on from them:
 // several in the order they started, of which the last holds the newest work, for
 // whoever it is of; one of an agent of a charge, after the charge's agents before
 // it, in the order they ended, as they stood when it ended itself: what the agent
-// after it was given.
-func sources(paths []string) ([]source, reader) {
+// after it was given. Who was at work then is not said, as that is over.
+func sources(paths []string) ([]source, reader, error) {
 	if len(paths) == 1 {
 		if l, ok := charge.Of(paths[0]); ok {
+			l.Running = nil
 			return sourcesOf(l, paths[0])
 		}
 	}
@@ -79,7 +104,7 @@ func sources(paths []string) ([]source, reader) {
 		sort.SliceStable(list, func(i, j int) bool { return started[list[i].Path] < started[list[j].Path] })
 	}
 	list[len(list)-1].newest = true
-	return list, reader{own: true}
+	return list, reader{own: true}, nil
 }
 
 // draft is a document in the making: the logs it may render, oldest first, and
@@ -91,8 +116,10 @@ type draft struct {
 	room    int // --parts, or 0
 	sources []source
 	to      reader // who it is for, were every log in it
-	// head is what comes in front of a body made of the logs at paths.
+	// head is what comes in front of a body made of the logs at paths, and tail what
+	// comes after it, or "".
 	head func(paths []string, body string) string
+	tail string
 	// keep is how many of each log's newest epochs go in word for word.
 	keep []int
 	// logs are the logs as read each on its own, to measure them, and texts
@@ -290,13 +317,21 @@ func (d *draft) lines(i, keep int) (n int, fits bool, err error) {
 			n++
 		}
 	}
-	return n, d.room == 0 || within(breakLong(d.head(paths, body)), breakLong(body), d.room), nil
+	return n, d.room == 0 || within(breakLong(d.head(paths, body)), breakLong(body), d.tail, d.room), nil
 }
 
-// within reports whether a document of head and body fits in room parts, as
+// within reports whether a document of head, body and tail fits in room parts, as
 // pipefall's hooks cut it.
-func within(head, body string, room int) bool {
-	return len(parts.CutWith(head+"\n\n"+render.StripMarks(body), sent.Joiner())) <= room
+func within(head, body, tail string, room int) bool {
+	return len(parts.CutWith(closed(head+"\n\n"+render.StripMarks(body), tail), sent.Joiner())) <= room
+}
+
+// closed is a document with tail after a blank line, or as it is without one.
+func closed(doc, tail string) string {
+	if tail == "" {
+		return doc
+	}
+	return strings.TrimRight(doc, "\n") + "\n\n" + tail + "\n"
 }
 
 func abs(n int) int { return max(n, -n) }
@@ -375,14 +410,14 @@ func (d *draft) write() (doc, whole, notes []string, err error) {
 }
 
 // document makes a document of the logs' texts: what head says of the sessions,
-// then the sessions, their summaries fitted to around lines, the whole kept within
-// room parts: by leaving out more of the older summaries, and only then the oldest
+// then the sessions, their summaries fitted to around lines, then tail, the whole kept
+// within room parts: by leaving out more of the older summaries, and only then the oldest
 // of what is kept word for word. It gives the document and what it did.
-func document(paths, texts []string, head func(body string) string, around, room int) (string, []string, error) {
+func document(paths, texts []string, head func(body string) string, tail string, around, room int) (string, []string, error) {
 	var notes []string
 	body, repeats, emptied, capped := compose(paths, texts, around)
 	size := "around " + text.Commas(int64(around)) + " lines"
-	if room > 0 && !within(breakLong(head(body)), breakLong(body), room) {
+	if room > 0 && !within(breakLong(head(body)), breakLong(body), tail, room) {
 		size = fmt.Sprintf("within %d parts", room)
 		body, repeats, emptied, capped = compose(paths, texts, render.Fewest)
 	}
@@ -401,7 +436,7 @@ func document(paths, texts []string, head func(body string) string, around, room
 	if room > 0 {
 		opening, body = breakLong(opening), breakLong(body)
 		joiner := sent.Joiner() // as pipefall's hooks cut it
-		fitted, left, fits := render.FitSize(opening, body, func(doc string) bool { return len(parts.CutWith(doc, joiner)) <= room })
+		fitted, left, fits := render.FitSize(opening, body, func(doc string) bool { return len(parts.CutWith(closed(doc, tail), joiner)) <= room })
 		if left > 0 {
 			notes = append(notes, fmt.Sprintf("transcript: left out the oldest %s verbatim lines to keep the document within %d parts; they are in the whole record",
 				text.Commas(int64(left)), room))
@@ -412,7 +447,7 @@ func document(paths, texts []string, head func(body string) string, around, room
 		// It explains what is left, which can only make it shorter.
 		opening, body = breakLong(head(fitted)), fitted
 	}
-	return opening + "\n\n" + render.StripMarks(body), notes, nil
+	return closed(opening+"\n\n"+render.StripMarks(body), tail), notes, nil
 }
 
 // breakLong breaks every line too long for a part (parts.Longest) into lines
@@ -657,7 +692,7 @@ func renderDocument(a *targs.Args, list []source, to reader, stdout, stderr io.W
 			defer undo()
 		}
 	}
-	d := &draft{sources: list, to: to, last: max(0, a.Last), around: max(0, a.Around), room: max(0, a.Parts),
+	d := &draft{sources: list, to: to, tail: breakLong(to.ending()), last: max(0, a.Last), around: max(0, a.Around), room: max(0, a.Parts),
 		flags: flags{verbose: a.Verbose, noSummaries: a.NoSummaries, noTools: a.NoTools, fullCommands: a.FullCommands, sinceGap: a.SinceGap, rungs: a.Rungs}}
 	at := placed(a, list)
 	d.head = func(paths []string, body string) string {
@@ -676,12 +711,12 @@ func renderDocument(a *targs.Args, list []source, to reader, stdout, stderr io.W
 	if err != nil {
 		return fail(err)
 	}
-	doc, said, err := document(paths, texts, func(body string) string { return d.head(paths, body) }, d.around, d.room)
+	doc, said, err := document(paths, texts, func(body string) string { return d.head(paths, body) }, d.tail, d.around, d.room)
 	if err != nil {
 		return fail(err)
 	}
 	notes = append(notes, said...)
-	record, _, err := document(paths, wholes, func(body string) string { return opening(d.reader(len(paths)), at.whole(paths), body) }, 0, 0)
+	record, _, err := document(paths, wholes, func(body string) string { return opening(d.reader(len(paths)), at.whole(paths), body) }, "", 0, 0)
 	if err != nil {
 		return fail(err)
 	}
@@ -712,6 +747,19 @@ func renderDocument(a *targs.Args, list []source, to reader, stdout, stderr io.W
 	}
 	for _, n := range notes {
 		fmt.Fprintln(stderr, n)
+	}
+	return 0
+}
+
+// onlyAtWork writes what an agent is given whose charge has finished nothing yet, while
+// others are on its first tasks: who they are, and on what.
+func onlyAtWork(a *targs.Args, to reader, stderr io.Writer, w *Written) int {
+	if err := writeFile(a.Output, closed(logs.PreambleHeads[0], breakLong(to.ending()))); err != nil {
+		fmt.Fprintln(stderr, "transcript:", err)
+		return 1
+	}
+	if w != nil {
+		w.Document = a.Output
 	}
 	return 0
 }

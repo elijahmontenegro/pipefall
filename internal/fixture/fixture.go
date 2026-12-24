@@ -355,10 +355,18 @@ func (p *Project) Agent(id, agentType string, replied bool, meta []byte, age tim
 
 // Live lists a session among those running now, as Claude Code lists them: with
 // this test's process, which runs while the test does.
-func (p *Project) Live(session string) {
+func (p *Project) Live(session string) { p.LiveFrom(session, time.Time{}) }
+
+// LiveFrom is Live for a session whose process began at a time, as Claude Code says of
+// each: one opened again runs in a new process.
+func (p *Project) LiveFrom(session string, began time.Time) {
 	self := proc.Self()
-	data, _ := json.Marshal(map[string]any{"pid": self.PID, "sessionId": session, "kind": "interactive",
-		"procStart": strconv.FormatUint(max(self.Start, 1), 10)})
+	listed := map[string]any{"pid": self.PID, "sessionId": session, "kind": "interactive",
+		"procStart": strconv.FormatUint(max(self.Start, 1), 10)}
+	if !began.IsZero() {
+		listed["startedAt"] = began.UnixMilli()
+	}
+	data, _ := json.Marshal(listed)
 	folder := filepath.Join(p.Claude, "sessions")
 	must(p.t, os.MkdirAll(folder, 0o755))
 	must(p.t, os.WriteFile(filepath.Join(folder, strconv.Itoa(self.PID)+".json"), data, 0o644))
@@ -519,6 +527,9 @@ func Line(shape, logName string, n int) string {
 func Transcript(lineage charge.Lineage, args ...string) (transcript.Written, error) {
 	if os.Getenv("PIPEFALL_TEST_STANDIN") != "1" {
 		return transcript.Render(lineage, args...)
+	}
+	if len(lineage.Ended) == 0 && lineage.Any() {
+		return transcript.Render(lineage, args...) // no work to stand in for
 	}
 	if len(lineage.Ended) == 0 || len(args) != 4 || args[0] != "--parts" || args[2] != "-o" {
 		return transcript.Written{}, fmt.Errorf("the stand-in does not take %q of %d logs", args, len(lineage.Ended))

@@ -15,8 +15,11 @@ import (
 // theirs. Agents of one charge may run side by side, so it is taken from their
 // logs' times, never from which agent was handed which.
 //
-// Only work that has ended is in it. An agent still running is left out until
-// it ends, and then goes in whole. It is running only when all three hold:
+// Only finished work is in it, and a task is what is finished, not an agent: one agent
+// can do several, one after another. So of an agent still running, its log is in it as
+// far as its last report. The task it is on since is left out until it has reported on
+// that too, and the lineage names the agent (Running), so that whoever goes on from it
+// can be told. It is running only when all three hold:
 //
 //   - its own log shows no end: its last message hands no work back
 //     (logs.HandsBack), ends no turn (end_turn), and is no API failure (its
@@ -24,14 +27,15 @@ import (
 //     after which the agent was messaged again is no end;
 //   - the session that started it has recorded no end for it since, nor the run
 //     of the workflow that did;
-//   - that session is still running, as Claude Code lists it.
+//   - that session is still running, as Claude Code lists it, in a process that had
+//     begun by the agent's last word: an agent runs within its session's.
 //
 // Where any of that is missing or can't be read, the agent has ended: work a
 // restart cut off is never lost. How long ago an agent wrote something decides
 // nothing.
 
 // Agent is one agent of a charge, its log as far as it had been written at the
-// time asked about.
+// time asked about, or, of one still at work then, as far as its last report.
 type Agent struct {
 	logs.Upto
 	// Began is when the agent started, with the work before it in its context.
@@ -41,7 +45,7 @@ type Agent struct {
 	// filled a context (fill).
 	Compacted time.Time `json:"compacted,omitzero"`
 	// Ended is the time of the log's last record then: the agent's end, once
-	// it has ended.
+	// it has ended; for the finished work of one still at work, its last report.
 	Ended time.Time `json:"ended"`
 }
 
@@ -57,25 +61,31 @@ func (a Agent) Session() string { return claude.Stem(claude.SessionLog(a.Path)) 
 // after them. A session, or an agent with no charge, goes on from its own log
 // alone.
 type Lineage struct {
-	// Ended are the agents whose work had ended, each with a reply of its own,
-	// in the order they ended, the newest last.
+	// Ended is the work that had ended, by agent, each with a reply of its own,
+	// in the order it ended, the newest last: of one still at work, as far as its last
+	// report.
 	Ended []Agent `json:"ended"`
-	// Running are the agents still at work then, left out until they end.
+	// Running are the agents still at work then, with all that they had written. The
+	// task each is on is in no one's record until it ends.
 	Running []Agent `json:"running,omitempty"`
 	// Own says that the last in Ended is the conversation itself, which has
 	// compacted and goes on.
 	Own bool `json:"own,omitempty"`
 }
 
+// Any reports whether there is anything to tell who goes on from the lineage: work that
+// has ended, or a task that another is on.
+func (l Lineage) Any() bool { return len(l.Ended)+len(l.Running) > 0 }
+
 // Newest is how many of the agents in Ended, the last of them, hold the newest
 // work of the lineage: everything that ended since the lineage last filled a
 // context. That was when an agent that has itself ended last started, or
 // compacted, whichever came last: what ended before it, that agent went on from.
 // The conversation itself counts among them, as what ended before its own last
-// compaction was given to it then. An agent still running doesn't count: it was
-// handed the work, but no one can go on from it yet. So agents one after another
-// give 1, the agent before; and however many ran side by side, none is passed over,
-// since the first to start or compact after its end finds it here.
+// compaction was given to it then. An agent still on its first task doesn't count: it
+// was handed the work, but no one can go on from it yet. So agents one after another
+// give 1, the agent before; and however many ran side by side, no finished task is
+// passed over, since the first to start or compact after its end finds it here.
 func (l Lineage) Newest() int {
 	filled := l.filled()
 	n := 0
@@ -141,9 +151,12 @@ func LineageOf(projectFolder, agentType, itself string, at time.Time) Lineage {
 	var l Lineage
 	for _, s := range stands {
 		switch {
-		case s == nil || s.Size == 0:
+		case s == nil || s.Size == 0 || !s.begun: // or started a moment ago, and told nothing yet
 		case s.running():
 			l.Running = append(l.Running, s.Agent)
+			if done, ok := s.finished(); ok {
+				l.Ended = append(l.Ended, done)
+			}
 		case s.replied:
 			l.Ended = append(l.Ended, s.Agent)
 		}

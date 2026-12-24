@@ -172,6 +172,19 @@ func (l *Log) Open(o Options) (n int, reported bool) {
 	return n, since > 0
 }
 
+// Told is what the log's agent was last given to do, as a document shows it: every
+// prompt since its last report, or, where none has come since, the one before that.
+func (l *Log) Told() string {
+	var told []string
+	for i := len(l.r.out) - 1; i >= 0 && (i >= l.r.reportedAt || len(told) == 0); i-- {
+		if b := l.r.out[i]; strings.HasPrefix(b, userGlyph+" ") && !strings.HasPrefix(b, userGlyph+" [skill loaded: ") {
+			told = append(told, b)
+		}
+	}
+	slices.Reverse(told)
+	return strings.Join(told, "\n\n")
+}
+
 // epochs are the stretches of blocks between the bounds that hold work.
 func epochs(out []string, bounds []bound) []int {
 	var list []int

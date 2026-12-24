@@ -63,10 +63,11 @@ window is an ordinary subagent's.
    however long it is: the last agent's work when they run one after another,
    every one's when several ran side by side. So does a step with no report yet,
    back to its instructions, however many agents were cut off in it. Then comes the
-   work before it, newest first, whole agents, up to about 2,000 lines. Every agent of the charge
-   in the project counts, whichever session or workflow started it, in the order
-   they ended. An agent still running is left out until it ends; then the next one
-   gets all of its work. An agent that compacted counts by its newest stretch, and
+   work before it, newest first, whole agents, up to about 2,000 lines. Every agent of
+   the charge in the project counts, whichever session or workflow started it, in the
+   order they ended. Of an agent still at work, the tasks it has finished go in. The one
+   it is on does not, and the new agent is told at the end which that is, in the words
+   that agent was told. An agent that compacted counts by its newest stretch, and
    what is older in it comes after, or as its summaries. The handover is all of
    the transcript: the transcript itself, in parts that Claude Code joins back
    into one, under its own heading line ("SubagentStart hook additional
@@ -125,10 +126,13 @@ PowerShell, start each with `& `.
 - **"Carry on." continues the step the transcript ends on,** which may be another
   session's. A new agent started for anything else gets a first message that says
   what its step is.
-- **An agent of a charge started while another is mid-step** isn't handed that
-  unfinished step, and nothing tells it the other is at work: say so in its first
-  message, and which step is whose. Once the other ends, its work goes to the
-  agents started after that. `"${PIPEFALL}" next` names the ones still running.
+- **An agent of a charge started while another is mid-step** is told so, whichever
+  session started that one: which agent, what it was told, and to leave that step
+  alone. So give the new one a step of its own. Told only to carry on, or to do the
+  same step, it does nothing, and says in its report that the other is at work. The
+  one already at work is not told of the new one. `"${PIPEFALL}" next` names who is at
+  work. Two that you start in the same message may not see each other yet: say in each
+  one's first message what the other does.
 - **A message sent mid-step** reaches the next agent through the handover, once the
   agent it was sent to has ended.
 - **Tell a running agent when the ground moves under it** (a branch it builds on

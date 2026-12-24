@@ -127,6 +127,19 @@ agent of a charge, the note begins:
 > Where the two differ, the brief is newer. If it only says to carry on, continue the
 > step this record ends on.
 
+If another agent of the charge is at work at that moment, the transcript also ends with
+a note, and the last sentence above is left out. The note quotes what that agent was
+told:
+
+> **Another agent of your charge, `agent-a1b2c3`, is at work right now, on this task:**
+>
+> ❯ Build the export button.
+>
+> **That task is taken: don't continue it, redo it or undo it.** It isn't in this
+> record, and what has been changed for it so far may already be in the files. Your own
+> task is in the brief that follows. If that only says to carry on, or gives you a task
+> that is taken, there is none for you yet: say so in your report, and stop.
+
 The agent waits while pipefall writes the transcript out, usually a few seconds.
 If it isn't ready after 2 minutes, the agent starts with one line instead, saying
 where the transcript will be.
@@ -200,7 +213,7 @@ The first is for macOS and Linux, the second for Windows. A direct install puts
 
 | Command | What it does |
 | --- | --- |
-| `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, which agents' work goes in, and which are left out because they're still running |
+| `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, which agents' work goes in, and which agents are still at work |
 | `pipefall check [ID]` | After an agent of a charge starts, or a session or a subagent is compacted: whether everything went in, whole and in order. The id is the agent's or the session's. With no id, it checks the newest agent of a charge in this project |
 | `pipefall check --restore` | The same, for whatever pipefall restored last in this project |
 | `pipefall status` | Whether pipefall is working in this project, and if not, why not |
@@ -312,9 +325,10 @@ A handover and a restore are filled the same way, to about 2,000 lines:
   with. It may have gone through several agents, each cut off before it was done, or
   through several compactions.
 - **Every agent of the charge in the project counts,** whichever session or
-  workflow started it. One that's still running is left out. Once it ends, the next
-  new agent gets all of its work. It doesn't count as having taken over until then,
-  so if you start two new agents together, both get the same handover.
+  workflow started it. That goes for one that's still at work too: the tasks it has
+  finished go in. The task it's on now doesn't, until it's done, and the new agent is
+  told to leave that one alone. If you start two new agents together, both get the same
+  handover.
 - **What's older comes as summaries.** Where the transcript stops partway through
   a session, the summaries Claude Code wrote at its earlier compactions come first.
   If there are too many, the older ones are dropped, with a note where they were.

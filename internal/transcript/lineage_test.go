@@ -74,9 +74,19 @@ func (o orchard) render(lineage charge.Lineage, args ...string) (doc, whole, not
 	return doc, whole, notes
 }
 
-// body is a document's sessions, without the preamble, and how many lines they
-// take.
+// parted is a document without what it says of agents at work, and that, or "".
+func parted(doc string) (record, note string) {
+	at := regexp.MustCompile("\n\n\\*\\*(?:Another agent|\\d+ other agents) of your charge").FindStringIndex(doc)
+	if at == nil {
+		return doc, ""
+	}
+	return doc[:at[0]], doc[at[0]+2:]
+}
+
+// body is a document's sessions, without the preamble and what it says of agents at
+// work, and how many lines they take.
 func body(doc string) (string, int) {
+	doc, _ = parted(doc)
 	i := strings.Index(doc, "\n# Session: ")
 	b := strings.TrimSuffix(doc[i+1:], "\n")
 	return b, strings.Count(b, "\n") + 1
@@ -334,8 +344,8 @@ func TestAllThatEndedSinceTheLastStartGoesInWhole(t *testing.T) {
 		}
 		wholly(t, doc, 65, dozen...)
 		wholly(t, whole, 65, dozen...)
-		if strings.Contains(doc, "**Left out for length.**") || !strings.HasSuffix(doc, "d12 is built.\n") {
-			t.Errorf("%s is not given the dozen whole", starting)
+		if record, note := parted(doc); strings.Contains(doc, "**Left out for length.**") || !strings.HasSuffix(record, "d12 is built.") || note == "" {
+			t.Errorf("%s is not given the dozen whole, or not told of the other", starting)
 		}
 	}
 	// --last counts, whoever ran beside whom; with the size off, the newest work

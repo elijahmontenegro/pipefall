@@ -203,7 +203,8 @@ func clock(hour, minute int) time.Time { return time.Date(2026, 3, 1, hour, minu
 
 // TestEveryPastStartOfAChargeIsReplayedAsItStood: for each agent that started,
 // what the charge's logs held then is handed on: agents side by side are all
-// there, one in the middle of a run is not, and nothing written later is. An
+// there, one in the middle of a run as far as its last report, and nothing written
+// later is. An
 // agent starts with its first step, whatever its log says was said before. The
 // report gives counts and short ids, never a word of the logs.
 func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
@@ -215,7 +216,8 @@ func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
 	builder("zero0000", clock(9, 0)).At(clock(9, 30)).HandedBack("Secret report.")
 	builder("aaaa0000", clock(10, 0)).At(clock(11, 0)).HandedBack("Secret report.")
 	builder("bbbb0000", clock(10, 1)).At(clock(11, 30)).HandedBack("Secret report.")
-	builder("long0000", clock(10, 2)).Said("Secret start.").At(clock(13, 0)).HandedBack("Secret report.")
+	builder("long0000", clock(10, 2)).Said("Secret start.").At(clock(11, 50)).HandedBack("Secret report of long's first.").
+		Asked("Secret second step.").Said("Secret start of the second.").At(clock(13, 0)).HandedBack("Secret report.")
 	// Cut off with its session, which says so when it is opened again.
 	builder("cuts0000", clock(10, 3)).Said("Secret half.").At(clock(15, 0)).Asked("Go on.").HandedBack("Secret report.")
 	main.At(clock(11, 45)).Notified("cuts0000", "stopped")
@@ -239,12 +241,13 @@ func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
 		"start 1 of 7, zero0000: A 0 agents, 0 lines, 0 parts; B 0 agents, 0 lines, 0 parts;\n",
 		"start 2 of 7, aaaa0000: A 1 agents, ",
 		"start 5 of 7, cuts0000: A 1 agents, ",
-		"start 6 of 7, cccc0000: A 4 agents, ", // zero, aa, bb and the one cut off; not the one that goes on till one
+		"start 6 of 7, cccc0000: A 5 agents, ", // zero, aa, bb, the one cut off, and the first task of the one that goes on till one
 		"; 1 still running\n",
 		"start 7 of 7, dddd0000: A 6 agents, ",
 		"  B: 6 starts handed on work: 1 (1 to 6) agents, ",
 		"     finished agents left out of every later start: 0\n     starts handed more work than fits the parts, its oldest left out: 0\n" +
-			"     finished agents handed on by name only, all of their work left out so: 0\n     starts handed the work of an agent still running: 0\n",
+			"     finished agents handed on by name only, all of their work left out so: 0\n     starts handed the unfinished task of an agent still running: 0\n" +
+			"     starts not handed what an agent still running had finished: 0\n",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("no %q in:\n%s", want, report)
@@ -261,8 +264,8 @@ func TestEveryPastStartOfAChargeIsReplayedAsItStood(t *testing.T) {
 }
 
 // TestTheReplaySaysWhatABuildLoses: an agent that ended and is in none of the
-// later starts, and a start handed the work of an agent still running, are
-// each named, and held against the build.
+// later starts, a start handed the unfinished task of an agent still running, and one
+// not handed what it had finished, are each named, and held against the build.
 func TestTheReplaySaysWhatABuildLoses(t *testing.T) {
 	folder, project := orchard(t)
 	for i, id := range []string{"one00000", "two00000", "six00000"} {
@@ -275,10 +278,11 @@ func TestTheReplaySaysWhatABuildLoses(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := charges[0]
-	got := []handed{{}, {ids: []string{"agent-one00000"}, lines: 60, parts: 1}, {ids: []string{"agent-one00000", "agent-busy0000"}, lines: 90, parts: 2},
-		{ids: []string{"agent-one00000"}, lines: 70, parts: 1}}
+	got := []handed{{}, {ids: []string{"agent-one00000"}, lines: 60, parts: 1}, {ids: []string{"agent-one00000", "agent-busy0000"}, early: []string{"busy0000"}, lines: 90, parts: 2},
+		{ids: []string{"agent-one00000"}, kept: []string{"busy0000"}, lines: 70, parts: 1}}
 	text, ok := r.sum(&side{name: "B"}, r.starts, got)
-	if ok || !strings.Contains(text, "left out of every later start: 1: two00000\n") || !strings.Contains(text, "agent still running: 1: two00000\n") ||
+	if ok || !strings.Contains(text, "left out of every later start: 1: two00000\n") || !strings.Contains(text, "unfinished task of an agent still running: 1: two00000\n") ||
+		!strings.Contains(text, "not handed what an agent still running had finished: 1: six00000\n") ||
 		!strings.Contains(text, "3 starts handed on work: 1 (1 to 2) agents, 70 (60 to 90) lines, 1 (1 to 2) parts;") {
 		t.Errorf("%v:\n%s", ok, text)
 	}

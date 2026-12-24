@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/proc"
 )
@@ -18,11 +19,13 @@ import (
 // as it should. The .key files beside them are secrets, and never read.
 func SessionsList() string { return filepath.Join(Home(), "sessions") }
 
-// Live reports whether a session is running now: whether Claude Code lists it
-// with a process that is running, and that is the one listed, by when it
-// started. A process that was killed leaves its file behind. A session whose
-// file is missing, or can't be read, is not live.
-func Live(session string) bool {
+// LiveSince reports whether a session is running now, and was at a time: whether Claude
+// Code lists it with a process that is running, that is the one listed, by when it
+// started, and that had started by then. A process that was killed leaves its file
+// behind, and a session opened again runs in another, which nothing of the one before
+// lives on in. A session whose file is missing, or can't be read, is not live. With no
+// time to go by, or a file that doesn't say when, it is whether it runs now.
+func LiveSince(session string, at time.Time) bool {
 	if session == "" {
 		return false
 	}
@@ -42,8 +45,12 @@ func Live(session string) bool {
 		var listed struct {
 			Session string `json:"sessionId"`
 			Start   string `json:"procStart"`
+			Started int64  `json:"startedAt"` // in milliseconds
 		}
-		if json.Unmarshal(data, &listed) == nil && listed.Session == session && proc.Recorded(pid, listed.Start) {
+		if json.Unmarshal(data, &listed) != nil || listed.Session != session || !proc.Recorded(pid, listed.Start) {
+			continue
+		}
+		if at.IsZero() || listed.Started <= 0 || !time.UnixMilli(listed.Started).After(at) {
 			return true
 		}
 	}

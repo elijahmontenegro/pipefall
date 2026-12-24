@@ -37,9 +37,9 @@
 // their folders, or in all of them: the charge's logs as they stood when each
 // agent started, handed on by each build. For each it says how many agents and
 // lines the starts were handed, which finished agents were left out of every
-// later start, and which starts were handed the work of an agent still running,
-// by the first eight characters of the agents' ids; and at how many starts the two
-// handed on the same document.
+// later start, and which starts were handed the unfinished task of an agent still
+// running, or not what it had finished, by the first eight characters of the agents'
+// ids; and at how many starts the two handed on the same document.
 //
 // With no LOG named, -pick, -agents and -exports choose logs of every size
 // from this machine's sessions and claude.ai exports, and -all takes every

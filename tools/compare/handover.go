@@ -39,7 +39,8 @@ import (
 // pipefall's code: an agent was still running when it went on after the start
 // with no new message to it. So is whether an agent's work was in what was
 // handed on, or only its name, the rest left out to fit the parts: by whether
-// its last words are there.
+// its last words are there. Of an agent still running, what it had reported on is
+// finished work, and what it had said since is not.
 
 // replay is a charge replayed.
 type replay struct {
@@ -134,13 +135,33 @@ func (w *worker) stood(at time.Time) string {
 	return "ended"
 }
 
+// tasks is what the agent had said by a time, a line of each: at the end of the last
+// task it had reported on, and of the one it was on since.
+func (w *worker) tasks(at time.Time) (reported, since string) {
+	for _, r := range w.records {
+		if r.at.After(at) {
+			break
+		}
+		if r.own && r.words != "" {
+			since = r.words
+		}
+		if r.own && r.kind == "ended" {
+			reported, since = since, ""
+		}
+	}
+	return reported, since
+}
+
 // handed is what one build handed an agent that started: the agents it holds,
 // whether some of their work was left out to fit the parts, and those of them
-// whose last words, and so all of their work, were.
+// whose last words, and so all of their work, were; and of the agents still running,
+// those whose unfinished task is in it, and those whose finished ones aren't.
 type handed struct {
 	ids   []string
 	over  bool
 	cut   []string
+	early []string
+	kept  []string
 	lines int
 	parts int
 	took  time.Duration
@@ -499,7 +520,7 @@ func (r *replay) running(w *worker) map[string]bool {
 func (r *replay) sum(s *side, starts []*worker, got []handed) (string, bool) {
 	var counts, lines, room []int
 	var took, longest time.Duration
-	var early, over, failed []string
+	var early, kept, over, failed []string
 	for i, w := range starts {
 		h := got[i]
 		took, longest = took+h.took, max(longest, h.took)
@@ -513,12 +534,11 @@ func (r *replay) sum(s *side, starts []*worker, got []handed) (string, bool) {
 		if h.over {
 			over = append(over, w.short())
 		}
-		running := r.running(w)
-		for _, id := range h.ids {
-			if running[strings.TrimPrefix(id, "agent-")] {
-				early = append(early, w.short())
-				break
-			}
+		if len(h.early) > 0 {
+			early = append(early, w.short())
+		}
+		if len(h.kept) > 0 {
+			kept = append(kept, w.short())
 		}
 	}
 	// An agent's work is lost when it had ended, agents started after, and none
@@ -558,11 +578,12 @@ func (r *replay) sum(s *side, starts []*worker, got []handed) (string, bool) {
 	t += fmt.Sprintf("     finished agents left out of every later start: %d%s\n", len(lost), named(lost))
 	t += fmt.Sprintf("     starts handed more work than fits the parts, its oldest left out: %d%s\n", len(over), named(over))
 	t += fmt.Sprintf("     finished agents handed on by name only, all of their work left out so: %d%s\n", len(cut), named(cut))
-	t += fmt.Sprintf("     starts handed the work of an agent still running: %d%s\n", len(early), named(early))
+	t += fmt.Sprintf("     starts handed the unfinished task of an agent still running: %d%s\n", len(early), named(early))
+	t += fmt.Sprintf("     starts not handed what an agent still running had finished: %d%s\n", len(kept), named(kept))
 	if len(failed) > 0 {
 		t += fmt.Sprintf("     starts that failed: %d%s\n", len(failed), named(failed))
 	}
-	return t, len(lost) == 0 && len(early) == 0 && len(failed) == 0
+	return t, len(lost) == 0 && len(early) == 0 && len(kept) == 0 && len(failed) == 0
 }
 
 func named(list []string) string {
@@ -727,6 +748,7 @@ func (s *stage) next(o *options, b *side, starting *worker) handed {
 		h.err = err
 		return h
 	}
+	h.atWork(s.r, starting, doc)
 	h.ids, h.lines, h.parts = logs.SessionIDs(string(doc)), strings.Count(string(doc), "\n")+1, len(parts.Cut(string(doc)))
 	h.sum = sha256.Sum256([]byte(strings.ReplaceAll(string(doc), outFolder(found[0]), "OUT/")))
 	if h.over = bytes.Contains(doc, []byte("\n"+leftOut)); !h.over {
@@ -739,6 +761,21 @@ func (s *stage) next(o *options, b *side, starting *worker) handed {
 		}
 	}
 	return h
+}
+
+// atWork notes, of the agents still running at a start, those whose unfinished task the
+// document holds, and those that had finished others which it doesn't.
+func (h *handed) atWork(r *replay, starting *worker, doc []byte) {
+	for id := range r.running(starting) {
+		i := slices.IndexFunc(r.agents, func(w *worker) bool { return w.id == id })
+		reported, since := r.agents[i].tasks(starting.begun)
+		if since != "" && bytes.Contains(doc, []byte(since)) {
+			h.early = append(h.early, id)
+		}
+		if reported != "" && !bytes.Contains(doc, []byte(reported)) {
+			h.kept = append(h.kept, id)
+		}
+	}
 }
 
 // leftOut opens the line a transcript has where work was left out to fit it

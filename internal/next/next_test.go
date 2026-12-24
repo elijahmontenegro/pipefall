@@ -41,7 +41,7 @@ func TestNextSaysWhatTheNextAgentWillBeGiven(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
 	pieces := len(parts.Cut(p.Rendering()))
-	for _, want := range []string{"agents handed on: 2 of the 2 that have ended, in the order they ended:\n  agent-older (session session-1), ended ",
+	for _, want := range []string{"agents handed on: 2 of the 2 with work that has ended, in the order it ended:\n  agent-older (session session-1), ended ",
 		" UTC\n  agent-old (session session-1), ended ",
 		fmt.Sprintf("\nparts: %d, lines: 403, transcript: agent-old-", pieces),
 		"last lines:", "  " + fixture.Line("", "agent-old.jsonl", 399) + "\n"} {
@@ -54,23 +54,22 @@ func TestNextSaysWhatTheNextAgentWillBeGiven(t *testing.T) {
 	}
 }
 
-// TestNextNamesAnAgentStillRunning: an agent of the charge still at work is left
-// out of the handover, and next says so, also when nothing else is there to
-// hand on.
+// TestNextNamesAnAgentStillRunning: next names an agent of the charge still at work, also
+// when nothing else is there to hand on, and says whether what it had finished goes in.
 func TestNextNamesAnAgentStillRunning(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Setenv()
 	p.Define("builder", "", "")
 	p.Live("s1")
 	made.Agent(t, p.Folder, "s1", "busy", "builder", p.Real).Asked("Build the gate.").Said("Starting on it.")
-	left := "left out, still running: agent-busy (session s1): it is handed on once it ends\n"
+	left := "still at work: agent-busy (session s1): the task it is on is left out until it ends, and the next one is told of it\n"
 	if code, out, _ := run(t, "builder", "--project", p.Project); code != 0 ||
-		!strings.Contains(out, "no earlier agent of builder has ended in "+p.Real+": the next one starts with no handover\n"+left) {
+		!strings.Contains(out, "agents handed on: 0 of the 0 with work that has ended, in the order it ended:\n"+left) || !strings.Contains(out, "\nparts: 1, lines: ") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	p.Agent("old", "builder", true, nil, time.Minute)
 	if code, out, _ := run(t, "builder", "--project", p.Project); code != 0 ||
-		!strings.Contains(out, "agents handed on: 1 of the 1 that have ended") || !strings.Contains(out, left) || strings.Contains(out, "  agent-busy") {
+		!strings.Contains(out, "agents handed on: 1 of the 1 with work that has ended") || !strings.Contains(out, left) || strings.Contains(out, "  agent-busy") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }

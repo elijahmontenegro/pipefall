@@ -148,9 +148,10 @@ counts as sessions.
   whichever session or workflow started them. The newest work is then everything the
   charge's agents finished since one of them last started or was compacted. That's
   this agent's own work when they ran one after another, and the work of all of them
-  when several ran side by side. One that was still running when this one ended is
-  left out. So the transcript of an agent is what the next agent of its charge was
-  given.
+  when several ran side by side. Of one that was still at work when this one ended,
+  the tasks it had finished by then are there. So the transcript of an agent is what
+  the next agent of its charge was given. That one was also told who was at work at the
+  time, and on what, which is left out here, as it's over.
 - **`--since-gap [DAYS]`** treats a long silence as a boundary too. It's off
   unless you ask for it: a silence might end a piece of work or just pause it,
   and the log doesn't say which.

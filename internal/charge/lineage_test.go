@@ -117,9 +117,9 @@ func TestAnAgentThatOutlivesALaterOneComesAfterIt(t *testing.T) {
 	}
 }
 
-// TestAnAgentStillRunningIsLeftOutUntilItEnds: an agent at work, its session
-// live, is in no lineage; once it ends, all of its work is.
-func TestAnAgentStillRunningIsLeftOutUntilItEnds(t *testing.T) {
+// TestAnAgentOnItsFirstTaskIsLeftOutUntilItEnds: what an agent at work, its session
+// live, has not reported on is in no lineage; once it ends, all of its work is.
+func TestAnAgentOnItsFirstTaskIsLeftOutUntilItEnds(t *testing.T) {
 	o := newOrchard(t)
 	o.Live("s1")
 	main := made.Session(t, o.Folder, "s1", o.Real).At(clock(9, 0)).Asked("Build the orchard.")
@@ -135,6 +135,21 @@ func TestAnAgentStillRunningIsLeftOutUntilItEnds(t *testing.T) {
 	info, _ := os.Stat(log.Path)
 	if ids(l.Ended) != "before at-work" || len(l.Running) != 0 || l.Ended[1].Size != info.Size() {
 		t.Errorf("once it ended: %q, running %q", ids(l.Ended), ids(l.Running))
+	}
+}
+
+// TestAnAgentToldNothingYetIsNotAtWork: one that another start finds before Claude Code has
+// written its task into its log is in no lineage: there is nothing to say of it.
+func TestAnAgentToldNothingYetIsNotAtWork(t *testing.T) {
+	o := newOrchard(t)
+	o.Live("s1")
+	log := made.Agent(t, o.Folder, "s1", "new", "builder", o.Real).At(clock(10, 0)).Inserted("SubagentStart", "handover", "# Context for continuing this work")
+	if l := o.lineage(time.Time{}); l.Any() {
+		t.Errorf("before it is told anything: %+v", l)
+	}
+	log.Asked("Build it.")
+	if l := o.lineage(time.Time{}); ids(l.Running) != "new" || len(l.Ended) != 0 {
+		t.Errorf("once it is: %+v", l)
 	}
 }
 
@@ -168,7 +183,7 @@ func TestEachWayWorkEndsIsAnEnd(t *testing.T) {
 			o.Live("s1")
 			c.write(o.builder("s1", "one", clock(10, 0)))
 			l := o.lineage(time.Time{})
-			if ended := ids(l.Ended) == "one" && len(l.Running) == 0; ended != c.ended {
+			if ended := len(l.Running) == 0; ended != c.ended || ended && ids(l.Ended) != "one" || !ended && ids(l.Running) != "one" {
 				t.Errorf("ended %q, running %q", ids(l.Ended), ids(l.Running))
 			}
 		})
@@ -208,8 +223,9 @@ func TestWorkCutOffByARestartIsNotLost(t *testing.T) {
 }
 
 // TestAnAgentMessagedAgainIsRunningThenEndsLater: an agent that ended and was
-// messaged again goes in whole at its later end, after those that ended
-// meanwhile; as it stood before the message, it had ended, with what it had
+// messaged again is in the lineage as far as its report, where that stood among the
+// others' ends, and named as at work; at its later end it goes in whole, after those
+// that ended meanwhile. As it stood before the message, it had ended, with what it had
 // written by then.
 func TestAnAgentMessagedAgainIsRunningThenEndsLater(t *testing.T) {
 	o := newOrchard(t)
@@ -220,8 +236,8 @@ func TestAnAgentMessagedAgainIsRunningThenEndsLater(t *testing.T) {
 	main.At(clock(9, 31)).Notified("first", "completed")
 	o.builder("s1", "second", clock(10, 0)).At(clock(10, 30)).HandedBack("Second is built.")
 	first.At(clock(11, 0)).Asked("One more thing.").Said("On it.")
-	if l := o.lineage(time.Time{}); ids(l.Ended) != "second" || ids(l.Running) != "first" {
-		t.Errorf("messaged again: %q, running %q", ids(l.Ended), ids(l.Running))
+	if l := o.lineage(time.Time{}); ids(l.Ended) != "first second" || l.Ended[0].Size != written.Size() || !l.Ended[0].Ended.Equal(clock(9, 30)) || ids(l.Running) != "first" {
+		t.Errorf("messaged again: %q, the first as far as %d of %d, running %q", ids(l.Ended), l.Ended[0].Size, written.Size(), ids(l.Running))
 	}
 	first.At(clock(12, 0)).HandedBack("That too.")
 	if l := o.lineage(time.Time{}); ids(l.Ended) != "second first" || len(l.Running) != 0 {
@@ -230,6 +246,86 @@ func TestAnAgentMessagedAgainIsRunningThenEndsLater(t *testing.T) {
 	l := o.lineage(clock(10, 45))
 	if ids(l.Ended) != "first second" || l.Ended[0].Size != written.Size() {
 		t.Errorf("as it stood before the message: %q, the first as far as %d, not %d", ids(l.Ended), l.Ended[0].Size, written.Size())
+	}
+}
+
+// TestAnAgentAtWorkIsTakenAsFarAsItsLastReport: what it has reported on is finished work,
+// from its first task to the last it reported on, whole, and goes in at the time of that
+// report. The task it is on since doesn't, from what it was told on: nor one that a limit
+// or the person stopped, and that went on, which has no report yet.
+func TestAnAgentAtWorkIsTakenAsFarAsItsLastReport(t *testing.T) {
+	for name, c := range map[string]struct {
+		done func(*made.Log) // what it had finished, or nil
+		on   func(*made.Log) // what it did since
+	}{
+		"on its first":  {nil, func(l *made.Log) { l.Said("Digging.") }},
+		"on its second": {func(l *made.Log) { l.Said("Digging.").HandedBack("Dug.") }, func(l *made.Log) { l.Asked("Now plant.").Said("Planting.") }},
+		"on its third":  {func(l *made.Log) { l.HandedBack("Dug.").Asked("Now plant.").Ran("plant", "ok").Finished("Planted.") }, func(l *made.Log) { l.Asked("Now water.").Ran("water", "ok") }},
+		"just told":     {func(l *made.Log) { l.HandedBack("Dug.") }, func(l *made.Log) { l.Asked("Now plant.") }},
+		"stopped by a limit": {func(l *made.Log) { l.HandedBack("Dug.") }, func(l *made.Log) {
+			l.Asked("Now plant.").Said("Planting.").Failed("You've hit your limit").Asked("Go on.").Said("On.")
+		}},
+		"interrupted":         {func(l *made.Log) { l.HandedBack("Dug.") }, func(l *made.Log) { l.Asked("Now plant.").Said("Planting.").Interrupted().Asked("Go on.").Said("On.") }},
+		"the first, stopped":  {nil, func(l *made.Log) { l.Said("Digging.").Failed("You've hit your limit").Asked("Go on.").Said("On.") }},
+		"compacted meanwhile": {func(l *made.Log) { l.HandedBack("Dug.") }, func(l *made.Log) { l.Asked("Now plant.").Said("Planting.").Compacted("1. Half planted.").Said("On.") }},
+		"a report in the middle of a message": {func(l *made.Log) {
+			block := func(kind string, fields map[string]any) map[string]any {
+				fields["type"] = kind
+				return map[string]any{"message": map[string]any{"id": "msg_split", "role": "assistant", "model": "made-model", "content": []any{fields}, "stop_reason": "tool_use"}}
+			}
+			l.Add("assistant", block("text", map[string]any{"text": "Done."})).
+				Add("assistant", block("tool_use", map[string]any{"id": "toolu_split", "name": "SubagentHandback", "input": map[string]any{"message": "Dug."}})).
+				Add("assistant", block("text", map[string]any{"text": "And tidied."}))
+		}, func(l *made.Log) { l.Asked("Now plant.").Said("Planting.") }},
+		"woken, not told": {func(l *made.Log) { l.HandedBack("Dug.") }, func(l *made.Log) { l.Said("The watch has ended: all is well.") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOrchard(t)
+			o.Live("s1")
+			log := o.builder("s1", "one", clock(10, 0))
+			size := int64(0)
+			if c.done != nil {
+				c.done(log.At(clock(11, 0)))
+				info, err := os.Stat(log.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				size = info.Size()
+			}
+			c.on(log.At(clock(12, 0)))
+			all, _ := os.Stat(log.Path)
+			l := o.lineage(time.Time{})
+			if ids(l.Running) != "one" || l.Running[0].Size != all.Size() {
+				t.Fatalf("it is not at work, or not as far as it wrote: %+v", l.Running)
+			}
+			switch {
+			case c.done == nil && len(l.Ended) > 0:
+				t.Errorf("it has reported on nothing, and %d of its %d bytes go in", l.Ended[0].Size, all.Size())
+			case c.done != nil && (len(l.Ended) != 1 || l.Ended[0].Size != size || l.Ended[0].Ended.Before(clock(11, 0)) || !l.Ended[0].Ended.Before(clock(12, 0)) || !l.Ended[0].Began.Equal(clock(10, 0))):
+				t.Errorf("not the %d bytes it had reported on: %+v", size, l.Ended)
+			}
+		})
+	}
+}
+
+// TestNothingOutlivesItsSessionsProcess: an agent cut off with its session is not at work
+// once that is open again, in another process, though the session never says so. One that
+// went on since is.
+func TestNothingOutlivesItsSessionsProcess(t *testing.T) {
+	o := newOrchard(t)
+	made.Session(t, o.Folder, "s1", o.Real).At(clock(9, 0)).Asked("Build the orchard.").Launched("cut")
+	cut := o.builder("s1", "cut", clock(10, 0)).Said("Half way.")
+	o.LiveFrom("s1", clock(9, 0))
+	if l := o.lineage(time.Time{}); ids(l.Running) != "cut" {
+		t.Errorf("in the process it began in: ended %q", ids(l.Ended))
+	}
+	o.LiveFrom("s1", clock(11, 0))
+	if l := o.lineage(time.Time{}); ids(l.Ended) != "cut" || len(l.Running) != 0 {
+		t.Errorf("its session opened again: running %q", ids(l.Running))
+	}
+	cut.At(clock(12, 0)).Asked("Go on.").Said("Going on.")
+	if l := o.lineage(time.Time{}); ids(l.Running) != "cut" {
+		t.Errorf("messaged again there: ended %q", ids(l.Ended))
 	}
 }
 
@@ -466,6 +562,66 @@ func TestNoFinishedAgentIsPassedOver(t *testing.T) {
 	}
 	if compactions < 500 {
 		t.Errorf("only %d of them were found by one that compacted", compactions)
+	}
+}
+
+// TestNoFinishedTaskIsPassedOver: agents that do several tasks, side by side, some of them
+// compacting: each task is among the newest work for the first to have its context filled
+// after its end, though the agent that did it is on the next one then.
+func TestNoFinishedTaskIsPassedOver(t *testing.T) {
+	random := rand.New(rand.NewPCG(5, 6))
+	busy := 0
+	for range 500 {
+		list := workers(random, 9)
+		ends := make([][]time.Time, len(list)) // each one's reports, the last at its end
+		for i, w := range list {
+			for range random.IntN(4) {
+				ends[i] = append(ends[i], w.began.Add(time.Duration(1+random.IntN(int(w.ended.Sub(w.began)/time.Minute)-1))*time.Minute))
+			}
+			ends[i] = append(ends[i], w.ended)
+			slices.SortFunc(ends[i], time.Time.Compare)
+		}
+		for i := range list {
+			for _, done := range ends[i] {
+				who, at := -1, time.Time{}
+				for j, w := range list {
+					for _, filled := range append([]time.Time{w.began}, w.compacted...) {
+						if !filled.Before(done) && (who < 0 || filled.Before(at)) {
+							who, at = j, filled
+						}
+					}
+				}
+				if who < 0 || who == i {
+					continue // no one goes on from it, or the agent itself, whose own work it is
+				}
+				var l charge.Lineage
+				for j, w := range list {
+					if j == who || w.began.After(at) {
+						continue
+					}
+					for k := len(ends[j]) - 1; k >= 0; k-- {
+						if !ends[j][k].After(at) {
+							l.Ended = append(l.Ended, charge.Agent{Upto: logs.Upto{Path: fmt.Sprint(j)}, Began: w.began, Compacted: w.by(at), Ended: ends[j][k]})
+							break
+						}
+					}
+				}
+				slices.SortStableFunc(l.Ended, func(a, b charge.Agent) int { return a.Ended.Compare(b.Ended) })
+				if at != list[who].began {
+					l.Ended, l.Own = append(l.Ended, charge.Agent{Began: list[who].began, Compacted: list[who].by(at), Ended: at}), true
+				}
+				if list[i].ended.After(at) {
+					busy++
+				}
+				newest := l.Ended[len(l.Ended)-l.Newest():]
+				if !slices.ContainsFunc(newest, func(a charge.Agent) bool { return a.Path == fmt.Sprint(i) }) {
+					t.Fatalf("a task of agent %d of %v, ended %s, is not among the newest %d of %d that are found at %s", i, list, done.Format("15:04"), len(newest), len(l.Ended), at.Format("15:04"))
+				}
+			}
+		}
+	}
+	if busy < 500 {
+		t.Errorf("only %d of them were of an agent at work on another", busy)
 	}
 }
 

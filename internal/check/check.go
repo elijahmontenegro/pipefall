@@ -254,7 +254,7 @@ func (c checker) holds(in logs.Insertion, id string) {
 }
 
 // due says, of an agent that was given no handover, whether one was due: what
-// of its charge had ended when it started.
+// of its charge had ended when it started, or who was at work.
 func due(lineage charge.Lineage) string {
 	switch n := len(lineage.Ended); {
 	case n > 0:
@@ -262,7 +262,7 @@ func due(lineage charge.Lineage) string {
 		return fmt.Sprintf(", though %d of the charge's agents had ended, the newest %s (session %s): see the errors below",
 			n, newest.ID(), newest.Session())
 	case len(lineage.Running) > 0:
-		return " (none of the charge's agents had ended: those there were, were still running)"
+		return fmt.Sprintf(", though it was to be told who of its charge was at work, %d then: see the errors below", len(lineage.Running))
 	}
 	return " (its first agent: none earlier)"
 }

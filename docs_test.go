@@ -90,7 +90,8 @@ func TestEveryOptionIsDocumented(t *testing.T) {
 	}
 }
 
-// TestTheREADMEQuotesWhatANewAgentIsTold: word for word.
+// TestTheREADMEQuotesWhatANewAgentIsTold: word for word, of the record, and of another
+// agent at work.
 func TestTheREADMEQuotesWhatANewAgentIsTold(t *testing.T) {
 	data, err := os.ReadFile("README.md")
 	if err != nil {
@@ -102,7 +103,8 @@ func TestTheREADMEQuotesWhatANewAgentIsTold(t *testing.T) {
 			quoted = append(quoted, strings.Fields(words)...)
 		}
 	}
-	if got, want := strings.Join(quoted, " "), strings.Join(strings.Fields(transcript.ToANewAgent), " "); got != want {
+	told := transcript.ToANewAgent + "\n" + transcript.OfAnother("agent-a1b2c3", "\U0000276F Build the export button.")
+	if got, want := strings.Join(quoted, " "), strings.Join(strings.Fields(told), " "); got != want {
 		t.Errorf("the README quotes\n%s\nwhere a new agent is told\n%s", got, want)
 	}
 }

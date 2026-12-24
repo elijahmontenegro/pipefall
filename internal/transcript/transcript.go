@@ -75,8 +75,15 @@ func execute(lineage charge.Lineage, argv []string, stdout, stderr io.Writer, w 
 		fmt.Fprintf(stderr, "transcript: no Claude projects directory at %s\n  set CLAUDE_CONFIG_DIR if your install lives elsewhere\n", root)
 		return 2
 	}
-	if len(lineage.Ended) > 0 {
-		list, to := sourcesOf(lineage, "")
+	if lineage.Any() {
+		list, to, err := sourcesOf(lineage, "")
+		if err != nil {
+			fmt.Fprintln(stderr, "transcript:", err)
+			return 1
+		}
+		if len(list) == 0 {
+			return onlyAtWork(&a, to, stderr, w)
+		}
 		return renderDocument(&a, list, to, stdout, stderr, w)
 	}
 	// -l and --tags look in every project unless one is named.
@@ -96,7 +103,11 @@ func execute(lineage charge.Lineage, argv []string, stdout, stderr io.Writer, w 
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	list, to := sources(paths)
+	list, to, err := sources(paths)
+	if err != nil {
+		fmt.Fprintln(stderr, "transcript:", err)
+		return 1
+	}
 	return renderDocument(&a, list, to, stdout, stderr, w)
 }
 

@@ -72,9 +72,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	entries(stdout, name, project)
 	projectFolder := claude.SessionsFolder(project)
 	lineage := charge.LineageOf(projectFolder, name, "", time.Time{})
-	if len(lineage.Ended) == 0 {
-		fmt.Fprintf(stdout, "no earlier agent of %s has ended in %s: the next one starts with no handover\n", name, project)
-		running(stdout, lineage)
+	if !lineage.Any() {
+		fmt.Fprintf(stdout, "no earlier agent of %s in %s: the next one starts with no handover\n", name, project)
 		return 0
 	}
 	place := own.Place(a.Options["data"], projectFolder)
@@ -91,11 +90,16 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	held := logs.SessionIDs(rendering)
-	fmt.Fprintf(stdout, "agents handed on: %d of the %d that have ended, in the order they ended:\n", len(held), len(lineage.Ended))
+	fmt.Fprintf(stdout, "agents handed on: %d of the %d with work that has ended, in the order it ended:\n", len(held), len(lineage.Ended))
 	for _, agent := range lineage.Ended {
-		if slices.Contains(held, agent.ID()) {
-			fmt.Fprintf(stdout, "  %s (session %s), ended %s\n", agent.ID(), agent.Session(), agent.Ended.UTC().Format("2006-01-02 15:04 UTC"))
+		if !slices.Contains(held, agent.ID()) {
+			continue
 		}
+		how := "ended"
+		if atWork(lineage, agent) {
+			how = "still at work, as far as its last report,"
+		}
+		fmt.Fprintf(stdout, "  %s (session %s), %s %s\n", agent.ID(), agent.Session(), how, agent.Ended.UTC().Format("2006-01-02 15:04 UTC"))
 	}
 	running(stdout, lineage)
 	lines := text.SplitLines(rendering, false)
@@ -112,12 +116,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// running names the charge's agents still at work, whose work goes to no one
-// until they end.
+// running names the charge's agents still at work. The task each is on goes to no one
+// until it ends.
 func running(stdout io.Writer, lineage charge.Lineage) {
 	for _, agent := range lineage.Running {
-		fmt.Fprintf(stdout, "left out, still running: %s (session %s): it is handed on once it ends\n", agent.ID(), agent.Session())
+		fmt.Fprintf(stdout, "still at work: %s (session %s): the task it is on is left out until it ends, and the next one is told of it\n",
+			agent.ID(), agent.Session())
 	}
+}
+
+// atWork reports whether an agent whose work is handed on is still at work.
+func atWork(lineage charge.Lineage, agent charge.Agent) bool {
+	return slices.ContainsFunc(lineage.Running, func(a charge.Agent) bool { return a.Path == agent.Path })
 }
 
 // entries brings the settings entries up to date, and says what they do for

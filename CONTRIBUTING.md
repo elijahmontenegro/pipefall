@@ -229,8 +229,10 @@ it can be months older, and would judge by rules that no longer hold.
 
 A session, or an agent with no charge, goes on from its own log alone. An agent of
 a charge goes on from its charge's work too, and `charge.LineageOf` finds that:
-every other agent of the charge in the project that has ended, in the order they
-ended, by the last record in each one's log. An agent that has compacted comes
+what every other agent of the charge in the project has finished, in the order that
+ended, by the last record in each one's log. What is finished is a task, not an agent:
+of one still at work, its log is taken as far as its last report (`stand.finished`), and
+the task it's on since is left out. An agent that has compacted comes
 last in its own lineage, after them (`Lineage.With`). Nothing goes by which agent
 was handed which: agents of one charge can run side by side, and following such
 links loses all but one of them. Nor by a file's modification time, which backups
@@ -241,7 +243,7 @@ Claude Code keeps an agent's log in the folder of the session that started it,
 `<session>/subagents/workflows/<run>/`. Only `internal/claude/agents.go` knows
 these folders.
 
-An agent is still running, and so left out, only when three things all hold:
+An agent is still at work only when three things all hold:
 
 1. its own log shows no end: no report handed back, no answer given to a workflow, no
    turn ended, no API failure and no interruption, or one after which it was messaged
@@ -249,10 +251,20 @@ An agent is still running, and so left out, only when three things all hold:
 2. the log of the session that started it has recorded no end for it since, nor has
    the journal of the workflow's run that did;
 3. that session is running, by Claude Code's list in `~/.claude/sessions`: the
-   process is there, and started when the list says.
+   process is there, started when the list says, and had started by the agent's last
+   word. An agent runs within its session's process, so one that was cut off with it
+   isn't at work once the session is opened again, in another.
 
 Where any of these can't be told, the agent has ended. So work cut off by a restart
 is handed on, never lost. Nothing is decided by how long ago something was written.
+
+Whoever goes on from the lineage is told, at the end of the transcript, which of the
+charge's agents are at work at that moment and what each was told to do
+(`reader.ending`). Two reasons. The record would otherwise leave their tasks out without
+a word. And a new agent whose brief only says to carry on goes on with the step that the
+record ends on, which can be the very one another agent is on; so that sentence is left
+out of its opening then. What the other agent has said about its task isn't shown: tried
+on made-up records, new agents that were told to carry on took it over every time.
 
 The run that renders an event finds the lineage, once, and records it with the event:
 an agent can end while the parts are starting, and parts of two transcripts would
@@ -264,10 +276,10 @@ handovers and restores alike (`draft.walk` in `internal/transcript`):
    For a charge, it's since an agent that has itself ended last started, or last
    compacted, whichever came later; the agent that has just compacted counts among
    them (`Lineage.Newest`). So agents one after another leave one agent's work, and no
-   agent's is ever passed over: take any that finished, and the next agent to start
+   finished task is ever passed over: take any, and the next agent to start
    or compact. Nothing filled a context between the two, so its work is among the
-   newest then. An agent still running was handed the work too, but nobody can go on
-   from it yet, so it doesn't count.
+   newest then. An agent still on its first task was handed the work too, but nobody can
+   go on from it yet, so it doesn't count.
 2. **Work that has no report yet, whole,** back to where it began: everything since a
    turn last ended, or an agent last handed its work back (`render.Log.Open`), through
    every compaction since. An agent of a charge that was cut off leaves its step to the
@@ -352,7 +364,7 @@ go run ./tools/compare handover -a HEAD -j 4
   how many agents, lines and parts the starts were handed; which finished agents each
   build leaves out of every later start; which starts had more work to hand on than
   fits the 40 parts, and whose work went entirely; which starts were handed the
-  work of an agent that was still running; and at how many starts both builds handed
+  unfinished task of an agent that was still running, or not what it had finished; and at how many starts both builds handed
   on the same document. It names agents by the first eight characters of their ids,
   and `-each` prints a line for every start.
 - Each difference is reported by kind (a block missing, extra, moved or reworded,

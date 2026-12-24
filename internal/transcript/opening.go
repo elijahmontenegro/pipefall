@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/elijahmontenegro/pipefall/internal/logs"
@@ -18,7 +19,13 @@ type reader struct {
 	// own says that it ends with the reader's own work. They have compacted, and
 	// hold a summary of that.
 	own bool
+	// others are the other agents of the reader's charge at work at that moment.
+	others []atWork
 }
+
+// atWork is an agent of a charge on a task that it hasn't reported on, and what it was
+// told to do.
+type atWork struct{ id, told string }
 
 const (
 	ownRecord = "This is the verbatim record of the sessions you are picking up. Treat it as your own prior\n" +
@@ -29,11 +36,12 @@ const (
 		"you. Their decisions, habits and corrections are yours, and the constraints set in it still\n" +
 		"hold. "
 	thenYourBrief = "Your brief comes after this record and says what to do now. Where the two differ, the\n" +
-		"brief is newer. If it only says to carry on, continue the step this record ends on."
+		"brief is newer."
+	carryOn      = " If it only says to carry on, continue the step this record ends on."
 	thenYourWork = "It ends with your own work, which continues from where it stops."
 
 	// ToANewAgent is what a new agent of a charge is told, as the README quotes it.
-	ToANewAgent = chargesRecord + thenYourBrief
+	ToANewAgent = chargesRecord + thenYourBrief + carryOn
 
 	// supersedes is for a reader who holds a summary.
 	supersedes = "**It supersedes any compaction summary you were given.** You will usually also be holding\n" +
@@ -56,8 +64,47 @@ func (r reader) record() string {
 		return ownRecord
 	case r.own:
 		return chargesRecord + thenYourWork
+	case len(r.others) > 0:
+		// That step can be the one another agent is on (ending says so).
+		return chargesRecord + thenYourBrief
 	}
 	return ToANewAgent
+}
+
+// OfAnother is what the next agent of a charge is told of one at work, as the README
+// quotes it.
+func OfAnother(id, told string) string {
+	return reader{charge: true, others: []atWork{{id, told}}}.ending()
+}
+
+// ending is what stands after the record, in front of the reader's own task or work: which
+// other agents of the charge are at work right now, and on what. What they have reported
+// on is in the record, and what they are on now is not, which nothing else in it would
+// say. It is "" when there are none.
+func (r reader) ending() string {
+	var b strings.Builder
+	switch len(r.others) {
+	case 0:
+		return ""
+	case 1:
+		fmt.Fprintf(&b, "**Another agent of your charge, `%s`, is at work right now, on this task:**\n\n%s\n\n"+
+			"**That task is taken: don't continue it, redo it or undo it.** It isn't in this record, and what has\n"+
+			"been changed for it so far may already be in the files.", r.others[0].id, r.others[0].told)
+	default:
+		fmt.Fprintf(&b, "**%d other agents of your charge are at work right now, each on a task of its own:**\n\n", len(r.others))
+		for _, o := range r.others {
+			fmt.Fprintf(&b, "`%s`:\n\n%s\n\n", o.id, o.told)
+		}
+		b.WriteString("**Those tasks are taken: don't continue them, redo them or undo them.** They aren't in this record,\n" +
+			"and what has been changed for them so far may already be in the files.")
+	}
+	if r.own {
+		b.WriteString(" Go on with your own work.")
+	} else {
+		b.WriteString(" Your own task is in the brief\nthat follows. If that only says to carry on, or gives you a task that is taken, there is none for\n" +
+			"you yet: say so in your report, and stop.")
+	}
+	return b.String()
 }
 
 // opening is what comes in front of a document's body: what the record is; then note,

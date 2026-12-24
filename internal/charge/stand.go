@@ -14,6 +14,7 @@ import (
 // stand is how an agent's log stood at a time.
 type stand struct {
 	Agent
+	begun   bool // it held what the agent was told, or a reply of its own
 	replied bool // it held a reply of the agent's own
 	over    bool // it showed the agent's end
 	// active is the time of the conversation's last record then.
@@ -149,6 +150,7 @@ func standOf(log string, at time.Time) *stand {
 		if s.active.IsZero() {
 			s.active = stamp
 		}
+		s.begun = s.begun || kind == asked || kind == said
 		s.replied = s.replied || kind == said
 		// A message is written as several records, its words and each of its
 		// calls, all with its id: any of them can show the end. What calls
@@ -185,8 +187,41 @@ func (s *stand) running() bool {
 	case s.after != noTurn:
 		return true
 	}
-	return claude.Live(s.Session()) && !claude.EndedInItsRun(s.Path) &&
+	return claude.LiveSince(s.Session(), s.active) && !claude.EndedInItsRun(s.Path) &&
 		!endRecorded(claude.SessionLog(s.Path), strings.TrimPrefix(s.ID(), "agent-"), s.active)
+}
+
+// finished is the work of an agent still at work that it has reported on: its log up to
+// where the task it is on began, which is the first message after its last report, its
+// own or one to it. A task that an API failure or an interruption stopped, and that went
+// on since, has no report yet. ok is false while the agent is on its first.
+func (s *stand) finished() (done Agent, ok bool) {
+	done = s.Agent
+	// Read from the end back: where the task under way begins, as far as is known; and
+	// where it did before the message being read, whose records may lie apart.
+	cut, before := s.Size, s.Size
+	message, begins := "", false
+	logs.Backward(s.Path, s.Size, func(line []byte, end int64) bool {
+		if begins {
+			cut, begins = end, false
+		}
+		var e entry
+		if !read(line, &e) {
+			return true
+		}
+		kind, ends := e.turn()
+		if kind == said && (message == "" || e.Message.ID != message) {
+			message, before = e.Message.ID, cut
+		}
+		if kind == said && ends {
+			done.Size, ok = before, true
+			done.Ended, _ = logs.Time(e.Timestamp)
+			return false
+		}
+		begins = kind == said || kind == asked
+		return true
+	})
+	return done, ok
 }
 
 // lastCompaction is when a log last recorded a compaction, as far as it is taken,

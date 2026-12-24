@@ -60,7 +60,7 @@ func (r *run) prepare(args []string, stdin io.Reader) {
 		l := r.ev.lineage()
 		r.ev.Lineage = &l
 	}
-	if len(r.ev.Lineage.Ended) > 0 {
+	if r.ev.Lineage.Any() {
 		r.ev.Transcript = filepath.Join(r.place, Stem(*r.ev.Lineage, r.ev.Parts)+".md")
 	}
 	if !r.take(recorded == "") {
@@ -144,15 +144,20 @@ func (r *run) render() (Rendered, error) {
 	return done, nil
 }
 
-// Stem names one transcript: by the newest log it renders; by every log of the
-// lineage as far as it is taken, whether the last is its reader's own, the join its
-// parts are cut for, and this build of pipefall, so that it is made again when any of
-// them has changed; and by the parts it is kept within. So what `pipefall next`
+// Stem names one transcript: by the newest log it renders, or by an agent at work where
+// there is none; by every log of the lineage as far as it is taken, those of the agents
+// at work as far as they had been written, whether the last is its reader's own, the
+// join its parts are cut for, and this build of pipefall, so that it is made again when
+// any of them has changed; and by the parts it is kept within. So what `pipefall next`
 // rendered is what an agent started then is given, and never what the agent before it
 // was given back.
 func Stem(lineage charge.Lineage, count int) string {
 	h := sha256.New()
 	newest := ""
+	for _, a := range lineage.Running {
+		fmt.Fprintf(h, "at work: %s\n%d\n", a.Path, a.Size)
+		newest = claude.Stem(a.Path)
+	}
 	for _, a := range lineage.Ended {
 		fmt.Fprintf(h, "%s\n%d\n", a.Path, a.Size)
 		newest = claude.Stem(a.Path)
