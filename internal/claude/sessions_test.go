@@ -1,102 +1,98 @@
-package claude
+package claude_test
 
 import (
-	"encoding/json"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/claude"
+	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
 )
 
-// listed writes a session into Claude Code's list, as it writes one, with a
-// process and its start.
-func listed(t *testing.T, session string, pid int, start any) {
-	t.Helper()
-	listedFrom(t, session, pid, start, time.UnixMilli(1796083200000))
+func TestMain(m *testing.M) {
+	fixture.StandBy()
+	os.Exit(m.Run())
 }
 
-// listedFrom is listed, with when Claude Code says that the process began.
-func listedFrom(t *testing.T, session string, pid int, start any, began time.Time) {
-	t.Helper()
-	if err := os.MkdirAll(SessionsList(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	record := map[string]any{"pid": pid, "sessionId": session, "cwd": "/work/repo", "startedAt": began.UnixMilli(),
-		"version": "2.1.354", "kind": "interactive", "entrypoint": "cli", "status": "idle"}
-	if start != nil {
-		record["procStart"] = start
-	}
-	data, _ := json.Marshal(record)
-	if err := os.WriteFile(filepath.Join(SessionsList(), fmt.Sprintf("%d.json", pid)), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+// list is a made-up project whose list of running sessions a test writes.
+func list(t *testing.T) *fixture.Project {
+	p := fixture.New(t, 0)
+	p.Setenv()
+	return p
 }
 
-// started is this process's start as Claude Code records one here: the
-// system's own units, or, where they aren't known, as ps prints it.
-func started(t *testing.T) string {
-	t.Helper()
-	if start := proc.Self().Start; start != 0 {
-		return strconv.FormatUint(start, 10)
+// pids are processes' ids.
+func pids(list []claude.Process) []int {
+	var ids []int
+	for _, p := range list {
+		ids = append(ids, p.PID)
 	}
-	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(os.Getpid()))
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("ps on %s: %v", runtime.GOOS, err)
-	}
-	return strings.TrimSpace(string(out))
+	return ids
 }
 
-// TestASessionIsLiveWhileItsProcessRuns: a session is live while the process
-// Claude Code lists it with runs. One whose process was killed, its file left
-// behind and its id maybe another process's now, is not; nor is one with no
-// file, or a file that says nothing to compare. A .key file is never read.
-func TestASessionIsLiveWhileItsProcessRuns(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if LiveSince("one", time.Time{}) {
-		t.Error("with no list, a session is live")
+// TestASessionsProcessesAreThoseThatRun: those that Claude Code lists it with that are
+// running. One whose process was killed, its file left behind and its id maybe another
+// process's now, isn't; nor is one with no file, or whose file says nothing to compare,
+// or can't be read. A .key file is never read.
+func TestASessionsProcessesAreThoseThatRun(t *testing.T) {
+	p := list(t)
+	self := proc.Self()
+	if n := len(claude.Running("one")); n != 0 {
+		t.Errorf("with no list, a session has %d processes", n)
 	}
-	listed(t, "one", os.Getpid(), started(t))
-	if !LiveSince("one", time.Time{}) {
-		t.Error("a session whose process runs is not live")
+	p.Live("one")
+	if got := pids(claude.Running("one")); !slices.Equal(got, []int{self.PID}) {
+		t.Errorf("a session whose process runs has the processes %v", got)
 	}
-	if LiveSince("two", time.Time{}) || LiveSince("", time.Time{}) {
-		t.Error("a session not listed is live")
+	for _, other := range []string{"two", ""} {
+		if n := len(claude.Running(other)); n != 0 {
+			t.Errorf("session %q, which isn't listed, has %d processes", other, n)
+		}
 	}
-	listed(t, "one", os.Getpid(), "1")
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		if LiveSince("one", time.Time{}) {
+	// A field of a shape that isn't known hides nothing else.
+	p.List("one", self, map[string]any{"status": map[string]any{"is": "idle"}, "name": 7})
+	if got := claude.Running("one"); len(got) != 1 || got[0].Status != "" || got[0].Name != "" || got[0].Kind != claude.Interactive {
+		t.Errorf("with fields of other shapes: %+v", got)
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" { // elsewhere a start is told in words
+		p.List("one", proc.Process{PID: self.PID, Start: self.Start + 1}, nil)
+		if n := len(claude.Running("one")); n != 0 {
 			t.Error("another process that was given the id is taken for the session's")
 		}
 	}
-	// Nothing of a session outlives its process: one opened again was not running
-	// before that.
-	began := time.Now().Add(-time.Hour)
-	listedFrom(t, "one", os.Getpid(), started(t), began)
-	for at, live := range map[time.Time]bool{began.Add(-time.Minute): false, began.Add(time.Minute): true, {}: true} {
-		if LiveSince("one", at) != live {
-			t.Errorf("a session whose process began at %s is live since %s: %v", began, at, !live)
-		}
+	p.List("one", self, map[string]any{"procStart": nil})
+	if n := len(claude.Running("one")); n != 0 {
+		t.Error("a process whose start isn't told runs the session")
 	}
-	listed(t, "one", os.Getpid(), nil)
-	if LiveSince("one", time.Time{}) {
-		t.Error("a session whose process's start isn't known is live")
+	os.Remove(p.Entry(self))
+	p.List("one", proc.Process{PID: 1 << 30, Start: self.Start}, nil)
+	os.WriteFile(filepath.Join(claude.SessionsList(), "7.json"), []byte(`{"sessionId":"one"`), 0o600)
+	os.WriteFile(filepath.Join(claude.SessionsList(), "8.key"), []byte(`{"sessionId":"one","procStart":"1"}`), 0o600)
+	if got := claude.Running("one"); len(got) != 0 {
+		t.Errorf("a process that is gone, half a file and a secret make %+v", got)
 	}
-	listed(t, "one", 1<<30, started(t))
-	if LiveSince("one", time.Time{}) {
-		t.Error("a session whose process is gone is live")
+}
+
+// TestWhatTheListSaysOfAProcess: with each comes what the list says of it, and the one
+// that began first is the first.
+func TestWhatTheListSaysOfAProcess(t *testing.T) {
+	p := list(t)
+	other, _ := fixture.Another(t)
+	began, since := time.Now().Add(-3*time.Hour).Truncate(time.Millisecond), time.Now().Add(-time.Minute).Truncate(time.Millisecond)
+	p.List("one", other, map[string]any{"startedAt": began.Add(time.Hour).UnixMilli(), "name": "Orchard", "status": "busy"})
+	p.List("one", proc.Self(), map[string]any{"startedAt": began.UnixMilli(), "status": "idle", "statusUpdatedAt": since.UnixMilli()})
+	got := claude.Running("one")
+	if len(got) != 2 {
+		t.Fatalf("the processes: %+v", got)
 	}
-	os.WriteFile(filepath.Join(SessionsList(), "7.json"), []byte("{"), 0o600)
-	os.WriteFile(filepath.Join(SessionsList(), "8.key"), []byte(`{"sessionId":"three","procStart":"1"}`), 0o600)
-	if LiveSince("three", time.Time{}) {
-		t.Error("a .key file was read")
+	if a := got[0]; a.PID != proc.Self().PID || !a.Began.Equal(began) || a.Status != "idle" || !a.Since.Equal(since) || a.Name != "" || a.Kind != "interactive" {
+		t.Errorf("the first: %+v", a)
+	}
+	if b := got[1]; b.PID != other.PID || !b.Began.Equal(began.Add(time.Hour)) || b.Status != "busy" || !b.Since.IsZero() || b.Name != "Orchard" {
+		t.Errorf("the second: %+v", b)
 	}
 }

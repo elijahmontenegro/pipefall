@@ -250,10 +250,17 @@ An agent is still at work only when three things all hold:
    again;
 2. the log of the session that started it has recorded no end for it since, nor has
    the journal of the workflow's run that did;
-3. that session is running, by Claude Code's list in `~/.claude/sessions`: the
-   process is there, started when the list says, and had started by the agent's last
-   word. An agent runs within its session's process, so one that was cut off with it
-   isn't at work once the session is opened again, in another.
+3. that session is running, by Claude Code's list in `~/.claude/sessions`, in the
+   process the agent works in: the process is there, started when the list says, and is
+   the one that started the agent or sent it its last message, so it had begun by then
+   (`stand.hosted`). An agent ends with that process. The agent's own last word doesn't
+   show which that is: a session can be open in two processes at once, and one of them
+   can be stopped by its process ID, which nothing records. Nor does a note of the
+   session's that the agent was `stopped`: a session that's opened again writes one for
+   each agent whose end it doesn't find in the log, and it's wrong while the process
+   before it still runs. Only a background session is different. Claude Code takes its
+   agents along from one process to the next, so there any process will do, and that note
+   is the only sign of one that didn't come along.
 
 Where any of these can't be told, the agent has ended. So work cut off by a restart
 is handed on, never lost. Nothing is decided by how long ago something was written.

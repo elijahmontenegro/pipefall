@@ -8,15 +8,19 @@
 package fixture
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -355,21 +359,72 @@ func (p *Project) Agent(id, agentType string, replied bool, meta []byte, age tim
 
 // Live lists a session among those running now, as Claude Code lists them: with
 // this test's process, which runs while the test does.
-func (p *Project) Live(session string) { p.LiveFrom(session, time.Time{}) }
+func (p *Project) Live(session string) { p.List(session, proc.Self(), nil) }
 
 // LiveFrom is Live for a session whose process began at a time, as Claude Code says of
 // each: one opened again runs in a new process.
 func (p *Project) LiveFrom(session string, began time.Time) {
-	self := proc.Self()
-	listed := map[string]any{"pid": self.PID, "sessionId": session, "kind": "interactive",
-		"procStart": strconv.FormatUint(max(self.Start, 1), 10)}
-	if !began.IsZero() {
-		listed["startedAt"] = began.UnixMilli()
+	p.List(session, proc.Self(), map[string]any{"startedAt": began.UnixMilli()})
+}
+
+// List lists a session with a process, in the way of Live. more is what else its entry
+// says, or says otherwise; what is nil there, the entry leaves out.
+func (p *Project) List(session string, by proc.Process, more map[string]any) {
+	p.t.Helper()
+	listed := map[string]any{"pid": by.PID, "sessionId": session, "kind": "interactive", "entrypoint": "cli",
+		"procStart": strconv.FormatUint(max(by.Start, 1), 10)}
+	for k, v := range more {
+		if listed[k] = v; v == nil {
+			delete(listed, k)
+		}
 	}
 	data, _ := json.Marshal(listed)
-	folder := filepath.Join(p.Claude, "sessions")
-	must(p.t, os.MkdirAll(folder, 0o755))
-	must(p.t, os.WriteFile(filepath.Join(folder, strconv.Itoa(self.PID)+".json"), data, 0o644))
+	must(p.t, os.MkdirAll(filepath.Dir(p.Entry(by)), 0o755))
+	must(p.t, os.WriteFile(p.Entry(by), data, 0o644))
+}
+
+// Entry is the file that lists a process's session.
+func (p *Project) Entry(by proc.Process) string {
+	return filepath.Join(p.Claude, "sessions", strconv.Itoa(by.PID)+".json")
+}
+
+// Another starts another process, which does nothing until the test ends or stop is
+// called: a session's second one. The test's TestMain calls StandBy first.
+func Another(t *testing.T) (p proc.Process, stop func()) {
+	t.Helper()
+	exe, err := os.Executable()
+	must(t, err)
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), "PIPEFALL_TEST_STANDBY=1")
+	stdin, err := cmd.StdinPipe() // kept open: the process waits for its end
+	must(t, err)
+	stdout, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, cmd.Start())
+	stop = sync.OnceFunc(func() {
+		stdin.Close()
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	t.Cleanup(stop)
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	must(t, err)
+	p, ok := proc.Parse(line)
+	if !ok {
+		t.Fatalf("the other process says it is %q", line)
+	}
+	return p, stop
+}
+
+// StandBy is what the test's own program does where Another started it: it says which
+// process it is, and waits until that lets go of it. Otherwise it does nothing.
+func StandBy() {
+	if os.Getenv("PIPEFALL_TEST_STANDBY") == "" {
+		return
+	}
+	fmt.Println(proc.Self())
+	io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
 }
 
 // exactOnly is the characters of a matcher Claude Code compares as exact
