@@ -84,6 +84,20 @@ func moment(ms int64) time.Time {
 	return time.UnixMilli(ms)
 }
 
+// Copies are the processes of a session that is running more than once, in each of which
+// it goes on as if it were the only one; and nil for any other. That is never meant. A
+// session that was opened in a terminal can be opened again in a second one, or stay behind
+// in a process whose terminal is gone. But several processes can share a background
+// session, as they should, so where one of them is of any other kind than Interactive,
+// nothing is wrong.
+func Copies(session string) []Process {
+	list := Running(session)
+	if len(list) < 2 || slices.ContainsFunc(list, func(p Process) bool { return p.Kind != Interactive }) {
+		return nil
+	}
+	return list
+}
+
 // SessionName is what a session running now is called, or "".
 func SessionName(session string) string {
 	for _, p := range Running(session) {

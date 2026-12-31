@@ -92,9 +92,11 @@ into the user's `settings.json`, where they do the work:
 | 1 `restore prepare` | Before a compaction, in the background |
 | 1 `restore ask` | Before a compaction, and Claude Code waits for it: it adds what a PreCompact hook prints to its instructions for the summary, as it does what a person types after `/compact` |
 | 1 `upkeep` | A session starts |
+| 1 `tell` | A session is opened again |
+| 1 `tell` | With every message: a person's, a scheduled task's, another session's, or a background agent's report |
+| 1 `tell` | Before Claude calls `Agent`, `Workflow` or `SendMessage` |
 
-A part, of either kind, has 180 seconds: `internal/parts/times.go` says why. An
-agent that isn't a charge starts no pipefall process until it's compacted. The
+A part, of either kind, has 180 seconds: `internal/parts/times.go` says why. The
 upkeep keeps the list of charges current: it records each project's at a session's
 start, and writes the entries again only when the list changes. `pipefall next`
 does the same, so a charge made in the middle of a session is named before its
@@ -322,6 +324,55 @@ shows just the habits it happened to need. Two measurements stand behind the num
 Less would lose some of both. Much more would add little for what it costs: a line is
 about 40 tokens, so 2,000 lines are about 80,000.
 
+## What whoever is about to act is told
+
+`pipefall tell` (`internal/tell`) follows one rule: tell whoever is about to act what they
+need to know, at the moment they act, and refuse only what is never right.
+
+What is never right is a session that is running twice (`claude.Copies`): two or more
+processes on Claude Code's list each have this session, each is running and is the one
+listed, by its start, and each is of the kind `interactive`. It's the last that keeps
+healthy sessions out. Claude Code moves a background session from process to process
+under one ID, and the terminal that shows it can be on the list too. So if any of the
+processes is of another kind, or one nobody has seen yet, the hook says nothing. A false
+alarm would be the worst fault it could have, as it would refuse agents to a session
+that's fine. For the same reason a double is looked at again 1.5 seconds later. When one
+copy closes, it's off the list at once (0.01 s, though its process went on for 5 s to run
+a hook).
+
+What it says stays in the conversation, and Claude Code shows it again each time that is
+opened. So the message says itself how to tell when it's over. It also says how pipefall
+knows, as a model does well to distrust a command that comes from nowhere. None of it gets
+into a record: it's of the moment, and a record is read later.
+
+Saying how to tell that it's over isn't enough. Tried on three real sessions, two noticed
+that the warnings had stopped, and one went on refusing, as the old ones were still in its
+conversation. So once Claude has been told, or refused a call, the hook leaves a mark:
+`<session>.twice`, in the project's folder of `state/`. The first message after only one
+copy is left takes that away, and says that it's over. Taking it away is what decides who
+says so, so of two registrations only one does. The mark is kept for 30 days like the rest
+there, and not for one, as claims are: someone can come back to a session after a weekend.
+A session has to be down to one process for it. Where one copy was sent to the background
+there's no double to speak of any more, but it still runs in two places.
+
+The hook runs with every message of every session, so it's held to more than the others:
+
+- **It never exits with 2.** On these events that has Claude Code block the call, or take
+  the person's message away, and it's what a Go program exits with when it panics. So a
+  panic ends in `tell.Main`, and one in another goroutine is handed to whoever waits for
+  it (`claude.AtOnce`). What can't be recovered from ends the program with a signal
+  (`debug.SetTraceback("crash")`), except on Windows, where Go exits with 2 even then.
+- **With nothing to say it leaves nothing behind:** no claim, no note, no file. A session
+  that never ran twice only has it look for a mark that isn't there.
+- **Its runs prove nothing.** A new version on trial is judged by how its runs end, and ten
+  messages would prove one that never handed anything on. So these note only that they
+  failed (`health.WatchFaults`).
+- **A new version is sent a message and an agent's start before it's switched to**
+  (`update.TrialRun`), and must answer both with silence. Every later version has to take
+  those same two, as it does the agent's start of no charge.
+
+(Measured on 2.1.358 in a scratch home, with a stand-in for the API.)
+
 ## What pipefall asks of the summary
 
 The record holds the words, and the summary what Claude Code's model makes of them.
@@ -413,7 +464,7 @@ make two releases into a scratch repository.
 | Where | What |
 | --- | --- |
 | `cmd/pipefall/` | The command, and the tests that run it whole |
-| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), what the hooks put in (`carry`, the pipeline; `charge`, which work it is; `parts`, the cut and the order; `check` and `missing`, whether it went in), installing and updating (`register`, `hooks`, `settings`, `update`, `own`) |
+| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), what the hooks put in (`carry`, the pipeline; `charge`, which work it is; `parts`, the cut and the order; `check` and `missing`, whether it went in) and what they say (`tell`), installing and updating (`register`, `hooks`, `settings`, `update`, `own`) |
 | `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its one hook, and the launcher it runs |
 | `skill/`, `templates/`, `docs/` | The skills pipefall installs, and what they carry |
 | `install.sh`, `install.ps1` | The one-line installers |

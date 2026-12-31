@@ -128,7 +128,7 @@ func activate(rec *own.Record, res *Result, src, version string, events hooks.Ev
 	madeSkill, err = transcriptSkill.install()
 	rec.Made.AddFolders(madeSkill...)
 	if err != nil {
-		note("the transcript skill", err)
+		own.Note("the transcript skill", err)
 	}
 	rec.Version, rec.Binary, rec.Installed = version, res.Binary, time.Now().UTC()
 	return nil

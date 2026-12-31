@@ -5,10 +5,11 @@
 //
 // The plugin's file holds one entry, the upkeep at a session's start, which
 // installs pipefall's program and its entries in the user's settings. Those
-// entries do the work, and fire only where there is work to do: at the start
-// of an agent of a charge, through a SubagentStart matcher that names the
-// charges exactly, and when a session or an agent, of any kind, compacts. An
-// agent of any other type starts with no pipefall process at all.
+// entries do the work. Nearly all of them fire only where there is work to do: at
+// the start of an agent of a charge, through a SubagentStart matcher that names the
+// charges exactly, and when a session or an agent, of any kind, compacts. Only
+// `tell` runs besides, with every message and before Claude starts an agent of any
+// type or messages one, to see whether there is something to say.
 //
 // Every entry is in exec form, `command` plus `args`: Claude Code spawns the
 // binary with no shell, on every platform. The plugin names
@@ -52,7 +53,16 @@ const (
 	// UpkeepTimeout is the upkeep's, at a session's start: it installs or
 	// refreshes pipefall's program, its settings entries and its skills.
 	UpkeepTimeout = 60
+
+	// TellTimeout is that of `tell`, which runs with every message, and holds it up until
+	// it returns. That takes a tenth of a second, and a second or two more where there is
+	// something to say. Past this, Claude Code goes on without it.
+	TellTimeout = 10
 )
+
+// acts are the calls that `tell` runs before: those by which Claude starts an agent, or
+// has one go on.
+const acts = "Agent|SendMessage|Workflow"
 
 // Hook is one hook entry.
 type Hook struct {
@@ -71,9 +81,11 @@ type Group struct {
 
 // Events is pipefall's entries for each event it handles.
 type Events struct {
-	SubagentStart []Group `json:"SubagentStart,omitempty"`
-	SessionStart  []Group `json:"SessionStart,omitempty"`
-	PreCompact    []Group `json:"PreCompact,omitempty"`
+	SubagentStart    []Group `json:"SubagentStart,omitempty"`
+	SessionStart     []Group `json:"SessionStart,omitempty"`
+	PreCompact       []Group `json:"PreCompact,omitempty"`
+	UserPromptSubmit []Group `json:"UserPromptSubmit,omitempty"`
+	PreToolUse       []Group `json:"PreToolUse,omitempty"`
 }
 
 // Event is one event, by its name, and the entries for it.
@@ -88,6 +100,8 @@ func (e Events) Each() []Event {
 		{"SubagentStart", e.SubagentStart},
 		{"SessionStart", e.SessionStart},
 		{"PreCompact", e.PreCompact},
+		{"UserPromptSubmit", e.UserPromptSubmit},
+		{"PreToolUse", e.PreToolUse},
 	}, func(x Event) bool { return len(x.Groups) == 0 })
 }
 
@@ -150,14 +164,16 @@ func Named(matcher string) ([]string, bool) {
 //     --parts N`;
 //   - PreCompact, every trigger: one async entry, `restore prepare`, and one that
 //     Claude Code waits for, `restore ask`;
-//   - SessionStart at a session's start: one entry, `upkeep`.
+//   - SessionStart at a session's start: one entry, `upkeep`;
+//   - SessionStart as a session is opened again, UserPromptSubmit, and PreToolUse for
+//     the calls that start an agent or message one: one entry each, `tell`.
 func For(command string, charges []string) Events {
 	e := compaction(command)
 	if matcher := Matcher(charges); matcher != "" {
 		e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover")}}
 	}
 	e.SessionStart = append(e.SessionStart, Group{Matcher: "startup", Hooks: []Hook{upkeep(command)}})
-	return e
+	return e.telling(command)
 }
 
 // Watched gives the entries of a version on trial, run as command: those of
@@ -187,6 +203,16 @@ func Managed(command string, charges []string) Events {
 		matcher = "*"
 	}
 	e.SubagentStart = []Group{{Matcher: matcher, Hooks: numbered(command, "handover")}}
+	return e.telling(command)
+}
+
+// telling is e with the entries of `tell`: as a session is opened again, with every
+// message, and before Claude starts an agent or messages one.
+func (e Events) telling(command string) Events {
+	tell := Hook{Type: "command", Command: command, Args: []string{"tell"}, Timeout: TellTimeout}
+	e.SessionStart = append(e.SessionStart, Group{Matcher: "resume", Hooks: []Hook{tell}})
+	e.UserPromptSubmit = []Group{{Hooks: []Hook{tell}}}
+	e.PreToolUse = []Group{{Matcher: acts, Hooks: []Hook{tell}}}
 	return e
 }
 

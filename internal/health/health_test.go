@@ -71,6 +71,42 @@ func TestARunOnTrialIsNoted(t *testing.T) {
 	}
 }
 
+// TestARunWithEveryMessageIsNotedOnlyWhereItFails: a hundred that end well, and one that is
+// stopped, leave nothing and prove nothing; one that fails is noted, and fails the version.
+// Where no version is on trial, that isn't noted either.
+func TestARunWithEveryMessageIsNotedOnlyWhereItFails(t *testing.T) {
+	setup(t)
+	since := time.Now().UTC().Add(-2 * Week)
+	record := own.Record{Version: "0.3.0", Previous: "0.2.0", OnTrial: &since}
+	own.Write(record)
+	release.Version = "0.3.0"
+	own.Self = func() string { return own.Binary("0.3.0") }
+	for range 100 {
+		WatchFaults("tell")()
+	}
+	WatchFaults("tell") // stopped before it ended
+	if _, err := os.Stat(Dir("0.3.0")); !os.IsNotExist(err) {
+		t.Errorf("runs that ended well were noted: %v", err)
+	}
+	if v, why := Judge("0.3.0", since, time.Now()); v != Undecided {
+		t.Errorf("messages alone, over two weeks: %v %s", v, why)
+	}
+	ended := WatchFaults("tell")
+	Fault(errors.New("panic: something\nstack"))
+	record.OnTrial = nil
+	own.Write(record)
+	ended()
+	if _, err := os.Stat(Dir("0.3.0")); !os.IsNotExist(err) {
+		t.Errorf("with no version on trial, a failure was noted: %v", err)
+	}
+	record.OnTrial = &since
+	own.Write(record)
+	ended()
+	if v, why := Judge("0.3.0", since, time.Now()); v != Failed || !strings.Contains(why, "(tell) failed: panic: something") {
+		t.Errorf("one that panicked: %v %s", v, why)
+	}
+}
+
 func TestJudge(t *testing.T) {
 	setup(t)
 	now := time.Now()

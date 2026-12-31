@@ -17,6 +17,7 @@ package own
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -39,6 +40,17 @@ func State() string {
 		return filepath.Clean(v)
 	}
 	return filepath.Join(Dir(), "state")
+}
+
+// Note appends a failure that is no one conversation's to the state folder's errors.log.
+func Note(what string, err error) {
+	os.MkdirAll(State(), 0o755)
+	f, openErr := os.OpenFile(filepath.Join(State(), "errors.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if openErr != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s %s, then\n%v\n\n", time.Now().UTC().Format(time.RFC3339), what, err)
 }
 
 // Place is where pipefall keeps what it makes for a project, all of it in one

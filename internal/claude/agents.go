@@ -105,8 +105,17 @@ func logIn(folders iter.Seq[string], id string) string {
 }
 
 // AgentLogs are the logs of the agents that a project's sessions started.
-func AgentLogs(projectFolder string) []string {
-	folders := slices.Collect(logFolders(sessionFolders(projectFolder)))
+func AgentLogs(projectFolder string) []string { return logsIn(sessionFolders(projectFolder)) }
+
+// AgentLogsOf are the logs of the agents that the session whose log is at sessionLog
+// started.
+func AgentLogsOf(sessionLog string) []string {
+	return logsIn([]string{strings.TrimSuffix(SessionLog(sessionLog), ".jsonl")})
+}
+
+// logsIn are the logs of the agents of sessions, given by their folders.
+func logsIn(sessions []string) []string {
+	folders := slices.Collect(logFolders(sessions))
 	found := make([][]string, len(folders))
 	AtOnce(len(folders), func(i int) {
 		entries, _ := os.ReadDir(folders[i])
@@ -206,13 +215,29 @@ func EndedInItsRun(log string) bool {
 // its start says, or "". A restart once left an agent's meta file as nothing but
 // null bytes, and the agent was passed over for an older one.
 func AgentType(log string) string {
-	data, err := os.ReadFile(MetaFile(log))
-	var fields map[string]any
-	if err != nil || !utf8.Valid(data) || json.Unmarshal(data, &fields) != nil || fields == nil {
+	fields := meta(log)
+	if fields == nil {
 		return hookType(log)
 	}
 	agentType, _ := fields["agentType"].(string)
 	return agentType
+}
+
+// AgentName is the name that Claude gave the agent whose log this is, by which it can
+// message it, or "". Few have one.
+func AgentName(log string) string {
+	name, _ := meta(log)["name"].(string)
+	return name
+}
+
+// meta is what the meta file of an agent's log says, or nil where it can't be read.
+func meta(log string) map[string]any {
+	data, err := os.ReadFile(MetaFile(log))
+	var fields map[string]any
+	if err != nil || !utf8.Valid(data) || json.Unmarshal(data, &fields) != nil {
+		return nil
+	}
+	return fields
 }
 
 // MetaFile is the meta file Claude Code writes beside an agent's log.

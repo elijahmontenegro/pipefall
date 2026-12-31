@@ -12,6 +12,8 @@
 //	                                       agent's, with no ID)
 //	pipefall transcript [SESSION ...]      render a session as a readable document
 //	pipefall upkeep                        the SessionStart hook at a session's start
+//	pipefall tell                          the hook with every message, and before Claude starts an
+//	                                       agent or messages one: a session that is running twice
 //	pipefall install [--exact]             install pipefall's own copy, from this binary
 //	pipefall update                        update the own copy now
 //	pipefall uninstall                     take out everything pipefall put in
@@ -24,7 +26,8 @@
 // command it does nothing and exits 0, so a hook that runs it bare never
 // blocks anything. It never exits 2, which a hook's exit status means to
 // Claude Code as "block": a panic is recovered and reported, and the hook
-// exits 0.
+// exits 0. One that nothing can recover from, as where the memory is full, ends
+// the program with a signal instead. Only on Windows is it still a 2.
 package main
 
 import (
@@ -44,11 +47,13 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/register"
 	"github.com/elijahmontenegro/pipefall/internal/release"
+	"github.com/elijahmontenegro/pipefall/internal/tell"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
 	"github.com/elijahmontenegro/pipefall/internal/update"
 )
 
 func main() {
+	debug.SetTraceback("crash")
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -69,6 +74,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) (status int) 
 		ended()
 	}()
 	switch name {
+	case "tell":
+		ended = health.WatchFaults(name)
+		return tell.Main(stdin, stdout)
 	case "handover", "restore":
 		command := name
 		if len(rest) > 0 && rest[0] == "prepare" {
@@ -126,6 +134,7 @@ const usage = `usage: pipefall <command> [arguments]
 commands:
   handover   the SubagentStart hook: one part of a charge's handover
   restore    the hooks that put a session's record back after it compacts
+  tell       the hook that says when a session is running twice
   next       what a charge's next agent will be given
   check      whether an agent started, or a restore went in, as it should
   install    install pipefall's own copy, its settings entries and its skill
@@ -146,8 +155,8 @@ The hook entries that run pipefall, as the "hooks" of a settings file.
                for the charges there are
   --managed    the entries an administrator adds to managed settings, where
                hooks from people's own settings are locked
-  --charges    the charges whose agents' starts run pipefall (with --managed,
-               by default every agent's start)
+  --charges    the charges whose agents start with a handover (with --managed,
+               by default it is looked for at every agent's start)
   --command    the program the entries run (with --managed, by default
                pipefall, found on the PATH)
 `

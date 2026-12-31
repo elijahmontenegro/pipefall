@@ -7,7 +7,8 @@
 // one that says how it failed: a panic, recovered. A run that never ends
 // leaves its start note behind with a process that is gone: it crashed, or
 // was stopped. The version before, still installed, runs the session-start
-// upkeep during the trial, and reads these notes there (Judge).
+// upkeep during the trial, and reads these notes there (Judge). A run that comes
+// with every message notes itself only where it failed (WatchFaults).
 package health
 
 import (
@@ -67,35 +68,63 @@ const Render = "restore prepare"
 // own copy and its version is on trial, and returns what notes how it ended.
 // Elsewhere it does nothing.
 func Watch(command string) func() {
-	if !own.IsOwn() {
-		return func() {}
-	}
-	rec, ok := own.Read()
-	if !ok || rec.OnTrial == nil || rec.Version != release.Version {
-		return func() {}
-	}
-	dir := Dir(release.Version)
-	if os.MkdirAll(dir, 0o755) != nil {
-		return func() {}
-	}
-	self := proc.Self()
-	base := filepath.Join(dir, fmt.Sprintf("%d-%d", self.PID, self.Start))
+	base, ok := onTrial()
 	n := note{Command: command, Started: time.Now().UTC()}
-	data, _ := json.Marshal(n)
-	if os.WriteFile(base+".run", data, 0o644) != nil {
+	if !ok || n.write(base+".run") != nil {
 		return func() {}
 	}
 	return func() {
-		n.Ended = time.Now().UTC()
-		ext := ".ok"
-		if err := Faulted(); err != nil {
-			n.Error, ext = err.Error(), ".fail"
-		}
-		data, _ := json.Marshal(n)
-		if os.WriteFile(base+ext, data, 0o644) == nil {
+		if n.end(base) == nil {
 			os.Remove(base + ".run")
 		}
 	}
+}
+
+// WatchFaults is Watch for a run that is no proof of its version: one that comes with every
+// message, has nothing to do, and can be stopped by the person's next key. Were these
+// noted as others are, ten messages would prove a version that never handed anything on,
+// and one that was stopped would fail it. So one that ends well leaves nothing; only
+// one that failed is noted.
+func WatchFaults(command string) func() {
+	n := note{Command: command, Started: time.Now().UTC()}
+	return func() {
+		if Faulted() == nil {
+			return
+		}
+		if base, ok := onTrial(); ok {
+			n.end(base)
+		}
+	}
+}
+
+// onTrial is what the notes of this run are named, before their extension, where this
+// binary is pipefall's own copy and its version is on trial.
+func onTrial() (base string, ok bool) {
+	if !own.IsOwn() {
+		return "", false
+	}
+	rec, there := own.Read()
+	dir := Dir(release.Version)
+	if !there || rec.OnTrial == nil || rec.Version != release.Version || os.MkdirAll(dir, 0o755) != nil {
+		return "", false
+	}
+	self := proc.Self()
+	return filepath.Join(dir, fmt.Sprintf("%d-%d", self.PID, self.Start)), true
+}
+
+func (n note) write(path string) error {
+	data, _ := json.Marshal(n)
+	return os.WriteFile(path, data, 0o644)
+}
+
+// end notes that the run ended, and how.
+func (n note) end(base string) error {
+	n.Ended = time.Now().UTC()
+	if err := Faulted(); err != nil {
+		n.Error = err.Error()
+		return n.write(base + ".fail")
+	}
+	return n.write(base + ".ok")
 }
 
 // Verdict is how a version on trial stands.

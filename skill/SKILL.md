@@ -133,6 +133,12 @@ PowerShell, start each with `& `.
   one already at work is not told of the new one. `"${PIPEFALL}" next` names who is at
   work. Two that you start in the same message may not see each other yet: say in each
   one's first message what the other does.
+- **If you are told that this session is running twice,** another process has the same
+  session open, and an agent you believe stopped may be at work there. Do what the message
+  says: tell the user, and settle which copy to keep. Until one is left, starting agents and
+  workflows is refused, and so is messaging this session's own agents. Don't look for a way
+  around that. It ends by itself, and you are told so with the first message after only one
+  copy is left. From then on the warnings before it no longer hold.
 - **A message sent mid-step** reaches the next agent through the handover, once the
   agent it was sent to has ended.
 - **Tell a running agent when the ground moves under it** (a branch it builds on

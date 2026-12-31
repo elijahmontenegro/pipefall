@@ -47,6 +47,15 @@ func Decode(data []byte, v any) (ok bool) {
 	return err == nil || errors.As(err, &shape)
 }
 
+// HookProject is the project a hook runs for: as Claude Code says to every hook, or, where
+// it doesn't, the folder that the hook's event says the session is in.
+func HookProject(cwd string) string {
+	if project := os.Getenv("CLAUDE_PROJECT_DIR"); project != "" {
+		return project
+	}
+	return cwd
+}
+
 // Projects is the folders Claude Code has run in, as its record lists them,
 // each once.
 func Projects() []string {

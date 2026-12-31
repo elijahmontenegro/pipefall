@@ -102,3 +102,56 @@ func TestWhatTheListSaysOfAProcess(t *testing.T) {
 		t.Errorf("a session that isn't running is called %q", name)
 	}
 }
+
+// TestASessionsCopies: a session is running more than once when several processes that are
+// running each list it as theirs, all of them opened to be used. A process that was killed,
+// or whose id is another's by now, is no copy; nor is a fork, which has an id of its own.
+// Where any of them is a background session's, or of a kind that isn't known, several of
+// them can be as they should.
+func TestASessionsCopies(t *testing.T) {
+	second, _ := fixture.Another(t)
+	third, _ := fixture.Another(t)
+	gone, stop := fixture.Another(t)
+	stop()
+	self := proc.Self()
+	kind := func(k any) map[string]any { return map[string]any{"kind": k} }
+	for name, c := range map[string]struct {
+		list   func(p *fixture.Project)
+		copies []int
+	}{
+		"none":         {func(p *fixture.Project) {}, nil},
+		"one":          {func(p *fixture.Project) { p.Live("one") }, nil},
+		"two":          {func(p *fixture.Project) { p.Live("one"); p.List("one", second, nil) }, []int{self.PID, second.PID}},
+		"three":        {func(p *fixture.Project) { p.Live("one"); p.List("one", second, nil); p.List("one", third, nil) }, []int{self.PID, second.PID, third.PID}},
+		"one killed":   {func(p *fixture.Project) { p.Live("one"); p.List("one", gone, nil) }, nil},
+		"a fork":       {func(p *fixture.Project) { p.Live("one"); p.List("two", second, nil) }, nil},
+		"a background": {func(p *fixture.Project) { p.Live("one"); p.List("one", second, kind("bg")) }, nil},
+		"one of three": {func(p *fixture.Project) {
+			p.Live("one")
+			p.List("one", second, nil)
+			p.List("one", third, kind("daemon-worker"))
+		}, nil},
+		"all of them": {func(p *fixture.Project) { p.List("one", self, kind("bg")); p.List("one", second, kind("bg")) }, nil},
+		"not known":   {func(p *fixture.Project) { p.Live("one"); p.List("one", second, kind("made-up")) }, nil},
+		"not said":    {func(p *fixture.Project) { p.Live("one"); p.List("one", second, kind(nil)) }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := list(t)
+			c.list(p)
+			got := pids(claude.Copies("one"))
+			slices.Sort(got)
+			slices.Sort(c.copies)
+			if !slices.Equal(got, c.copies) {
+				t.Errorf("the copies are %v, not %v", got, c.copies)
+			}
+		})
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+		p := list(t)
+		p.Live("one")
+		p.List("one", proc.Process{PID: second.PID, Start: second.Start + 1}, nil)
+		if got := claude.Copies("one"); got != nil {
+			t.Errorf("a process that was given a copy's id is taken for one: %+v", got)
+		}
+	}
+}

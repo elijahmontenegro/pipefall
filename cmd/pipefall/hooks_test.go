@@ -39,8 +39,8 @@ func TestHooksManaged(t *testing.T) {
 	if len(every.SubagentStart) != 1 || every.SubagentStart[0].Matcher != "*" || len(every.SubagentStart[0].Hooks) != parts.Count {
 		t.Errorf("SubagentStart: %+v", every.SubagentStart)
 	}
-	if every.Count() != 2*parts.Count+2 {
-		t.Errorf("%d entries, want %d", every.Count(), 2*parts.Count+2)
+	if every.Count() != 2*parts.Count+5 {
+		t.Errorf("%d entries, want %d", every.Count(), 2*parts.Count+5)
 	}
 	for _, event := range every.Each() {
 		for _, g := range event.Groups {

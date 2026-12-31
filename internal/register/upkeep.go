@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/health"
 	"github.com/elijahmontenegro/pipefall/internal/hooks"
 	"github.com/elijahmontenegro/pipefall/internal/missing"
@@ -44,7 +45,7 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 		if v := recover(); v != nil {
 			err := fmt.Errorf("panic: %v\n%s", v, debug.Stack())
 			health.Fault(err)
-			note("upkeep", err)
+			own.Note("upkeep", err)
 		}
 	}()
 	var in struct {
@@ -57,17 +58,14 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 	if in.Event != "" && in.Event != "SessionStart" {
 		return 0
 	}
-	project := os.Getenv("CLAUDE_PROJECT_DIR")
-	if project == "" {
-		project = in.Cwd
-	}
+	project := claude.HookProject(in.Cwd)
 	records := standing.Read(project)
 	var skillsErr error
 	if own.IsOwn() {
 		rec, _ := own.Read()
 		if !records.Installed && rec.Plugin && !rec.Direct && !rec.Inline {
 			if err := Uninstall(); err != nil {
-				note("upkeep", err)
+				own.Note("upkeep", err)
 			}
 			return 0
 		}
@@ -76,7 +74,7 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 		}
 		rec = watch(rec)
 		if err := Refresh(project); err != nil {
-			note("upkeep: the charges", err)
+			own.Note("upkeep: the charges", err)
 		}
 		if rec.Version == release.Version && len(records.SkillsLocked) == 0 {
 			if chargeSkill.missing() {
@@ -89,7 +87,7 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 				made, err := transcriptSkill.install()
 				noteMade(made)
 				if err != nil {
-					note("upkeep: the transcript skill", err)
+					own.Note("upkeep: the transcript skill", err)
 				}
 			}
 		}
@@ -107,11 +105,11 @@ func Upkeep(stdin io.Reader, stdout io.Writer) (status int) {
 		}
 		res, err := Install(own.Self(), release.Version, how, false)
 		if err != nil {
-			note("upkeep", err)
+			own.Note("upkeep", err)
 		}
 		// After the install, which makes pipefall's folder: the lock is there.
 		if err := Refresh(project); err != nil {
-			note("upkeep: the charges", err)
+			own.Note("upkeep: the charges", err)
 		}
 		skillsErr = res.SkillsError
 	}
@@ -217,27 +215,16 @@ func noteMade(dirs []string) {
 	}
 	unlock, err := standing.Lock(installLock())
 	if err != nil {
-		note("upkeep", err)
+		own.Note("upkeep", err)
 		return
 	}
 	defer unlock()
 	if rec, ok := own.Read(); ok {
 		rec.Made.AddFolders(dirs...)
 		if err := own.Write(rec); err != nil {
-			note("upkeep", err)
+			own.Note("upkeep", err)
 		}
 	}
-}
-
-// note appends a failure to the state folder's errors.log.
-func note(what string, err error) {
-	os.MkdirAll(own.State(), 0o755)
-	f, openErr := os.OpenFile(filepath.Join(own.State(), "errors.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if openErr != nil {
-		return
-	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s %s, then\n%v\n\n", time.Now().UTC().Format(time.RFC3339), what, err)
 }
 
 // Status writes which registration does the work in a project, and why,
@@ -287,11 +274,11 @@ func Status(project string, w io.Writer) int {
 		fmt.Fprintf(w, "settings entries in %s: %d (%s)\n", own.Settings(), e.Total, strings.Join(counts, ", "))
 		switch {
 		case e.Every:
-			fmt.Fprintln(w, "  agent starts: every one runs pipefall, as an earlier version laid the entries out; the next session's start names only the charges")
+			fmt.Fprintln(w, "  handovers: looked for at every agent's start, as an earlier version laid the entries out; the next session's start names only the charges")
 		case len(e.Charges) > 0:
-			fmt.Fprintf(w, "  agent starts: only the charges' run pipefall: %s\n", strings.Join(e.Charges, ", "))
+			fmt.Fprintf(w, "  handovers: for the agents of the charges %s\n", strings.Join(e.Charges, ", "))
 		default:
-			fmt.Fprintln(w, "  agent starts: none runs pipefall, as no subagent's definition says `pipefall: true`")
+			fmt.Fprintln(w, "  handovers: for no agent, as no subagent's definition says `pipefall: true`")
 		}
 		if known := KnownCharges(project); !e.Every && !slices.Equal(known, e.Charges) {
 			fmt.Fprintf(w, "  charges there are now: %s; the entries name them at the next session's start, or with `pipefall next CHARGE`\n",
@@ -301,13 +288,13 @@ func Status(project string, w io.Writer) int {
 		fmt.Fprintf(w, "settings entries in %s: none\n", own.Settings())
 	}
 	if records.ManagedEntries > 0 {
-		starts := "every one runs pipefall"
+		whose := "looked for at every agent's start"
 		if names, ok := hooks.Named(records.ManagedMatcher); ok {
-			starts = "only the charges' run pipefall: " + strings.Join(names, ", ")
+			whose = "for the agents of the charges " + strings.Join(names, ", ")
 		} else if m := records.ManagedMatcher; m != "" && m != "*" {
-			starts = "those matching " + m + " run pipefall"
+			whose = "for the agents of types that match " + m
 		}
-		fmt.Fprintf(w, "managed entries: %d, put there by the organisation; agent starts: %s\n", records.ManagedEntries, starts)
+		fmt.Fprintf(w, "managed entries: %d, put there by the organisation; handovers: %s\n", records.ManagedEntries, whose)
 	}
 	if records.Installed {
 		fmt.Fprintf(w, "plugin: installed: %s\n", strings.Join(records.Installs, "; "))

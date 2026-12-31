@@ -30,6 +30,8 @@ func TestTheCommands(t *testing.T) {
 		{[]string{"restore", "--part", "x"}, 0, "", ""},
 		{[]string{"nonsense"}, 1, "", "unknown command"},
 		{[]string{"handover"}, 0, "", ""},
+		{[]string{"tell"}, 0, "", ""},
+		{[]string{"tell", "--nonsense"}, 0, "", ""},
 	} {
 		var stdout, stderr bytes.Buffer
 		status := run(c.args, strings.NewReader(""), &stdout, &stderr)

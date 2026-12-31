@@ -129,24 +129,32 @@ func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
 		[]entry{
 			{"PreCompact", "", "restore prepare", PrepareTimeout, true},
 			{"PreCompact", "", "restore ask", AskTimeout, false}, // waited for, or what it prints is lost
+			{"PreToolUse", "Agent|SendMessage|Workflow", "tell", 10, false},
 		},
 		parts("SessionStart", "compact", "restore"),
-		[]entry{{"SessionStart", "startup", "upkeep", 60, false}},
+		[]entry{{"SessionStart", "startup", "upkeep", 60, false}, {"SessionStart", "resume", "tell", 10, false}},
 		parts("SubagentStart", "^(builder)$", "handover"),
+		[]entry{{"UserPromptSubmit", "", "tell", 10, false}},
 	)
 	e := For(command, []string{"builder"})
 	if got := entries(t, e, command); !slices.Equal(got, want) {
 		t.Errorf("the entries are\n%v\nnot\n%v", got, want)
 	}
-	if n := e.Count(); n != 83 || n != len(want) {
-		t.Errorf("%d entries for one charge, want 40 + 40 + 2 + 1", n)
+	if n := e.Count(); n != 86 || n != len(want) {
+		t.Errorf("%d entries for one charge, want 40 + 40 + 2 + 1 + 3", n)
+	}
+	// Claude Code's own names for the calls that start an agent or message one.
+	for call, fires := range map[string]bool{"Agent": true, "SendMessage": true, "Workflow": true, "Bash": false, "AgentOutput": false, "": false} {
+		if fixture.Fires(e.PreToolUse[0].Matcher, call) != fires {
+			t.Errorf("before a call of %q it runs: %v", call, !fires)
+		}
 	}
 }
 
-// TestWithNoChargesNoAgentStartRunsPipefall: no SubagentStart entry at all.
-func TestWithNoChargesNoAgentStartRunsPipefall(t *testing.T) {
+// TestWithNoChargesNothingWaitsForAHandover: no SubagentStart entry at all.
+func TestWithNoChargesNothingWaitsForAHandover(t *testing.T) {
 	e := For("/p/pipefall", nil)
-	if e.SubagentStart != nil || e.Count() != 43 {
+	if e.SubagentStart != nil || e.Count() != 46 {
 		t.Errorf("with no charges: %d entries, SubagentStart %+v", e.Count(), e.SubagentStart)
 	}
 	if w := Watched("/p/new", "/p/old", nil); w.SubagentStart != nil || w.SessionStart[1].Hooks[0].Command != "/p/old" {
@@ -219,7 +227,7 @@ func TestManagedEntries(t *testing.T) {
 	if len(every.SubagentStart) != 1 || every.SubagentStart[0].Matcher != "*" || len(every.SubagentStart[0].Hooks) != parts.Count {
 		t.Errorf("with no charges named: %+v", every.SubagentStart)
 	}
-	if every.Count() != 82 || slices.ContainsFunc(every.SessionStart, func(g Group) bool { return g.Matcher == "startup" }) {
+	if every.Count() != 85 || slices.ContainsFunc(every.SessionStart, func(g Group) bool { return g.Matcher == "startup" }) {
 		t.Errorf("managed entries hold the upkeep, or miss some: %d entries, %+v", every.Count(), every.SessionStart)
 	}
 	mine := entries(t, For("pipefall", nil), "pipefall")

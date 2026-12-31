@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/hooks"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/register"
@@ -34,19 +35,25 @@ import (
 type roles struct {
 	Key      string            `json:"key"`
 	Plugin   string            `json:"plugin"`   // the version of a copy outside bin/
-	Versions map[string]string `json:"versions"` // good, panics, crashes or lies
+	Versions map[string]string `json:"versions"` // good, panics, crashes, lies, or panics at messages
 }
 
 // TestMain lets this test binary be pipefall itself: with
 // PIPEFALL_TEST_RELEASES naming a roles file, it runs as the release of the
 // version whose bin/<version>/ folder it is in, as that version's role says.
-// With PIPEFALL_TEST_AS=pipefall, it runs as pipefall as it is built.
+// With PIPEFALL_TEST_AS=pipefall, it runs as pipefall as it is built, and with
+// PIPEFALL_TEST_AS=faulty as one that fails where nothing can recover from it.
 func TestMain(m *testing.M) {
+	fixture.StandBy()
 	if path := os.Getenv("PIPEFALL_TEST_RELEASES"); path != "" {
 		os.Exit(asRelease(path))
 	}
-	if os.Getenv("PIPEFALL_TEST_AS") == "pipefall" {
-		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	switch os.Getenv("PIPEFALL_TEST_AS") {
+	case "faulty":
+		time.AfterFunc(200*time.Millisecond, func() { panic("made to fail") })
+		main()
+	case "pipefall":
+		main()
 	}
 	os.Exit(m.Run())
 }
@@ -69,9 +76,10 @@ func asRelease(path string) int {
 		release.Version = "9.9.9"
 	}
 	var stdin io.Reader = os.Stdin
-	if hook := map[string]bool{"handover": true, "restore": true}[os.Args[1]]; hook && (role == "panics" || role == "crashes") {
+	carries := os.Args[1] == "handover" || os.Args[1] == "restore"
+	if carries && (role == "panics" || role == "crashes") || os.Args[1] == "tell" && role == "panics at messages" {
 		event, _ := io.ReadAll(os.Stdin)
-		if !bytes.Contains(event, []byte("pipefall-trial-run")) { // the trial run passes; real events fail
+		if !bytes.Contains(event, []byte("pipefall-trial")) { // the trial run passes; real events fail
 			stdin = failing{role}
 		} else {
 			stdin = bytes.NewReader(event)
@@ -180,6 +188,7 @@ func (r *releases) pipefall(bin, event string, args ...string) (string, int) {
 const (
 	sessionStart = `{"hook_event_name":"SessionStart","source":"startup","session_id":"s","cwd":""}`
 	agentStart   = `{"hook_event_name":"SubagentStart","session_id":"s","agent_id":"a","agent_type":"Explore","cwd":"","transcript_path":""}`
+	message      = `{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"","transcript_path":"","prompt":"Go on."}`
 )
 
 // entries checks that pipefall's settings entries are events, and that the
@@ -305,6 +314,43 @@ func TestAnUpdateGoesInOnTrialAndBackWhenItFails(t *testing.T) {
 	for _, want := range []string{"0.8.1 is not taken again", "0.8.2 is not taken again", "automatic updates off (DISABLE_AUTOUPDATER in the environment)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status doesn't say %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestMessagesProveNothing: a version on trial runs with every message, and has nothing to
+// do then. However many there are, they don't prove it; but one that fails at one has it
+// switched back, and Claude Code is told nothing of that, nor kept from the message.
+func TestMessagesProveNothing(t *testing.T) {
+	r := newReleases(t)
+	r.publish("0.7.0", "good")
+	plugin := filepath.Join(r.base, "plugin", "dist", filepath.Base(own.Binary("x")))
+	os.MkdirAll(filepath.Dir(plugin), 0o755)
+	os.WriteFile(plugin, r.binary, 0o755)
+	r.pipefall(plugin, sessionStart, "upkeep")
+	old := own.Binary("0.7.0")
+	for _, c := range []struct{ version, role string }{{"0.8.0", "good"}, {"0.8.1", "panics at messages"}} {
+		r.publish(c.version, c.role)
+		if out, code := r.pipefall(old, "", "update"); code != 0 || !strings.Contains(out, c.version+" is installed, on trial") {
+			t.Fatalf("pipefall update to %s: %d %s", c.version, code, out)
+		}
+		for range 12 {
+			if out, code := r.pipefall(own.Binary(c.version), message, "tell"); code != 0 || out != "" {
+				t.Fatalf("a message with %s: %d %q", c.version, code, out)
+			}
+		}
+		r.age()
+		r.pipefall(old, sessionStart, "upkeep")
+		switch rec := r.record(); {
+		case c.role == "good" && (rec.OnTrial == nil || rec.Version != c.version):
+			t.Fatalf("twelve messages settled the trial of %s: %+v", c.version, rec)
+		case c.role != "good" && (rec.OnTrial != nil || rec.Version != "0.7.0" || !strings.Contains(update.Bad()[c.version], "(tell) failed: panic")):
+			t.Fatalf("after %s failed at a message: %+v, %v", c.version, rec, update.Bad())
+		}
+		if c.role == "good" { // back, as if it had never come
+			if out, code := r.pipefall(old, "", "switch", "--back-from", c.version, "--why", "the test goes on"); code != 0 {
+				t.Fatalf("back from %s: %d %s", c.version, code, out)
+			}
 		}
 	}
 }
