@@ -8,9 +8,11 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -172,4 +174,21 @@ func EachLine(r io.Reader, fn func(line []byte, n int) error) error {
 			return nil
 		}
 	}
+}
+
+// Ago is how long ago something was, in the largest unit that fits in it at least once:
+// "26 seconds ago".
+func Ago(d time.Duration) string {
+	for _, unit := range []struct {
+		of   time.Duration
+		name string
+	}{{24 * time.Hour, "day"}, {time.Hour, "hour"}, {time.Minute, "minute"}, {time.Second, "second"}} {
+		switch n := int64(d / unit.of); {
+		case n == 1:
+			return "1 " + unit.name + " ago"
+		case n > 1:
+			return fmt.Sprintf("%d %ss ago", n, unit.name)
+		}
+	}
+	return "just now"
 }

@@ -1,9 +1,9 @@
 // Package next says, before an agent of a charge starts, what its handover
-// will be: which of the charge's agents go in, whole, and which are left out
-// because they are still running; how many parts its transcript cuts into, its
-// lines, the sessions it covers, where work was left out to fit the parts, and
-// its last lines, so a wrong or missing handover is seen before an agent starts
-// on it.
+// will be: which of the charge's agents go in, whole; which are at work on a task
+// that is left out, for whom, and what they were told; how many parts its transcript
+// cuts into, its lines, the sessions it covers, where work was left out to fit the
+// parts, and its last lines, so a wrong or missing handover is seen before an agent
+// starts on it, and one isn't started on a task that another is on.
 //
 // It renders as the hook does, into the place the hook does (carry.Render), so an
 // agent that starts is given this very transcript, as long as no agent of the
@@ -37,6 +37,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/register"
 	"github.com/elijahmontenegro/pipefall/internal/render"
 	"github.com/elijahmontenegro/pipefall/internal/text"
+	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
 
 const usage = `usage: pipefall next CHARGE [--project DIR] [--data DIR]
@@ -101,7 +102,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "  %s (session %s), %s %s\n", agent.ID(), agent.Session(), how, agent.Ended.UTC().Format("2006-01-02 15:04 UTC"))
 	}
-	running(stdout, lineage)
+	if err := running(stdout, lineage); err != nil {
+		fmt.Fprintf(stderr, "pipefall next: %v\n", err)
+		return 1
+	}
 	lines := text.SplitLines(rendering, false)
 	fmt.Fprintf(stdout, "parts: %d, lines: %d, transcript: %s.md\n", len(parts.Cut(rendering)), len(lines), claude.Stem(path))
 	for number, line := range lines {
@@ -116,13 +120,21 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// running names the charge's agents still at work. The task each is on goes to no one
-// until it ends.
-func running(stdout io.Writer, lineage charge.Lineage) {
+// running names the charge's agents still at work, with the task each is on, whole. That
+// goes to no one until it ends.
+func running(stdout io.Writer, lineage charge.Lineage) error {
 	for _, agent := range lineage.Running {
-		fmt.Fprintf(stdout, "still at work: %s (session %s): the task it is on is left out until it ends, and the next one is told of it\n",
-			agent.ID(), agent.Session())
+		o, err := transcript.OnATask(agent)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "still at work: %s, started by %s, last wrote %s. The task below is taken: it is left out until that agent has reported on it, and the next one is told to leave it alone.\n",
+			o.ID, o.By, text.Ago(time.Since(o.Wrote)))
+		for _, line := range text.SplitLines(o.Told, false) {
+			fmt.Fprintln(stdout, strings.TrimRight("  "+line, " "))
+		}
 	}
+	return nil
 }
 
 // atWork reports whether an agent whose work is handed on is still at work.

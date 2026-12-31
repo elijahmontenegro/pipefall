@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/proc"
 	"github.com/elijahmontenegro/pipefall/internal/render"
 )
 
@@ -98,10 +100,12 @@ func TestTheOpeningIsForItsReader(t *testing.T) {
 	}
 }
 
-// said is what a document says at its end of one agent at work.
-func said(id, told, then string) string {
+// said is what a document says at its end of one agent at work, that a session started
+// and that last wrote at a time.
+func said(id, by, wrote, told, then string) string {
 	return "**Another agent of your charge, `agent-" + id + "`, is at work right now, on this task:**\n\n" + told + "\n\n" +
-		"**That task is taken: don't continue it, redo it or undo it.** It isn't in this record, and what has\nbeen changed for it so far may already be in the files. " + then + "\n"
+		"**That task is taken: don't continue it, redo it or undo it.** It isn't in this record, and what has\nbeen changed for it so far may already be in the files. " +
+		"That agent was started by\n" + by + ", and last wrote on " + wrote + " UTC. " + then + "\n"
 }
 
 const (
@@ -130,7 +134,7 @@ func TestWhoGoesOnIsToldWhoElseIsAtWork(t *testing.T) {
 	doc, whole, _ := o.render(next(clock(12, 0)))
 	const nuts = "\U0000276F Plant the nuts.\n\n  In two rows.\n\n\U0000276F Make it three."
 	record, note := parted(doc)
-	if holds(doc) != "first busy" || !strings.HasSuffix(record, "The figs are planted.") || strings.Count(doc, "The plums are planted.") != 1 || note != said("busy", nuts, forANewAgent) {
+	if holds(doc) != "first busy" || !strings.HasSuffix(record, "The figs are planted.") || strings.Count(doc, "The plums are planted.") != 1 || note != said("busy", "the session s1", "2026-03-01 at 11:00", nuts, forANewAgent) {
 		t.Errorf("while one is on its third task, it holds %q and ends:\n%s", holds(doc), doc[max(0, len(doc)-1500):])
 	}
 	for what, text := range map[string]string{"the document": doc, "the whole record": whole} {
@@ -144,8 +148,12 @@ func TestWhoGoesOnIsToldWhoElseIsAtWork(t *testing.T) {
 
 	// Two at work; one of them has finished nothing yet.
 	o.builder("s2", "other", clock(11, 30)).Asked("Mend the fence.").Said("Measuring.").At(clock(14, 0)).HandedBack("The fence is mended.")
+	os.MkdirAll(claude.SessionsList(), 0o755)
+	os.WriteFile(filepath.Join(claude.SessionsList(), fmt.Sprintf("%d.json", os.Getpid())),
+		fmt.Appendf(nil, `{"sessionId":"s2","kind":"interactive","name":"Orchard","procStart":"%d"}`, max(proc.Self().Start, 1)), 0o644)
 	doc, _, _ = o.render(next(clock(12, 0)))
-	want := "**2 other agents of your charge are at work right now, each on a task of its own:**\n\n`agent-busy`:\n\n" + nuts + "\n\n`agent-other`:\n\n\U0000276F Mend the fence." +
+	want := "**2 other agents of your charge are at work right now, each on a task of its own:**\n\n`agent-busy`, started by the session s1, last wrote on 2026-03-01 at 11:00 UTC:\n\n" + nuts +
+		"\n\n`agent-other`, started by the session \"Orchard\", last wrote on 2026-03-01 at 11:30 UTC:\n\n\U0000276F Mend the fence." +
 		"\n\n**Those tasks are taken: don't continue them, redo them or undo them.** They aren't in this record,\nand what has been changed for them so far may already be in the files. " + forANewAgent + "\n"
 	if _, note := parted(doc); holds(doc) != "first busy" || note != want {
 		t.Errorf("two at work: it holds %q and ends:\n%s", holds(doc), note)
@@ -154,7 +162,7 @@ func TestWhoGoesOnIsToldWhoElseIsAtWork(t *testing.T) {
 	// One that has compacted goes on with its own work, and is told of the other.
 	squeezed := o.builder("s1", "squeezed", clock(12, 30)).Asked("Water it all.").Said("Watering.").Compacted("1. Half watered.")
 	doc, _, _ = o.render(o.after(squeezed))
-	if _, note := parted(doc); holds(doc) != "first busy squeezed" || !strings.Contains(note, "`agent-busy`:\n\n"+nuts) || !strings.HasSuffix(note, " "+forOneAtWork+"\n") {
+	if _, note := parted(doc); holds(doc) != "first busy squeezed" || !strings.Contains(note, "`agent-busy`, started by the session s1, last wrote on 2026-03-01 at 11:00 UTC:\n\n"+nuts) || !strings.HasSuffix(note, " "+forOneAtWork+"\n") {
 		t.Errorf("one that compacted: it holds %q and ends:\n%s", holds(doc), note)
 	}
 	// Who names an agent reads of what is over.
@@ -178,7 +186,7 @@ func TestAChargeWithNothingFinishedYet(t *testing.T) {
 		t.Fatalf("%+v, %v", w, err)
 	}
 	data, _ := os.ReadFile(out)
-	if want := logs.PreambleHeads[0] + "\n\n" + said("first", "\U0000276F Plant the pears.", forANewAgent); string(data) != want {
+	if want := logs.PreambleHeads[0] + "\n\n" + said("first", "the session s1", "2026-03-01 at 09:00", "\U0000276F Plant the pears.", forANewAgent); string(data) != want {
 		t.Errorf("it is given:\n%s\nnot:\n%s", data, want)
 	}
 }

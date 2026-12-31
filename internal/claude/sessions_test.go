@@ -95,4 +95,10 @@ func TestWhatTheListSaysOfAProcess(t *testing.T) {
 	if b := got[1]; b.PID != other.PID || !b.Began.Equal(began.Add(time.Hour)) || b.Status != "busy" || !b.Since.IsZero() || b.Name != "Orchard" {
 		t.Errorf("the second: %+v", b)
 	}
+	if name := claude.SessionName("one"); name != "Orchard" {
+		t.Errorf("the session is called %q", name)
+	}
+	if name := claude.SessionName("two"); name != "" {
+		t.Errorf("a session that isn't running is called %q", name)
+	}
 }

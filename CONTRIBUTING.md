@@ -266,12 +266,13 @@ Where any of these can't be told, the agent has ended. So work cut off by a rest
 is handed on, never lost. Nothing is decided by how long ago something was written.
 
 Whoever goes on from the lineage is told, at the end of the transcript, which of the
-charge's agents are at work at that moment and what each was told to do
-(`reader.ending`). Two reasons. The record would otherwise leave their tasks out without
-a word. And a new agent whose brief only says to carry on goes on with the step that the
-record ends on, which can be the very one another agent is on; so that sentence is left
-out of its opening then. What the other agent has said about its task isn't shown: tried
-on made-up records, new agents that were told to carry on took it over every time.
+charge's agents are at work at that moment, for which session, when each last wrote
+and what it was told to do (`reader.ending`). Two reasons. The record would otherwise
+leave their tasks out without a word. And a new agent whose brief only says to carry
+on goes on with the step that the record ends on, which can be the very one another
+agent is on; so that sentence is left out of its opening then. What the other agent
+has said about its task isn't shown: tried on made-up records, new agents that were
+told to carry on took it over every time.
 
 The run that renders an event finds the lineage, once, and records it with the event:
 an agent can end while the parts are starting, and parts of two transcripts would

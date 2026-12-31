@@ -56,28 +56,13 @@ func sourcesOf(l charge.Lineage, named string) ([]source, reader, error) {
 	}
 	to := reader{charge: true, own: l.Own}
 	for _, a := range l.Running {
-		told, err := told(a)
+		o, err := OnATask(a)
 		if err != nil {
 			return nil, to, err
 		}
-		to.others = append(to.others, atWork{a.ID(), told})
+		to.others = append(to.others, o)
 	}
 	return list, to, nil
-}
-
-// told is what an agent was last given to do, by all that its log held then. Of the same
-// log, the document takes no more than what the agent had reported on.
-func told(a charge.Agent) (string, error) {
-	undo, err := logs.Limit(a.Path, a.Size)
-	if err != nil {
-		return "", err
-	}
-	defer undo()
-	l, err := render.Read(a.Path, render.Options{ShowTools: true})
-	if err != nil {
-		return "", err
-	}
-	return l.Told(), nil
 }
 
 // sources are the logs of a command line, oldest first, and who goes on from them:

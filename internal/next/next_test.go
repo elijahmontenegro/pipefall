@@ -14,6 +14,7 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/proc"
 	"github.com/elijahmontenegro/pipefall/internal/register"
 	"github.com/elijahmontenegro/pipefall/internal/release"
 )
@@ -60,11 +61,12 @@ func TestNextNamesAnAgentStillRunning(t *testing.T) {
 	p := fixture.New(t, 400)
 	p.Setenv()
 	p.Define("builder", "", "")
-	p.Live("s1")
-	made.Agent(t, p.Folder, "s1", "busy", "builder", p.Real).Asked("Build the gate.").Said("Starting on it.")
-	left := "still at work: agent-busy (session s1): the task it is on is left out until it ends, and the next one is told of it\n"
+	p.List("s1", proc.Self(), map[string]any{"name": "Orchard"})
+	made.Agent(t, p.Folder, "s1", "busy", "builder", p.Real).At(time.Now().Add(-10*time.Minute - 20*time.Second)).Asked("Build the gate.\n\nOf oak.").Said("Starting on it.")
+	const left = `still at work: agent-busy, started by the session "Orchard", last wrote 10 minutes ago. The task below is taken: ` +
+		"it is left out until that agent has reported on it, and the next one is told to leave it alone.\n  \U0000276F Build the gate.\n\n    Of oak.\n"
 	if code, out, _ := run(t, "builder", "--project", p.Project); code != 0 ||
-		!strings.Contains(out, "agents handed on: 0 of the 0 with work that has ended, in the order it ended:\n"+left) || !strings.Contains(out, "\nparts: 1, lines: ") {
+		!strings.Contains(out, "agents handed on: 0 of the 0 with work that has ended, in the order it ended:\n"+left+"parts: 1, lines: ") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	p.Agent("old", "builder", true, nil, time.Minute)

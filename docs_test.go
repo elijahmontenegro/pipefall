@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/targs"
 	"github.com/elijahmontenegro/pipefall/internal/transcript"
@@ -103,7 +104,8 @@ func TestTheREADMEQuotesWhatANewAgentIsTold(t *testing.T) {
 			quoted = append(quoted, strings.Fields(words)...)
 		}
 	}
-	told := transcript.ToANewAgent + "\n" + transcript.OfAnother("agent-a1b2c3", "\U0000276F Build the export button.")
+	told := transcript.ToANewAgent + "\n" + transcript.OfAnother(transcript.AtWork{ID: "agent-a1b2c3", By: `the session "Orchard"`,
+		Wrote: time.Date(2026, 3, 2, 10, 44, 0, 0, time.UTC), Told: "\U0000276F Build the export button."})
 	if got, want := strings.Join(quoted, " "), strings.Join(strings.Fields(told), " "); got != want {
 		t.Errorf("the README quotes\n%s\nwhere a new agent is told\n%s", got, want)
 	}

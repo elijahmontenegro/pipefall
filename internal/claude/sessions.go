@@ -84,6 +84,16 @@ func moment(ms int64) time.Time {
 	return time.UnixMilli(ms)
 }
 
+// SessionName is what a session running now is called, or "".
+func SessionName(session string) string {
+	for _, p := range Running(session) {
+		if p.Name != "" {
+			return p.Name
+		}
+	}
+	return ""
+}
+
 // ProjectOf is the folder of the project whose sessions are in a folder of
 // theirs, or "" when it can't be told: the folder's name is the project's
 // path with every other character than a letter or a digit made a hyphen,
