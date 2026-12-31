@@ -25,8 +25,8 @@ import (
 )
 
 // TestMain lets this test binary stand in for a release in a trial run:
-// with PIPEFALL_TEST_ACT set to how it should behave, it answers `version`
-// and `handover` as a release would.
+// with PIPEFALL_TEST_ACT set to how it should behave, it answers `version`,
+// `handover` and `tell` as a release would.
 func TestMain(m *testing.M) {
 	if act := os.Getenv("PIPEFALL_TEST_ACT"); act != "" && len(os.Args) > 1 {
 		os.Exit(actAs(act, os.Args[1]))
@@ -49,6 +49,15 @@ func actAs(act, command string) int {
 			fmt.Print(`{"hookSpecificOutput": {}}`)
 		case "fails":
 			return 1
+		}
+	case "tell":
+		event, _ := io.ReadAll(os.Stdin)
+		message := strings.Contains(string(event), "UserPromptSubmit")
+		switch {
+		case how == "tells" && message, how == "tells at a call" && !message:
+			fmt.Print(`{"systemMessage": "made"}`)
+		case how == "blocks" && message, how == "blocks a call" && !message:
+			return 2
 		}
 	}
 	return 0
@@ -382,7 +391,8 @@ func TestTheTrialRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for act, ok := range map[string]bool{"good:0.3.0": true, "lies:0.3.0": false, "talks:0.3.0": false, "fails:0.3.0": false} {
+	for act, ok := range map[string]bool{"good:0.3.0": true, "lies:0.3.0": false, "talks:0.3.0": false, "fails:0.3.0": false,
+		"tells:0.3.0": false, "tells at a call:0.3.0": false, "blocks:0.3.0": false, "blocks a call:0.3.0": false} {
 		t.Setenv("PIPEFALL_TEST_ACT", act)
 		if err := TrialRun(self, "0.3.0"); (err == nil) != ok {
 			t.Errorf("%s: %v", act, err)

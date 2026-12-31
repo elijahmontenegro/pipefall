@@ -232,10 +232,7 @@ func (r *run) read(stdin io.Reader) (ok bool) {
 		r.fail(fmt.Errorf("the event is not a JSON object of the kind expected: %v", err))
 		return false
 	}
-	project := os.Getenv("CLAUDE_PROJECT_DIR")
-	if project == "" {
-		project = in.Cwd
-	}
+	project := claude.HookProject(in.Cwd)
 	if project == "" {
 		project, _ = os.Getwd()
 	}

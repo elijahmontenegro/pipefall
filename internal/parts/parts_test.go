@@ -78,7 +78,7 @@ func TestThePartsJoinedAreTheTextExactly(t *testing.T) {
 	if got := Units("a\U0001F600\U000000E9"); got != 4 {
 		t.Errorf("Units: %d", got)
 	}
-	if got := head("ab\U0001F600", 3); got != "ab" {
+	if got := Head("ab\U0001F600", 3); got != "ab" {
 		t.Errorf("head stops inside a character: %q", got)
 	}
 }

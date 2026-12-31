@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 func TestCutsCountRunes(t *testing.T) {
@@ -97,5 +98,17 @@ func TestEachLine(t *testing.T) {
 	boom := errors.New("boom")
 	if err := EachLine(strings.NewReader("a\n"), func([]byte, int) error { return boom }); err != boom {
 		t.Errorf("fn's error: %v", err)
+	}
+}
+
+func TestAgo(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-time.Minute: "just now", 900 * time.Millisecond: "just now", time.Second: "1 second ago", 26 * time.Second: "26 seconds ago",
+		time.Minute: "1 minute ago", 59*time.Minute + 59*time.Second: "59 minutes ago", 3*time.Hour + time.Minute: "3 hours ago",
+		25 * time.Hour: "1 day ago", 9 * 24 * time.Hour: "9 days ago",
+	} {
+		if got := Ago(d); got != want {
+			t.Errorf("%s: %q, not %q", d, got, want)
+		}
 	}
 }

@@ -1,9 +1,12 @@
 package claude
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -126,4 +129,27 @@ func TestAnAgentsTypeIsItsMetaFilesOrItsStartsHooks(t *testing.T) {
 	if got := AgentType(filepath.Join(t.TempDir(), "agent-none.jsonl")); got != "" {
 		t.Errorf("no log: %q", got)
 	}
+}
+
+// TestAPanicInOneIsTheCallersOwn: of many done at once, one that panics leaves the rest
+// to be done, and then panics where it was asked for, saying where it happened: whoever
+// asked can recover from it, as a hook must.
+func TestAPanicInOneIsTheCallersOwn(t *testing.T) {
+	var done atomic.Int32
+	defer func() {
+		v := recover()
+		if said := fmt.Sprint(v); !strings.HasPrefix(said, "a log that can't be") || !strings.Contains(said, "agents_test.go") {
+			t.Errorf("recovered %q", said)
+		}
+		if n := done.Load(); n != 95 {
+			t.Errorf("%d of the other 95 were done", n)
+		}
+	}()
+	AtOnce(100, func(i int) {
+		if i%20 == 7 {
+			panic("a log that can't be")
+		}
+		done.Add(1)
+	})
+	t.Error("it went on")
 }

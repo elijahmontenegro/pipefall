@@ -129,16 +129,17 @@ agent of a charge, the note begins:
 
 If another agent of the charge is at work at that moment, the transcript also ends with
 a note, and the last sentence above is left out. The note quotes what that agent was
-told:
+told, and says whose it is:
 
 > **Another agent of your charge, `agent-a1b2c3`, is at work right now, on this task:**
 >
 > ❯ Build the export button.
 >
 > **That task is taken: don't continue it, redo it or undo it.** It isn't in this
-> record, and what has been changed for it so far may already be in the files. Your own
-> task is in the brief that follows. If that only says to carry on, or gives you a task
-> that is taken, there is none for you yet: say so in your report, and stop.
+> record, and what has been changed for it so far may already be in the files. That
+> agent was started by the session "Orchard", and last wrote on 2026-03-02 at 10:44 UTC.
+> Your own task is in the brief that follows. If that only says to carry on, or gives
+> you a task that is taken, there is none for you yet: say so in your report, and stop.
 
 The agent waits while pipefall writes the transcript out, usually a few seconds.
 If it isn't ready after 2 minutes, the agent starts with one line instead, saying
@@ -213,7 +214,7 @@ The first is for macOS and Linux, the second for Windows. A direct install puts
 
 | Command | What it does |
 | --- | --- |
-| `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, which agents' work goes in, and which agents are still at work |
+| `pipefall next CHARGE` | Before you start a new agent of a charge: what its handover will be, which agents' work goes in, and which agents are still at work, for whom and on what |
 | `pipefall check [ID]` | After an agent of a charge starts, or a session or a subagent is compacted: whether everything went in, whole and in order. The id is the agent's or the session's. With no id, it checks the newest agent of a charge in this project |
 | `pipefall check --restore` | The same, for whatever pipefall restored last in this project |
 | `pipefall status` | Whether pipefall is working in this project, and if not, why not |
@@ -346,6 +347,55 @@ its newest work, and the ones before it go in if there's room, or else as summar
 On the machine pipefall was built on, the agents of a charge mostly work one after
 another, and a handover usually holds the work of five to eight of them.
 
+## What if two agents of a charge work at once?
+
+That's fine. A charge belongs to the project, and any session can have an agent of it
+at work. What shouldn't happen is that two of them do the same task, neither knowing of
+the other. So pipefall tells whoever is about to start:
+
+- **Claude, as it starts an agent of a charge** while another one is at work. It's told
+  which agent that is, which session started it, when it last wrote something, and its
+  instructions, word for word. The new agent starts all the same. If the two tasks turn
+  out to be one, Claude can stop the new agent or give it something else.
+- **The new agent,** at the end of its handover, in
+  [the note above](#what-does-the-next-agent-see).
+
+`pipefall next` tells you the same before you start one. The agent that's already at work
+isn't told about the new one.
+
+## What if a session is running twice?
+
+A session can end up open in two places. You resume it in a second terminal, say, or a
+terminal closes and the Claude Code in it runs on with no window. Now there are two
+copies, writing to the same log, and neither knows about the other. The next time you
+open the session, it goes on from whichever copy wrote last. What the other one did since
+they split is gone from the conversation, while the files it changed are still changed. And
+an agent that one copy believes has stopped may still be working in the other, on the
+task that you're about to start another agent on.
+
+Claude Code doesn't stop you from doing this, and it's never what you want. So it's the
+one thing pipefall steps in on, instead of only telling you:
+
+- **You see a line as soon as you open the second copy.** It gives the other copy's
+  process ID, when it started, and whether it's idle or at work.
+- **Claude is told with every message, in both copies.** Until only one is left, it
+  isn't to start, message or stop agents, change files, commit or push. It's to tell you
+  first, and settle with you which copy to keep. It can still read, and answer questions.
+- **Two things are refused:** starting an agent or a workflow, and messaging one of the
+  session's own agents. Claude gets the reason in place of a result. Nothing else is
+  blocked. Pipefall asks Claude not to change files or commit, but doesn't stop it, and
+  messages to other sessions go through.
+
+To end it, close one of the copies. If one has no window, Claude can stop it for you by its
+process ID. From the next message on, everything works again, and Claude is told so.
+There's nothing to turn back on.
+
+Pipefall goes by Claude Code's own list of the sessions that are running. It speaks up
+only when two processes on that list both have this very session open, and are both still
+there a moment later. A fork is a session of its own, so it doesn't count. A session you
+sent to the background doesn't either: several processes can share one of those, and that's
+how it's meant to work.
+
 ## How does pipefall update?
 
 Pipefall checks for a new release at most once a day, when a session starts,
@@ -468,10 +518,10 @@ wherever `CLAUDE_CONFIG_DIR` points.
 | What | Where |
 | --- | --- |
 | Its own folder | `~/.claude/pipefall/`: its program; the handovers and restores it writes and their whole records, kept for 30 days; its working files; and a copy of `settings.json` from before each change it makes |
-| Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 83: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 42 that run around a compaction, and 1 that runs when a session starts |
+| Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 86: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 42 that run around a compaction, 1 that runs when a session starts, and 3 that look for [a session running twice](#what-if-a-session-is-running-twice) or [another agent at work](#what-if-two-agents-of-a-charge-work-at-once): when you open a session again, with every message, and before Claude starts an agent or messages one |
 | Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` unless you already have a skill by that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
-| What it reads | Claude Code's session logs, its list of the sessions running now (`~/.claude/sessions/`, to tell whether an agent is still at work), subagent definitions and memory indexes, plugin records, and settings at every level; the list of projects in Claude Code's `.claude.json`, to find their charges |
+| What it reads | Claude Code's session logs, its list of the sessions running now (`~/.claude/sessions/`, to tell whether an agent is still at work, and whether a session is running twice), subagent definitions and memory indexes, plugin records, and settings at every level; the list of projects in Claude Code's `.claude.json`, to find their charges |
 | `pipefall transcript` | Writes wherever you tell it, `~/Documents` by default. When you have it print the transcript (`-o -`), the whole record goes into pipefall's own folder, for 30 days |
 
 It never writes inside a project: a charge's definition and memory belong to the
@@ -492,8 +542,10 @@ subagent's too.
 
 In processes, starting an agent of a charge takes 41: one writes the transcript, and
 40 put it in. A compaction takes one more, which asks for the note in the summary. When
-there's nothing to hand over, they finish in about a second. Starting any other
-subagent takes none. A session start runs one or two.
+there's nothing to hand over, they finish in about a second. A session start runs one
+or two. And one runs with every message, and each time Claude starts any agent or messages
+one, to look whether there's something to say. Nearly always there isn't, and it's done in
+about a tenth of a second.
 
 **Can I see what an agent got?** Yes: `pipefall next` before it starts,
 `pipefall check` after, and the handover itself in `~/.claude/pipefall/state/`,

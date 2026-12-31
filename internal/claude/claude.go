@@ -5,6 +5,7 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,24 @@ func Config() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".claude.json")
+}
+
+// Decode reads something Claude Code wrote as JSON into v, a record of a log or what it
+// tells a hook, whatever kind of it that is: a field of another shape than v has is left
+// out. ok is false when it is not JSON, as a line still being written is not.
+func Decode(data []byte, v any) (ok bool) {
+	err := json.Unmarshal(data, v)
+	var shape *json.UnmarshalTypeError
+	return err == nil || errors.As(err, &shape)
+}
+
+// HookProject is the project a hook runs for: as Claude Code says to every hook, or, where
+// it doesn't, the folder that the hook's event says the session is in.
+func HookProject(cwd string) string {
+	if project := os.Getenv("CLAUDE_PROJECT_DIR"); project != "" {
+		return project
+	}
+	return cwd
 }
 
 // Projects is the folders Claude Code has run in, as its record lists them,

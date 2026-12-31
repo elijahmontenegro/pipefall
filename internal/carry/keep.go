@@ -29,6 +29,8 @@ var names = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	// The parts' markers, and the mark they leave.
 	`[\w.-]+\.(?:part\d+\.pid|done)`,
 	`did-not-fit\.txt`,
+	// That Claude was told of a session running twice (package tell).
+	`[\w.-]+\.twice`,
 	// A lock, and any of these while it is written.
 	`[\w.+-]+\.(?:lock|making|tmp)`,
 }, "|") + `)$`)

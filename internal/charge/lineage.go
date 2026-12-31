@@ -27,8 +27,9 @@ import (
 //     after which the agent was messaged again is no end;
 //   - the session that started it has recorded no end for it since, nor the run
 //     of the workflow that did;
-//   - that session is still running, as Claude Code lists it, in a process that had
-//     begun by the agent's last word: an agent runs within its session's.
+//   - that session is still running, as Claude Code lists it, in the process that the
+//     agent works in, the one that started it or sent it its last message; or it is a
+//     background session, whose agents go along from one process to the next.
 //
 // Where any of that is missing or can't be read, the agent has ended: work a
 // restart cut off is never lost. How long ago an agent wrote something decides

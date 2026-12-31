@@ -236,3 +236,22 @@ func TestEveryRenderPrunes(t *testing.T) {
 		}
 	})
 }
+
+// TestThatASessionRanTwiceIsKeptAMonth: someone can come back to a session after days, and
+// Claude is told then that it is over. After a month the mark of it goes with the rest.
+func TestThatASessionRanTwiceIsKeptAMonth(t *testing.T) {
+	root, now := t.TempDir(), time.Now()
+	mark := filepath.Join(root, "-work-app", "0a1b2c3d-0000-4000-8000-000000000001.twice")
+	os.MkdirAll(filepath.Dir(mark), 0o755)
+	os.WriteFile(mark, []byte("2026-03-01T09:00:00Z\n"), 0o644)
+	for _, c := range []struct {
+		age   time.Duration
+		stays bool
+	}{{Keep - 24*time.Hour, true}, {Keep + 24*time.Hour, false}} {
+		os.Chtimes(mark, now.Add(-c.age), now.Add(-c.age))
+		Prune(root, now)
+		if _, err := os.Stat(mark); (err == nil) != c.stays {
+			t.Errorf("after %s it is there: %v", c.age, err == nil)
+		}
+	}
+}

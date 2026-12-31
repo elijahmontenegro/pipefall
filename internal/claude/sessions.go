@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,23 +20,39 @@ import (
 // as it should. The .key files beside them are secrets, and never read.
 func SessionsList() string { return filepath.Join(Home(), "sessions") }
 
-// LiveSince reports whether a session is running now, and was at a time: whether Claude
-// Code lists it with a process that is running, that is the one listed, by when it
-// started, and that had started by then. A process that was killed leaves its file
-// behind, and a session opened again runs in another, which nothing of the one before
-// lives on in. A session whose file is missing, or can't be read, is not live. With no
-// time to go by, or a file that doesn't say when, it is whether it runs now.
-func LiveSince(session string, at time.Time) bool {
+// Interactive is the kind of a session that lives in the process it was opened in, and
+// ends with it: in a terminal, by `claude -p`, in the desktop app, through the Agent SDK.
+// A background session is of another kind. It goes from one process to the next, and the
+// terminal that shows it can be listed beside it.
+const Interactive = "interactive"
+
+// Process is a process that runs a session, as Claude Code lists it.
+type Process struct {
+	PID  int
+	Kind string
+	// Began is when it started, or zero where the list doesn't say. It is the process's
+	// own: it stays when the process moves on to another session (/clear, /resume).
+	Began time.Time
+	// Name is what the session is called, by which another session can message it.
+	Name string
+	// Status is what the session is doing, "idle" for nothing, and Since since when.
+	Status string
+	Since  time.Time
+}
+
+// Running are the processes that run a session now, in the order they began: those that
+// Claude Code lists it with that are running, and are the ones listed, by when they
+// started. A process that was killed leaves its file behind, and its id may be another's
+// by now. What isn't listed, or can't be read, isn't running.
+func Running(session string) []Process {
 	if session == "" {
-		return false
+		return nil
 	}
+	var list []Process
 	entries, _ := os.ReadDir(SessionsList())
 	for _, entry := range entries {
-		if entry.IsDir() || !MatchName(entry.Name(), "", ".json") {
-			continue
-		}
 		pid, err := strconv.Atoi(Stem(entry.Name()))
-		if err != nil {
+		if err != nil || !MatchName(entry.Name(), "", ".json") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(SessionsList(), entry.Name()))
@@ -45,16 +62,50 @@ func LiveSince(session string, at time.Time) bool {
 		var listed struct {
 			Session string `json:"sessionId"`
 			Start   string `json:"procStart"`
-			Started int64  `json:"startedAt"` // in milliseconds
+			Kind    string `json:"kind"`
+			Name    string `json:"name"`
+			Status  string `json:"status"`
+			Began   int64  `json:"startedAt"` // in milliseconds, as the next
+			Since   int64  `json:"statusUpdatedAt"`
 		}
-		if json.Unmarshal(data, &listed) != nil || listed.Session != session || !proc.Recorded(pid, listed.Start) {
-			continue
-		}
-		if at.IsZero() || listed.Started <= 0 || !time.UnixMilli(listed.Started).After(at) {
-			return true
+		if Decode(data, &listed) && listed.Session == session && proc.Recorded(pid, listed.Start) {
+			list = append(list, Process{pid, listed.Kind, moment(listed.Began), listed.Name, listed.Status, moment(listed.Since)})
 		}
 	}
-	return false
+	slices.SortStableFunc(list, func(a, b Process) int { return a.Began.Compare(b.Began) })
+	return list
+}
+
+// moment is a time the list gives in milliseconds, or zero for none.
+func moment(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
+}
+
+// Copies are the processes of a session that is running more than once, in each of which
+// it goes on as if it were the only one; and nil for any other. That is never meant. A
+// session that was opened in a terminal can be opened again in a second one, or stay behind
+// in a process whose terminal is gone. But several processes can share a background
+// session, as they should, so where one of them is of any other kind than Interactive,
+// nothing is wrong.
+func Copies(session string) []Process {
+	list := Running(session)
+	if len(list) < 2 || slices.ContainsFunc(list, func(p Process) bool { return p.Kind != Interactive }) {
+		return nil
+	}
+	return list
+}
+
+// SessionName is what a session running now is called, or "".
+func SessionName(session string) string {
+	for _, p := range Running(session) {
+		if p.Name != "" {
+			return p.Name
+		}
+	}
+	return ""
 }
 
 // ProjectOf is the folder of the project whose sessions are in a folder of

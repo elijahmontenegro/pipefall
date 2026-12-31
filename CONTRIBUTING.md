@@ -92,9 +92,11 @@ into the user's `settings.json`, where they do the work:
 | 1 `restore prepare` | Before a compaction, in the background |
 | 1 `restore ask` | Before a compaction, and Claude Code waits for it: it adds what a PreCompact hook prints to its instructions for the summary, as it does what a person types after `/compact` |
 | 1 `upkeep` | A session starts |
+| 1 `tell` | A session is opened again |
+| 1 `tell` | With every message: a person's, a scheduled task's, another session's, or a background agent's report |
+| 1 `tell` | Before Claude calls `Agent`, `Workflow` or `SendMessage` |
 
-A part, of either kind, has 180 seconds: `internal/parts/times.go` says why. An
-agent that isn't a charge starts no pipefall process until it's compacted. The
+A part, of either kind, has 180 seconds: `internal/parts/times.go` says why. The
 upkeep keeps the list of charges current: it records each project's at a session's
 start, and writes the entries again only when the list changes. `pipefall next`
 does the same, so a charge made in the middle of a session is named before its
@@ -250,21 +252,29 @@ An agent is still at work only when three things all hold:
    again;
 2. the log of the session that started it has recorded no end for it since, nor has
    the journal of the workflow's run that did;
-3. that session is running, by Claude Code's list in `~/.claude/sessions`: the
-   process is there, started when the list says, and had started by the agent's last
-   word. An agent runs within its session's process, so one that was cut off with it
-   isn't at work once the session is opened again, in another.
+3. that session is running, by Claude Code's list in `~/.claude/sessions`, in the
+   process the agent works in: the process is there, started when the list says, and is
+   the one that started the agent or sent it its last message, so it had begun by then
+   (`stand.hosted`). An agent ends with that process. The agent's own last word doesn't
+   show which that is: a session can be open in two processes at once, and one of them
+   can be stopped by its process ID, which nothing records. Nor does a note of the
+   session's that the agent was `stopped`: a session that's opened again writes one for
+   each agent whose end it doesn't find in the log, and it's wrong while the process
+   before it still runs. Only a background session is different. Claude Code takes its
+   agents along from one process to the next, so there any process will do, and that note
+   is the only sign of one that didn't come along.
 
 Where any of these can't be told, the agent has ended. So work cut off by a restart
 is handed on, never lost. Nothing is decided by how long ago something was written.
 
 Whoever goes on from the lineage is told, at the end of the transcript, which of the
-charge's agents are at work at that moment and what each was told to do
-(`reader.ending`). Two reasons. The record would otherwise leave their tasks out without
-a word. And a new agent whose brief only says to carry on goes on with the step that the
-record ends on, which can be the very one another agent is on; so that sentence is left
-out of its opening then. What the other agent has said about its task isn't shown: tried
-on made-up records, new agents that were told to carry on took it over every time.
+charge's agents are at work at that moment, for which session, when each last wrote
+and what it was told to do (`reader.ending`). Two reasons. The record would otherwise
+leave their tasks out without a word. And a new agent whose brief only says to carry
+on goes on with the step that the record ends on, which can be the very one another
+agent is on; so that sentence is left out of its opening then. What the other agent
+has said about its task isn't shown: tried on made-up records, new agents that were
+told to carry on took it over every time.
 
 The run that renders an event finds the lineage, once, and records it with the event:
 an agent can end while the parts are starting, and parts of two transcripts would
@@ -313,6 +323,66 @@ shows just the habits it happened to need. Two measurements stand behind the num
 
 Less would lose some of both. Much more would add little for what it costs: a line is
 about 40 tokens, so 2,000 lines are about 80,000.
+
+## What whoever is about to act is told
+
+`pipefall tell` (`internal/tell`) follows one rule: tell whoever is about to act what they
+need to know, at the moment they act, and refuse only what is never right. That gives two
+cases.
+
+**Another agent of the charge is at work.** That's normal, as a charge is shared. So
+nothing is refused. Whoever starts one more is told who is on what, in the call's
+`additionalContext`. Claude reads that with the call's result: at once for an agent in
+the background, as most are, but for one it waits for only when that one is done. The new
+agent is told at its own start either way. The hook never gives a `permissionDecision`
+with it: "allow" would skip the person's own permission prompt.
+
+**The session is running twice** (`claude.Copies`): two or more processes on Claude Code's
+list each have this session, each is running and is the one listed, by its start, and each
+is of the kind `interactive`. It's the last that keeps healthy sessions out. Claude Code
+moves a background session from process to process under one ID, and the terminal that
+shows it can be on the list too. So if any of the processes is of another kind, or one
+nobody has seen yet, the hook says nothing. A false alarm would be the worst fault it could
+have, as it would refuse agents to a session that's fine. For the same reason a double is
+looked at again 1.5 seconds later. When one copy closes, it's off the list at once (0.01 s,
+though its process went on for 5 s to run a hook).
+
+What it says stays in the conversation, and Claude Code shows it again each time that is
+opened. So the message says itself how to tell when it's over. It also says how pipefall
+knows, as a model does well to distrust a command that comes from nowhere. None of it gets
+into a record: it's of the moment, and a record is read later.
+
+Saying how to tell that it's over isn't enough. Tried on three real sessions, two noticed
+that the warnings had stopped, and one went on refusing, as the old ones were still in its
+conversation. So once Claude has been told, or refused a call, the hook leaves a mark:
+`<session>.twice`, in the project's folder of `state/`. The first message after only one
+copy is left takes that away, and says that it's over. Taking it away is what decides who
+says so, so of two registrations only one does. The mark is kept for 30 days like the rest
+there, and not for one, as claims are: someone can come back to a session after a weekend.
+A session has to be down to one process for it. Where one copy was sent to the background
+there's no double to speak of any more, but it still runs in two places.
+
+The hook runs with every message of every session, so it's held to more than the others:
+
+- **It never exits with 2.** On these events that has Claude Code block the call, or take
+  the person's message away, and it's what a Go program exits with when it panics. So a
+  panic ends in `tell.Main`, and one in another goroutine is handed to whoever waits for
+  it (`claude.AtOnce`). What can't be recovered from ends the program with a signal
+  (`debug.SetTraceback("crash")`), except on Windows, where Go exits with 2 even then.
+- **With nothing to say it leaves nothing behind:** no claim, no note, no file. A session
+  that never ran twice only has it look for a mark that isn't there.
+- **Its runs prove nothing.** A new version on trial is judged by how its runs end, and ten
+  messages would prove one that never handed anything on. So these note only that they
+  failed (`health.WatchFaults`).
+- **A new version is sent a message and an agent's start before it's switched to**
+  (`update.TrialRun`), and must answer both with silence. Every later version has to take
+  those same two, as it does the agent's start of no charge.
+- **It fits in one hook's text.** Past 10,000 characters Claude sees a file's name and the
+  first 2,000, and isn't asked to read the rest. So what to do comes first, and what other
+  agents were told is cut at the end, with how to read it whole.
+
+(Measured on 2.1.358 in a scratch home, with a stand-in for the API. There, `SendMessage`
+took an agent's bare ID and not `agent-<id>`, so the hook gives the bare one.)
 
 ## What pipefall asks of the summary
 
@@ -405,7 +475,7 @@ make two releases into a scratch repository.
 | Where | What |
 | --- | --- |
 | `cmd/pipefall/` | The command, and the tests that run it whole |
-| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), what the hooks put in (`carry`, the pipeline; `charge`, which work it is; `parts`, the cut and the order; `check` and `missing`, whether it went in), installing and updating (`register`, `hooks`, `settings`, `update`, `own`) |
+| `internal/` | Its packages: the renderer (`render`, `transcript`, `logs`, `clean`, `paste`), what the hooks put in (`carry`, the pipeline; `charge`, which work it is; `parts`, the cut and the order; `check` and `missing`, whether it went in) and what they say (`tell`), installing and updating (`register`, `hooks`, `settings`, `update`, `own`) |
 | `.claude-plugin/`, `hooks/hooks.json`, `dist/pipefall` | The plugin: its manifest, its one hook, and the launcher it runs |
 | `skill/`, `templates/`, `docs/` | The skills pipefall installs, and what they carry |
 | `install.sh`, `install.ps1` | The one-line installers |

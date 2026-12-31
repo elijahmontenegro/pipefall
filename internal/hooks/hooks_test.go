@@ -3,10 +3,12 @@ package hooks
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,10 +74,18 @@ func argList(v any) []string {
 	return out
 }
 
-// TestEveryEntryRunsTheBinaryInExecForm: the settings entries, for a charge.
-func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
-	const command = "/home/someone/.claude/pipefall/bin/0.4.0/pipefall"
-	data, err := json.Marshal(For(command, []string{"builder"}))
+// entry is one hook entry as a settings file has it.
+type entry struct {
+	event, matcher, args string
+	timeout              float64
+	async                bool
+}
+
+// entries reads e as Claude Code would, from its JSON: every entry in exec form, running
+// command.
+func entries(t *testing.T, e Events, command string) []entry {
+	t.Helper()
+	data, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,79 +96,65 @@ func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
 	if err := json.Unmarshal(data, &events); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]struct {
-		matcher string
-		count   int
-		first   []string
-		timeout float64
-		async   bool
-	}{
-		"SubagentStart": {"^(builder)$", 40, []string{"handover", "--part", "1", "--parts", "40"}, 180, false},
-		"SessionStart":  {"compact", 40, []string{"restore", "--part", "1", "--parts", "40"}, 180, false},
-		"PreCompact":    {"", 1, []string{"restore", "prepare"}, PrepareTimeout, true},
-	}
-	if len(events) != len(want) {
-		t.Errorf("events: %d, want %d", len(events), len(want))
-	}
-	for event, w := range want {
-		groups := events[event]
-		if event == "SessionStart" {
-			if len(groups) != 2 || groups[1].Matcher == nil || *groups[1].Matcher != "startup" || len(groups[1].Hooks) != 1 ||
-				!slices.Equal(argList(groups[1].Hooks[0]["args"]), []string{"upkeep"}) || groups[1].Hooks[0]["command"] != command {
-				t.Errorf("SessionStart's second group should be one upkeep entry at startup: %v", groups)
+	var list []entry
+	for _, name := range slices.Sorted(maps.Keys(events)) {
+		for _, g := range events[name] {
+			matcher := "" // none: every one
+			if g.Matcher != nil {
+				matcher = *g.Matcher
 			}
-			groups = groups[:1]
-		}
-		if event == "PreCompact" && len(groups) == 1 && len(groups[0].Hooks) == 2 {
-			// Claude Code takes what a hook prints only from one it waits for.
-			ask := groups[0].Hooks[1]
-			if _, async := ask["async"]; async || !slices.Equal(argList(ask["args"]), []string{"restore", "ask"}) || ask["command"] != command || ask["timeout"] != float64(AskTimeout) {
-				t.Errorf("PreCompact's second entry should ask, and be waited for: %v", ask)
-			}
-			groups[0].Hooks = groups[0].Hooks[:1]
-		} else if event == "PreCompact" {
-			t.Errorf("PreCompact: %v", groups)
-		}
-		if len(groups) != 1 {
-			t.Errorf("%s: %d groups", event, len(groups))
-			continue
-		}
-		g := groups[0]
-		matcher := "" // none: every trigger
-		if g.Matcher != nil {
-			matcher = *g.Matcher
-		}
-		if matcher != w.matcher {
-			t.Errorf("%s: matcher %q, want %q", event, matcher, w.matcher)
-		}
-		if len(g.Hooks) != w.count {
-			t.Errorf("%s: %d entries, want %d", event, len(g.Hooks), w.count)
-		}
-		for k, h := range g.Hooks {
-			if h["type"] != "command" || h["command"] != command || h["timeout"] != w.timeout {
-				t.Errorf("%s entry %d: %v", event, k+1, h)
-			}
-			if async, _ := h["async"].(bool); async != w.async {
-				t.Errorf("%s entry %d: async %v", event, k+1, h["async"])
-			}
-			args := argList(h["args"])
-			if k == 0 && !slices.Equal(args, w.first) {
-				t.Errorf("%s entry 1: args %v, want %v", event, args, w.first)
-			}
-			if w.count > 1 && (len(args) != 5 || args[2] != strconv.Itoa(k+1)) {
-				t.Errorf("%s entry %d: args %v", event, k+1, args)
+			for _, h := range g.Hooks {
+				if h["type"] != "command" || h["command"] != command {
+					t.Errorf("%s runs %v", name, h)
+				}
+				timeout, _ := h["timeout"].(float64)
+				async, _ := h["async"].(bool)
+				list = append(list, entry{name, matcher, strings.Join(argList(h["args"]), " "), timeout, async})
 			}
 		}
 	}
-	if n := For(command, []string{"builder"}).Count(); n != 83 {
-		t.Errorf("%d entries for one charge, want 40 + 40 + 2 + 1", n)
+	return list
+}
+
+// TestEveryEntryRunsTheBinaryInExecForm: the settings entries for a charge, all of them.
+func TestEveryEntryRunsTheBinaryInExecForm(t *testing.T) {
+	const command = "/home/someone/.claude/pipefall/bin/0.4.0/pipefall"
+	parts := func(event, matcher, name string) (list []entry) {
+		for k := range 40 {
+			list = append(list, entry{event, matcher, fmt.Sprintf("%s --part %d --parts 40", name, k+1), 180, false})
+		}
+		return list
+	}
+	want := slices.Concat(
+		[]entry{
+			{"PreCompact", "", "restore prepare", PrepareTimeout, true},
+			{"PreCompact", "", "restore ask", AskTimeout, false}, // waited for, or what it prints is lost
+			{"PreToolUse", "Agent|SendMessage|Workflow", "tell", 10, false},
+		},
+		parts("SessionStart", "compact", "restore"),
+		[]entry{{"SessionStart", "startup", "upkeep", 60, false}, {"SessionStart", "resume", "tell", 10, false}},
+		parts("SubagentStart", "^(builder)$", "handover"),
+		[]entry{{"UserPromptSubmit", "", "tell", 10, false}},
+	)
+	e := For(command, []string{"builder"})
+	if got := entries(t, e, command); !slices.Equal(got, want) {
+		t.Errorf("the entries are\n%v\nnot\n%v", got, want)
+	}
+	if n := e.Count(); n != 86 || n != len(want) {
+		t.Errorf("%d entries for one charge, want 40 + 40 + 2 + 1 + 3", n)
+	}
+	// Claude Code's own names for the calls that start an agent or message one.
+	for call, fires := range map[string]bool{"Agent": true, "SendMessage": true, "Workflow": true, "Bash": false, "AgentOutput": false, "": false} {
+		if fixture.Fires(e.PreToolUse[0].Matcher, call) != fires {
+			t.Errorf("before a call of %q it runs: %v", call, !fires)
+		}
 	}
 }
 
-// TestWithNoChargesNoAgentStartRunsPipefall: no SubagentStart entry at all.
-func TestWithNoChargesNoAgentStartRunsPipefall(t *testing.T) {
+// TestWithNoChargesNothingWaitsForAHandover: no SubagentStart entry at all.
+func TestWithNoChargesNothingWaitsForAHandover(t *testing.T) {
 	e := For("/p/pipefall", nil)
-	if e.SubagentStart != nil || e.Count() != 43 {
+	if e.SubagentStart != nil || e.Count() != 46 {
 		t.Errorf("with no charges: %d entries, SubagentStart %+v", e.Count(), e.SubagentStart)
 	}
 	if w := Watched("/p/new", "/p/old", nil); w.SubagentStart != nil || w.SessionStart[1].Hooks[0].Command != "/p/old" {
@@ -231,8 +227,14 @@ func TestManagedEntries(t *testing.T) {
 	if len(every.SubagentStart) != 1 || every.SubagentStart[0].Matcher != "*" || len(every.SubagentStart[0].Hooks) != parts.Count {
 		t.Errorf("with no charges named: %+v", every.SubagentStart)
 	}
-	if every.Count() != 2*parts.Count+2 || len(every.SessionStart) != 1 || every.SessionStart[0].Matcher != "compact" {
-		t.Errorf("managed entries hold the upkeep, or miss a compaction's: %d entries, %+v", every.Count(), every.SessionStart)
+	if every.Count() != 85 || slices.ContainsFunc(every.SessionStart, func(g Group) bool { return g.Matcher == "startup" }) {
+		t.Errorf("managed entries hold the upkeep, or miss some: %d entries, %+v", every.Count(), every.SessionStart)
+	}
+	mine := entries(t, For("pipefall", nil), "pipefall")
+	for _, e := range entries(t, every, "pipefall") {
+		if e.event != "SubagentStart" && !slices.Contains(mine, e) {
+			t.Errorf("the organisation's entries hold one that a person's don't: %v", e)
+		}
 	}
 	named := Managed("/opt/pipefall/pipefall", []string{"reviewer", "builder"})
 	if named.SubagentStart[0].Matcher != "^(builder|reviewer)$" || named.PreCompact[0].Hooks[0].Command != "/opt/pipefall/pipefall" {

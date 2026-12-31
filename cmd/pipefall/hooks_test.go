@@ -39,11 +39,11 @@ func TestHooksManaged(t *testing.T) {
 	if len(every.SubagentStart) != 1 || every.SubagentStart[0].Matcher != "*" || len(every.SubagentStart[0].Hooks) != parts.Count {
 		t.Errorf("SubagentStart: %+v", every.SubagentStart)
 	}
-	if every.Count() != 2*parts.Count+2 {
-		t.Errorf("%d entries, want %d", every.Count(), 2*parts.Count+2)
+	if every.Count() != 2*parts.Count+5 {
+		t.Errorf("%d entries, want %d", every.Count(), 2*parts.Count+5)
 	}
-	for _, groups := range [][]hooks.Group{every.SubagentStart, every.SessionStart, every.PreCompact} {
-		for _, g := range groups {
+	for _, event := range every.Each() {
+		for _, g := range event.Groups {
 			if g.Matcher == "startup" {
 				t.Error("managed entries hold an upkeep")
 			}

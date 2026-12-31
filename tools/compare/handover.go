@@ -844,6 +844,6 @@ func (i *idler) list(home, session string, running bool) error {
 		}
 		return nil
 	}
-	data, _ := json.Marshal(map[string]any{"pid": i.self.PID, "sessionId": session, "procStart": strconv.FormatUint(max(i.self.Start, 1), 10)})
+	data, _ := json.Marshal(map[string]any{"pid": i.self.PID, "sessionId": session, "kind": claude.Interactive, "procStart": strconv.FormatUint(max(i.self.Start, 1), 10)})
 	return os.WriteFile(path, data, 0o644)
 }

@@ -121,8 +121,8 @@ func TestAMissingFileIsMadeAndGoesAgain(t *testing.T) {
 		t.Errorf("taking nothing out of no file: %v %v", changed, err)
 	}
 	update(t, path, want())
-	if m := made[path]; !m.File || !m.Hooks || len(m.Events) != 3 {
-		t.Errorf("pipefall made the file, its hooks and three lists, and says %+v", m)
+	if m := made[path]; !m.File || !m.Hooks || len(m.Events) != len(want().Each()) {
+		t.Errorf("pipefall made the file, its hooks and a list for each event, and says %+v", m)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {

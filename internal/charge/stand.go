@@ -3,7 +3,6 @@ package charge
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -54,15 +53,6 @@ type entry struct {
 	} `json:"message"`
 }
 
-// read reads a record's line into v, whatever kind of record it is: a field
-// of another shape than v has is left out. ok is false when the line is not
-// JSON, as one still being written is not.
-func read(line []byte, v any) (ok bool) {
-	err := json.Unmarshal(line, v)
-	var shape *json.UnmarshalTypeError
-	return err == nil || errors.As(err, &shape)
-}
-
 // block is one block of a message.
 type block struct {
 	Type string `json:"type"`
@@ -78,7 +68,7 @@ func (e *entry) blocks() []block {
 		return []block{{Type: "text", Text: words}}
 	}
 	var list []block
-	read(e.Message.Content, &list)
+	claude.Decode(e.Message.Content, &list)
 	return list
 }
 
@@ -127,7 +117,7 @@ func standOf(log string, at time.Time) *stand {
 	last, settled := "", false // the last message's id, and whether all of it is read
 	err := logs.Backward(log, 0, func(line []byte, end int64) bool {
 		var e entry
-		if !read(line, &e) {
+		if !claude.Decode(line, &e) {
 			return true
 		}
 		stamp, _ := logs.Time(e.Timestamp)
@@ -187,8 +177,62 @@ func (s *stand) running() bool {
 	case s.after != noTurn:
 		return true
 	}
-	return claude.LiveSince(s.Session(), s.active) && !claude.EndedInItsRun(s.Path) &&
-		!endRecorded(claude.SessionLog(s.Path), strings.TrimPrefix(s.ID(), "agent-"), s.active)
+	hosted, sure := s.hosted()
+	return hosted && !claude.EndedInItsRun(s.Path) &&
+		!endRecorded(claude.SessionLog(s.Path), strings.TrimPrefix(s.ID(), "agent-"), s.active, sure)
+}
+
+// hosted reports whether a process that runs the agent's session now can be the one that
+// the agent works in, and whether it is that one for sure. The agent works in the process
+// that started it, or that sent it its last message, and ends with it. So a process that
+// began after that has nothing of the agent, however long the agent went on beside it: its
+// session was open twice, and the process it worked in has been stopped since, which
+// nothing records. Only a background session's agents go along from one of its processes to
+// the next, and there it can be any.
+func (s *stand) hosted() (hosted, sure bool) {
+	for _, p := range claude.Running(s.Session()) {
+		own := p.Kind == claude.Interactive && !p.Began.IsZero()
+		if own && p.Began.After(s.Began) && !s.messaged(p.Began) {
+			continue
+		}
+		hosted, sure = true, sure || own
+	}
+	return hosted, sure
+}
+
+// messaged reports whether the agent was sent a message since a time: in the run of it
+// that wrote its log last, as it can have run in two processes at once, and then their
+// records lie in its log one among the other's. Each is linked to the one before it in its
+// own run, and is followed back that way. What Claude Code itself says to an agent, such
+// as that a command of its own has ended, comes from the process that the agent is in.
+func (s *stand) messaged(since time.Time) (found bool) {
+	next := ""
+	logs.Backward(s.Path, s.Size, func(line []byte, _ int64) bool {
+		var r struct {
+			ID        string `json:"uuid"`
+			Before    string `json:"parentUuid"`
+			Compacted string `json:"logicalParentUuid"` // the one before a compaction
+			Type      string `json:"type"`
+			Timestamp string `json:"timestamp"`
+			Origin    struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+		}
+		if !claude.Decode(line, &r) || r.ID == "" || next != "" && r.ID != next {
+			return true
+		}
+		if next = r.Before; next == "" {
+			next = r.Compacted
+		}
+		if r.Type == "user" || r.Type == "assistant" {
+			if at, _ := logs.Time(r.Timestamp); at.Before(since) {
+				return false
+			}
+			found = r.Type == "user" && r.Origin.Kind != "" && r.Origin.Kind != "task-notification"
+		}
+		return !found && next != ""
+	})
+	return found
 }
 
 // finished is the work of an agent still at work that it has reported on: its log up to
@@ -206,7 +250,7 @@ func (s *stand) finished() (done Agent, ok bool) {
 			cut, begins = end, false
 		}
 		var e entry
-		if !read(line, &e) {
+		if !claude.Decode(line, &e) {
 			return true
 		}
 		kind, ends := e.turn()
@@ -242,10 +286,14 @@ func lastCompaction(log logs.Upto, after time.Time) (at time.Time) {
 
 // endRecorded reports whether the log of the session that started an agent
 // records the agent's end since a time: a task's notice with its id and a
-// status, as an agent run in the background gets, and as a session opened
-// again writes for the agents its own end cut off; or, for an agent the
+// status, as an agent run in the background gets; or, for an agent the
 // session waited for, the result of the call that started it.
-func endRecorded(sessionLog, agent string, since time.Time) (found bool) {
+//
+// A session opened again also writes a notice, with the status "stopped", for each agent
+// that it finds no end of in the log. That is its guess, that the process before it is
+// gone. Where the agent's own process runs (hosted, for sure), the session is open twice,
+// and the guess is wrong.
+func endRecorded(sessionLog, agent string, since time.Time, hosted bool) (found bool) {
 	logs.Backward(sessionLog, 0, func(line []byte, _ int64) bool {
 		if newest, ok := newestStamp(line); ok && newest.Before(since) {
 			return false
@@ -262,28 +310,30 @@ func endRecorded(sessionLog, agent string, since time.Time) (found bool) {
 				Status string `json:"status"`
 			} `json:"toolUseResult"`
 		}
-		if !read(line, &r) {
+		if !claude.Decode(line, &r) {
 			return true
 		}
 		if at, _ := logs.Time(r.Timestamp); at.Before(since) {
 			return true
 		}
-		found = r.Type == "queue-operation" && endNoticed(r.Content, agent) ||
+		found = r.Type == "queue-operation" && endNoticed(r.Content, agent, hosted) ||
 			r.Type == "user" && r.Result.Agent == agent && r.Result.Status != "" && r.Result.Status != "async_launched"
 		return !found
 	})
 	return found
 }
 
-// endNoticed reports whether a text holds a task's notice of the agent's end.
-func endNoticed(s, agent string) bool {
+// endNoticed reports whether a text holds a task's notice of the agent's end, no guess
+// where the agent's own process runs.
+func endNoticed(s, agent string, hosted bool) bool {
 	for {
 		_, rest, ok := strings.Cut(s, "<task-notification>")
 		if !ok {
 			return false
 		}
 		notice, after, _ := strings.Cut(rest, "</task-notification>")
-		if strings.Contains(notice, "<task-id>"+agent+"</task-id>") && strings.Contains(notice, "<status>") {
+		if strings.Contains(notice, "<task-id>"+agent+"</task-id>") && strings.Contains(notice, "<status>") &&
+			!(hosted && strings.Contains(notice, "<status>stopped</status>")) {
 			return true
 		}
 		s = after

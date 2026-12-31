@@ -14,7 +14,13 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/made"
+	"github.com/elijahmontenegro/pipefall/internal/proc"
 )
+
+func TestMain(m *testing.M) {
+	fixture.StandBy()
+	os.Exit(m.Run())
+}
 
 // orchard is a made-up project with a charge, its builder, whose agents a test
 // writes the logs of.
@@ -310,7 +316,7 @@ func TestAnAgentAtWorkIsTakenAsFarAsItsLastReport(t *testing.T) {
 
 // TestNothingOutlivesItsSessionsProcess: an agent cut off with its session is not at work
 // once that is open again, in another process, though the session never says so. One that
-// went on since is.
+// was sent a message there is.
 func TestNothingOutlivesItsSessionsProcess(t *testing.T) {
 	o := newOrchard(t)
 	made.Session(t, o.Folder, "s1", o.Real).At(clock(9, 0)).Asked("Build the orchard.").Launched("cut")
@@ -323,9 +329,89 @@ func TestNothingOutlivesItsSessionsProcess(t *testing.T) {
 	if l := o.lineage(time.Time{}); ids(l.Ended) != "cut" || len(l.Running) != 0 {
 		t.Errorf("its session opened again: running %q", ids(l.Running))
 	}
-	cut.At(clock(12, 0)).Asked("Go on.").Said("Going on.")
+	cut.At(clock(12, 0)).Messaged("Go on.").Said("Going on.").Compacted("1. Half way.").Ran("make", "ok")
 	if l := o.lineage(time.Time{}); ids(l.Running) != "cut" {
-		t.Errorf("messaged again there: ended %q", ids(l.Ended))
+		t.Errorf("sent a message there: ended %q", ids(l.Ended))
+	}
+}
+
+// TestAnAgentEndsWithTheCopyItWorkedIn: a session is open twice, and an agent works on in
+// the first copy after the second was opened. While both run it is at work. Once the first
+// is stopped by its process ID nothing records its end, and it is over all the same, though
+// the second runs on: what it has not reported on is handed on. What Claude Code tells it
+// by itself comes from the process it is in, and is no message from the other.
+func TestAnAgentEndsWithTheCopyItWorkedIn(t *testing.T) {
+	first, stop := fixture.Another(t)
+	since := func(at time.Time) map[string]any { return map[string]any{"startedAt": at.UnixMilli()} }
+	open := func() (orchard, *made.Log) {
+		o := newOrchard(t)
+		o.List("s1", first, since(clock(0, 0)))
+		o.LiveFrom("s1", clock(13, 0))
+		made.Session(t, o.Folder, "s1", o.Real).At(clock(9, 0)).Asked("Build the orchard.").Launched("dig")
+		dig := o.builder("s1", "dig", clock(12, 30)).Ran("dig 1", "ok").At(clock(13, 20)).Ran("dig 2", "ok").
+			Add("user", map[string]any{"isMeta": true, "origin": map[string]any{"kind": "task-notification"},
+				"message": map[string]any{"role": "user", "content": "The pump you started has stopped."}}).
+			Add("user", map[string]any{"isMeta": true, "message": map[string]any{"role": "user", "content": "<system-reminder>\nReport when done.\n</system-reminder>"}}).
+			Said("Half way.")
+		return o, dig
+	}
+	o, _ := open()
+	if l := o.lineage(time.Time{}); ids(l.Running) != "dig" {
+		t.Errorf("while both copies run: ended %q", ids(l.Ended))
+	}
+	// As it opened, the second found no end of the agent in the log, and took it for
+	// stopped. The first is where that would be known, and says otherwise.
+	opened := made.Session(t, o.Folder, "s1", o.Real).At(clock(13, 30)).Asked("Build the orchard.").Launched("dig").Notified("dig", "stopped")
+	if l := o.lineage(time.Time{}); ids(l.Running) != "dig" {
+		t.Errorf("with the second copy's guess in the log: ended %q", ids(l.Ended))
+	}
+	for _, status := range []string{"killed", "completed", "failed"} {
+		opened.Notified("dig", status)
+		if l := o.lineage(time.Time{}); ids(l.Ended) != "dig" {
+			t.Errorf("recorded as %s: running %q", status, ids(l.Running))
+		}
+		made.Session(t, o.Folder, "s1", o.Real).At(clock(9, 0)).Asked("Build the orchard.").Launched("dig")
+	}
+	// The second copy, told that the agent hadn't finished, sent it a message too: it ran
+	// there as well, and reported, while the first run of it went on.
+	both, dig := open()
+	last := dig.Parent()
+	dig.At(clock(13, 25)).Messaged("Go on.").Said("Going on.").HandedBack("Dug, as far as I can see.")
+	dig.At(clock(13, 27)).After(last).Ran("dig 3", "ok").Said("Two thirds.")
+	if l := both.lineage(time.Time{}); ids(l.Running) != "dig" {
+		t.Errorf("while it runs in both: ended %q", ids(l.Ended))
+	}
+	stop()
+	for what, o := range map[string]orchard{"in the first": o, "in both": both} {
+		o.Setenv()
+		if l := o.lineage(time.Time{}); ids(l.Ended) != "dig" || len(l.Running) != 0 {
+			t.Errorf("with the first copy stopped, an agent that ran %s: ended %q, running %q", what, ids(l.Ended), ids(l.Running))
+		}
+	}
+	// The second goes on with it: it is at work there.
+	dig.At(clock(14, 0)).Messaged("Go on from there.").Said("On.")
+	if l := both.lineage(time.Time{}); ids(l.Running) != "dig" {
+		t.Errorf("sent on by the second copy: ended %q", ids(l.Ended))
+	}
+}
+
+// TestABackgroundSessionsAgentsGoAlongWithIt: the process of a background session can be
+// stopped and started again, and its agents are carried over to the next, with nothing
+// asked of them there. Which kinds do that isn't known of a kind that isn't known, so one
+// that runs is enough.
+func TestABackgroundSessionsAgentsGoAlongWithIt(t *testing.T) {
+	for kind, running := range map[any]bool{"interactive": false, "bg": true, "daemon-worker": true, "made-up": true, nil: true} {
+		o := newOrchard(t)
+		o.builder("s1", "dig", clock(10, 0)).Said("Half way.")
+		o.List("s1", proc.Self(), map[string]any{"startedAt": clock(11, 0).UnixMilli(), "kind": kind})
+		if l := o.lineage(time.Time{}); (ids(l.Running) == "dig") != running {
+			t.Errorf("in a session of the kind %v: ended %q, running %q", kind, ids(l.Ended), ids(l.Running))
+		}
+		// One that didn't come along is known by what the next process says of it.
+		made.Session(t, o.Folder, "s1", o.Real).At(clock(11, 0)).Asked("Go on.").Notified("dig", "stopped")
+		if l := o.lineage(time.Time{}); ids(l.Ended) != "dig" {
+			t.Errorf("in a session of the kind %v, taken for stopped: running %q", kind, ids(l.Running))
+		}
 	}
 }
 

@@ -102,6 +102,15 @@ func (l *Log) At(at time.Time) *Log {
 // Now is the time of the log's last record.
 func (l *Log) Now() time.Time { return l.now }
 
+// Parent is the log's last record, and After links the next to another than that: to where
+// a run of its own left off, as where two processes write one log.
+func (l *Log) Parent() string { return l.parent }
+
+func (l *Log) After(record string) *Log {
+	l.parent = record
+	return l
+}
+
 // Add writes a record of a kind, with the fields every record has and those
 // given.
 func (l *Log) Add(kind string, fields map[string]any) *Log {
@@ -163,6 +172,14 @@ func (l *Log) Many(n int, write func(k int)) *Log {
 func (l *Log) Asked(words string) *Log {
 	l.t.Helper()
 	return l.Add("user", map[string]any{"message": map[string]any{"role": "user", "content": words}})
+}
+
+// Messaged is a message that the session sent the agent, while it worked or after its
+// end: what it was told since its first step, and by whom.
+func (l *Log) Messaged(words string) *Log {
+	l.t.Helper()
+	return l.Add("user", map[string]any{"isMeta": true, "origin": map[string]any{"kind": "coordinator"},
+		"message": map[string]any{"role": "user", "content": words}})
 }
 
 // Told is what Claude Code opens a new agent's log with, from 2.1.347 on, before

@@ -3,7 +3,10 @@ package transcript
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/charge"
+	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/logs"
 	"github.com/elijahmontenegro/pipefall/internal/render"
 )
@@ -20,12 +23,41 @@ type reader struct {
 	// hold a summary of that.
 	own bool
 	// others are the other agents of the reader's charge at work at that moment.
-	others []atWork
+	others []AtWork
 }
 
-// atWork is an agent of a charge on a task that it hasn't reported on, and what it was
-// told to do.
-type atWork struct{ id, told string }
+// AtWork is an agent of a charge on a task that it hasn't reported on: what is said of
+// it to whoever is about to work beside it.
+type AtWork struct {
+	ID string // "agent-..."
+	// By is the session that started it: `the session "NAME"`, by the name that another
+	// session can message it with, or by its id where it isn't running, or has no name.
+	By string
+	// Wrote is when the agent last wrote into its log.
+	Wrote time.Time
+	// Told is what it was last given to do, as a transcript shows it.
+	Told string
+}
+
+// OnATask is what there is to say of an agent at work (charge.Lineage.Running), by all
+// that its log held then. Of the same log, a document takes no more than what the agent
+// had reported on.
+func OnATask(a charge.Agent) (AtWork, error) {
+	undo, err := logs.Limit(a.Path, a.Size)
+	if err != nil {
+		return AtWork{}, err
+	}
+	defer undo()
+	l, err := render.Read(a.Path, render.Options{ShowTools: true})
+	if err != nil {
+		return AtWork{}, err
+	}
+	by := "the session " + a.Session()
+	if name := claude.SessionName(a.Session()); name != "" {
+		by = `the session "` + name + `"`
+	}
+	return AtWork{ID: a.ID(), By: by, Wrote: a.Ended, Told: l.Told()}, nil
+}
 
 const (
 	ownRecord = "This is the verbatim record of the sessions you are picking up. Treat it as your own prior\n" +
@@ -73,27 +105,31 @@ func (r reader) record() string {
 
 // OfAnother is what the next agent of a charge is told of one at work, as the README
 // quotes it.
-func OfAnother(id, told string) string {
-	return reader{charge: true, others: []atWork{{id, told}}}.ending()
+func OfAnother(o AtWork) string {
+	return reader{charge: true, others: []AtWork{o}}.ending()
 }
 
 // ending is what stands after the record, in front of the reader's own task or work: which
-// other agents of the charge are at work right now, and on what. What they have reported
-// on is in the record, and what they are on now is not, which nothing else in it would
-// say. It is "" when there are none.
+// other agents of the charge are at work right now, for whom, and on what. What they have
+// reported on is in the record, and what they are on now is not, which nothing else in it
+// would say. When each last wrote is given as a time, as a transcript can be read a while
+// after it was made. It is "" when there are none.
 func (r reader) ending() string {
+	const wrote = "last wrote on 2006-01-02 at 15:04 UTC"
 	var b strings.Builder
 	switch len(r.others) {
 	case 0:
 		return ""
 	case 1:
+		o := r.others[0]
 		fmt.Fprintf(&b, "**Another agent of your charge, `%s`, is at work right now, on this task:**\n\n%s\n\n"+
 			"**That task is taken: don't continue it, redo it or undo it.** It isn't in this record, and what has\n"+
-			"been changed for it so far may already be in the files.", r.others[0].id, r.others[0].told)
+			"been changed for it so far may already be in the files. That agent was started by\n%s, and %s.",
+			o.ID, o.Told, o.By, o.Wrote.UTC().Format(wrote))
 	default:
 		fmt.Fprintf(&b, "**%d other agents of your charge are at work right now, each on a task of its own:**\n\n", len(r.others))
 		for _, o := range r.others {
-			fmt.Fprintf(&b, "`%s`:\n\n%s\n\n", o.id, o.told)
+			fmt.Fprintf(&b, "`%s`, started by %s, %s:\n\n%s\n\n", o.ID, o.By, o.Wrote.UTC().Format(wrote), o.Told)
 		}
 		b.WriteString("**Those tasks are taken: don't continue them, redo them or undo them.** They aren't in this record,\n" +
 			"and what has been changed for them so far may already be in the files.")

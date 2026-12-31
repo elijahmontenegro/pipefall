@@ -59,7 +59,7 @@ type Records struct {
 
 	// ManagedEntries is how many of pipefall's entries the organisation's
 	// managed settings hold (`pipefall hooks --managed`): those that run
-	// `handover` or `restore`. ManagedMatcher is the matcher of their
+	// `handover`, `restore` or `tell`. ManagedMatcher is the matcher of their
 	// SubagentStart entries.
 	ManagedEntries int
 	ManagedMatcher string
@@ -171,7 +171,7 @@ func Read(project string) Records {
 			for event, groups := range settings.Hooks {
 				for _, g := range groups {
 					for _, h := range g.Hooks {
-						if len(h.Args) == 0 || h.Args[0] != "handover" && h.Args[0] != "restore" {
+						if len(h.Args) == 0 || h.Args[0] != "handover" && h.Args[0] != "restore" && h.Args[0] != "tell" {
 							continue
 						}
 						r.ManagedEntries++

@@ -9,8 +9,9 @@
 //  1. its binary must match the index's checksum, and the index carry the
 //     release key's signature;
 //  2. it goes beside the current one, in bin/<version>/;
-//  3. it is run once here: `version`, and a SubagentStart event of no
-//     charge, which must print nothing and exit 0 (TrialRun);
+//  3. it is run here once for each hook whose failure a person would notice: an
+//     agent's start of no charge, a message, and a call that starts an agent. It
+//     must say its version, and nothing else (TrialRun);
 //  4. the new binary itself then points the settings entries at itself
 //     (`pipefall switch --from <old>`), except the upkeep entry, which stays
 //     with the version before, so that the old version watches the new one;
@@ -271,14 +272,25 @@ func fileSum(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// TrialEvent is the event of the trial run: an agent of a type no one
-// defines, so of no charge.
-const TrialEvent = `{"hook_event_name":"SubagentStart","session_id":"pipefall-trial","agent_id":"pipefall-trial",` +
-	`"agent_type":"pipefall-trial-run","transcript_path":""}`
+// trialRuns are the events of the trial run, each with what its hook runs, as this version
+// knows them: a later one must still take them. They are of an agent of a type no one
+// defines, so of no charge, and of a session that isn't there, so there is nothing to say.
+var trialRuns = []struct {
+	what, event string
+	args        []string
+}{
+	{"a SubagentStart of no charge", `{"hook_event_name":"SubagentStart","session_id":"pipefall-trial","agent_id":"pipefall-trial",` +
+		`"agent_type":"pipefall-trial-run","transcript_path":""}`, []string{"handover", "--part", "1", "--parts", "40"}},
+	{"a message", `{"hook_event_name":"UserPromptSubmit","session_id":"pipefall-trial","transcript_path":"","prompt":"pipefall-trial"}`,
+		[]string{"tell"}},
+	{"a call that starts an agent", `{"hook_event_name":"PreToolUse","session_id":"pipefall-trial","transcript_path":"","tool_name":"Agent",` +
+		`"tool_input":{"subagent_type":"pipefall-trial-run","prompt":"pipefall-trial"},"tool_use_id":"pipefall-trial"}`, []string{"tell"}},
+}
 
-// TrialRun runs a new binary once, as its hooks will: `version` must name
-// its version, and a part of a SubagentStart of no charge must print
-// nothing and exit 0. Its state goes to a scratch folder.
+// TrialRun runs a new binary as its hooks will: `version` must name its version, and with
+// each of trialRuns it must print nothing and exit 0. Where one of them goes wrong, an
+// agent would start with nothing, or a person's every message would be held up or
+// lost. Its state goes to a scratch folder.
 func TrialRun(bin, version string) error {
 	scratch, err := os.MkdirTemp("", "pipefall-trial-")
 	if err != nil {
@@ -300,15 +312,17 @@ func TrialRun(bin, version string) error {
 	if !strings.HasPrefix(string(out), "pipefall "+version+" ") {
 		return fmt.Errorf("`version` says %q", strings.TrimSpace(string(out)))
 	}
-	var stdout, stderr bytes.Buffer
-	cmd = exec.CommandContext(ctx, bin, "handover", "--part", "1", "--parts", "40")
-	cmd.Env, cmd.Dir = env, project
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(TrialEvent), &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("a SubagentStart of no charge: %v %s", err, strings.TrimSpace(stderr.String()))
-	}
-	if stdout.Len() > 0 {
-		return fmt.Errorf("a SubagentStart of no charge printed %d bytes", stdout.Len())
+	for _, r := range trialRuns {
+		var stdout, stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, bin, r.args...)
+		cmd.Env, cmd.Dir = env, project
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(r.event), &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("%s: %v %s", r.what, err, strings.TrimSpace(stderr.String()))
+		}
+		if stdout.Len() > 0 {
+			return fmt.Errorf("%s printed %d bytes", r.what, stdout.Len())
+		}
 	}
 	return nil
 }
