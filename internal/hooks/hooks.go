@@ -76,6 +76,21 @@ type Events struct {
 	PreCompact    []Group `json:"PreCompact,omitempty"`
 }
 
+// Event is one event, by its name, and the entries for it.
+type Event struct {
+	Name   string
+	Groups []Group
+}
+
+// Each is the events that have entries, in the order a settings file gets them.
+func (e Events) Each() []Event {
+	return slices.DeleteFunc([]Event{
+		{"SubagentStart", e.SubagentStart},
+		{"SessionStart", e.SessionStart},
+		{"PreCompact", e.PreCompact},
+	}, func(x Event) bool { return len(x.Groups) == 0 })
+}
+
 // Matcher is a SubagentStart matcher that fires for these agent types and no
 // other, or "" for none. Claude Code reads a matcher that holds any character
 // besides letters, digits, `_`, `-`, spaces, `,` and `|` as a JavaScript
@@ -214,8 +229,8 @@ func numbered(command, name string) []Hook {
 // Count is how many entries e holds.
 func (e Events) Count() int {
 	n := 0
-	for _, groups := range [][]Group{e.SubagentStart, e.SessionStart, e.PreCompact} {
-		for _, g := range groups {
+	for _, x := range e.Each() {
+		for _, g := range x.Groups {
 			n += len(g.Hooks)
 		}
 	}
@@ -247,18 +262,7 @@ func Settings(e Events) []byte {
 // layout writes a JSON object holding a description, unless it is "", and the
 // events of e that have entries as "hooks", one entry a line.
 func layout(description string, e Events) []byte {
-	var list []struct {
-		name   string
-		groups []Group
-	}
-	for _, x := range []struct {
-		name   string
-		groups []Group
-	}{{"SubagentStart", e.SubagentStart}, {"SessionStart", e.SessionStart}, {"PreCompact", e.PreCompact}} {
-		if len(x.groups) > 0 {
-			list = append(list, x)
-		}
-	}
+	list := e.Each()
 	var b bytes.Buffer
 	b.WriteString("{\n")
 	if description != "" {
@@ -266,8 +270,8 @@ func layout(description string, e Events) []byte {
 	}
 	b.WriteString("  \"hooks\": {\n")
 	for i, e := range list {
-		b.WriteString("    " + compact(e.name) + ": [\n")
-		for j, g := range e.groups {
+		b.WriteString("    " + compact(e.Name) + ": [\n")
+		for j, g := range e.Groups {
 			b.WriteString("      {\n")
 			if g.Matcher != "" {
 				b.WriteString("        \"matcher\": " + compact(g.Matcher) + ",\n")
@@ -276,7 +280,7 @@ func layout(description string, e Events) []byte {
 			for k, h := range g.Hooks {
 				b.WriteString("          " + compact(h) + comma(k, len(g.Hooks)) + "\n")
 			}
-			b.WriteString("        ]\n      }" + comma(j, len(e.groups)) + "\n")
+			b.WriteString("        ]\n      }" + comma(j, len(e.Groups)) + "\n")
 		}
 		b.WriteString("    ]" + comma(i, len(list)) + "\n")
 	}

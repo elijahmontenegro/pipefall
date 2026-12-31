@@ -218,7 +218,7 @@ func Rewrite(doc []byte, want *hooks.Events, mine func(string) bool, made Made) 
 		return doc, created, nil
 	}
 	style := jsonedit.StyleOf(doc, root)
-	events := list(*want)
+	events := want.Each()
 	hooksValue := root.Get("hooks")
 	var edits []jsonedit.Edit
 	switch {
@@ -227,7 +227,7 @@ func Rewrite(doc []byte, want *hooks.Events, mine func(string) bool, made Made) 
 		edits = append(edits, jsonedit.Append(doc, root, []string{`"hooks": ` + layoutEvents(events, indent, style)}, style))
 		created.Hooks = true
 		for _, e := range events {
-			created.Events = append(created.Events, e.name)
+			created.Events = append(created.Events, e.Name)
 		}
 	case hooksValue.Kind != jsonedit.Object:
 		return nil, created, errors.New(`"hooks" is not an object`)
@@ -235,18 +235,18 @@ func Rewrite(doc []byte, want *hooks.Events, mine func(string) bool, made Made) 
 		var missing []string
 		indent := itemIndent(doc, hooksValue, style)
 		for _, e := range events {
-			groups := hooksValue.Get(e.name)
+			groups := hooksValue.Get(e.Name)
 			if groups == nil {
-				missing = append(missing, quote(e.name)+": "+layoutGroups(e.groups, indent, style))
-				created.Events = append(created.Events, e.name)
+				missing = append(missing, quote(e.Name)+": "+layoutGroups(e.Groups, indent, style))
+				created.Events = append(created.Events, e.Name)
 				continue
 			}
 			if groups.Kind != jsonedit.Array {
-				return nil, created, fmt.Errorf("hooks.%s is not a list", e.name)
+				return nil, created, fmt.Errorf("hooks.%s is not a list", e.Name)
 			}
 			inner := itemIndent(doc, groups, style)
 			var items []string
-			for _, g := range e.groups {
+			for _, g := range e.Groups {
 				items = append(items, layoutGroup(g, inner, style))
 			}
 			edits = append(edits, jsonedit.Append(doc, groups, items, style))
@@ -335,13 +335,12 @@ func Check(doc []byte, want *hooks.Events, mine func(string) bool) error {
 	if err != nil {
 		return err
 	}
-	var got []event
+	got, wanted := map[string][]hooks.Group{}, map[string][]hooks.Group{}
 	if hooksValue := root.Get("hooks"); hooksValue != nil && hooksValue.Kind == jsonedit.Object {
 		for _, member := range hooksValue.Members {
 			if member.Value.Kind != jsonedit.Array {
 				continue
 			}
-			var groups []hooks.Group
 			for _, group := range member.Value.Elems {
 				var g hooks.Group
 				if err := json.Unmarshal(doc[group.Start:group.End], &g); err != nil {
@@ -354,21 +353,18 @@ func Check(doc []byte, want *hooks.Events, mine func(string) bool) error {
 					}
 				}
 				if len(ours) > 0 {
-					groups = append(groups, hooks.Group{Matcher: g.Matcher, Hooks: ours})
+					got[member.Key] = append(got[member.Key], hooks.Group{Matcher: g.Matcher, Hooks: ours})
 				}
-			}
-			if len(groups) > 0 {
-				got = append(got, event{member.Key, groups})
 			}
 		}
 	}
-	var wanted []event
 	if want != nil {
-		wanted = list(*want)
+		for _, e := range want.Each() {
+			wanted[e.Name] = e.Groups
+		}
 	}
-	sort.SliceStable(got, func(i, j int) bool { return order(got[i].name) < order(got[j].name) })
-	a, _ := json.Marshal(eventsJSON(got))
-	b, _ := json.Marshal(eventsJSON(wanted))
+	a, _ := json.Marshal(got)
+	b, _ := json.Marshal(wanted)
 	if !bytes.Equal(a, b) {
 		return fmt.Errorf("pipefall's entries are %s, not %s", abbreviate(a), abbreviate(b))
 	}
@@ -380,43 +376,6 @@ func abbreviate(b []byte) string {
 		return string(b[:300]) + "..."
 	}
 	return string(b)
-}
-
-// event is one event's groups, in the order the settings keep them.
-type event struct {
-	name   string
-	groups []hooks.Group
-}
-
-func eventsJSON(events []event) []any {
-	var out []any
-	for _, e := range events {
-		out = append(out, []any{e.name, e.groups})
-	}
-	return out
-}
-
-var names = []string{"SubagentStart", "SessionStart", "PreCompact"}
-
-func order(name string) int {
-	for i, n := range names {
-		if n == name {
-			return i
-		}
-	}
-	return len(names)
-}
-
-// list is the events of e that have groups, in the order hooks.json has
-// them.
-func list(e hooks.Events) []event {
-	var out []event
-	for _, x := range []event{{"SubagentStart", e.SubagentStart}, {"SessionStart", e.SessionStart}, {"PreCompact", e.PreCompact}} {
-		if len(x.groups) > 0 {
-			out = append(out, x)
-		}
-	}
-	return out
 }
 
 // itemIndent is the indentation of a container's items: as its first item
@@ -458,18 +417,18 @@ func compact(v any) string {
 
 // layoutEvents lays out a hooks object whose opening brace is on a line
 // indented by indent.
-func layoutEvents(events []event, indent string, style jsonedit.Style) string {
+func layoutEvents(events []hooks.Event, indent string, style jsonedit.Style) string {
 	if style.Newline == "" {
 		var members []string
 		for _, e := range events {
-			members = append(members, quote(e.name)+": "+layoutGroups(e.groups, "", style))
+			members = append(members, quote(e.Name)+": "+layoutGroups(e.Groups, "", style))
 		}
 		return "{" + strings.Join(members, ", ") + "}"
 	}
 	inner := indent + style.Indent
 	var members []string
 	for _, e := range events {
-		members = append(members, inner+quote(e.name)+": "+layoutGroups(e.groups, inner, style))
+		members = append(members, inner+quote(e.Name)+": "+layoutGroups(e.Groups, inner, style))
 	}
 	return "{" + style.Newline + strings.Join(members, ","+style.Newline) + style.Newline + indent + "}"
 }

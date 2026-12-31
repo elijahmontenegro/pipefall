@@ -323,7 +323,7 @@ func TestStatusSaysWhatTheEntriesName(t *testing.T) {
 		Status(w.project, &out)
 		return out.String()
 	}
-	for _, want := range []string{": 83 (SubagentStart 40, SessionStart 41, PreCompact 2)",
+	for _, want := range []string{": 83 (PreCompact 2, SessionStart 41, SubagentStart 40)",
 		"agent starts: only the charges' run pipefall: builder",
 		"does the work here: the entries in your settings"} {
 		if out := status(); !strings.Contains(out, want) {

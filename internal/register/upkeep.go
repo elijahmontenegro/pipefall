@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -277,8 +278,13 @@ func Status(project string, w io.Writer) int {
 	}
 	e := ReadEntries()
 	if e.Total > 0 {
-		fmt.Fprintf(w, "settings entries in %s: %d (SubagentStart %d, SessionStart %d, PreCompact %d)\n",
-			own.Settings(), e.Total, e.Count["SubagentStart"], e.Count["SessionStart"], e.Count["PreCompact"])
+		var counts []string
+		for _, event := range slices.Sorted(maps.Keys(e.Count)) {
+			if n := e.Count[event]; n > 0 {
+				counts = append(counts, fmt.Sprintf("%s %d", event, n))
+			}
+		}
+		fmt.Fprintf(w, "settings entries in %s: %d (%s)\n", own.Settings(), e.Total, strings.Join(counts, ", "))
 		switch {
 		case e.Every:
 			fmt.Fprintln(w, "  agent starts: every one runs pipefall, as an earlier version laid the entries out; the next session's start names only the charges")
