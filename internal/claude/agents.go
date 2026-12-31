@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"iter"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -143,13 +145,27 @@ func NewAgentLog(sessionLog, id string) string {
 // thousand agents and more, and an agent's start waits while each is looked at: the
 // time that takes is the system's, to open files, and it opens many at once as fast
 // as one.
+//
+// A panic in one is AtOnce's own, once the rest are done. No one else could recover
+// from it: Go ends a program for a panic in any goroutine, with the exit status 2,
+// which Claude Code takes from a hook for "block".
 func AtOnce(n int, fn func(i int)) {
 	next := make(chan int)
 	var wg sync.WaitGroup
+	var first sync.Once
+	var failed error
+	call := func(i int) {
+		defer func() {
+			if v := recover(); v != nil {
+				first.Do(func() { failed = fmt.Errorf("%v\n%s", v, debug.Stack()) })
+			}
+		}()
+		fn(i)
+	}
 	for range min(16, n) {
 		wg.Go(func() {
 			for i := range next {
-				fn(i)
+				call(i)
 			}
 		})
 	}
@@ -158,6 +174,9 @@ func AtOnce(n int, fn func(i int)) {
 	}
 	close(next)
 	wg.Wait()
+	if failed != nil {
+		panic(failed)
+	}
 }
 
 // EndedInItsRun reports whether a workflow's run recorded the end of the agent
