@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +18,10 @@ import (
 	"github.com/elijahmontenegro/pipefall/internal/health"
 	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/own"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
+	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
 
 func TestMain(m *testing.M) {
@@ -151,8 +155,8 @@ func (o orchard) silent(what string, events ...map[string]any) {
 	}
 }
 
-// TestWithNothingToSayItSaysNothing: in a session that runs once, with every message and
-// every call it prints nothing and writes nothing.
+// TestWithNothingToSayItSaysNothing: in a session that runs once, and where no one of a
+// charge is at work, with every message and every call it prints nothing and writes nothing.
 // So it does where a session has several processes and none is a copy, and where it can't
 // tell anything from what it is given.
 func TestWithNothingToSayItSaysNothing(t *testing.T) {
@@ -372,6 +376,140 @@ func TestWhatMakesItWorseIsRefused(t *testing.T) {
 	}
 }
 
+// TestWhoStartsAnAgentIsToldWhoElseIsAtWork: of a charge, every other agent at work in the
+// project, whose it is, when it last wrote and what it was told, whole. The agent starts:
+// nothing is said of whether it may.
+func TestWhoStartsAnAgentIsToldWhoElseIsAtWork(t *testing.T) {
+	o := newOrchard(t)
+	other, _ := fixture.Another(t)
+	o.Live("s1")
+	o.List("s2", other, map[string]any{"name": "Orchard"})
+	start := func() map[string]any {
+		return o.call("Agent", map[string]any{"subagent_type": "builder", "prompt": "Mend the fence."})
+	}
+	made.Agent(t, o.Folder, "s2", "done", "builder", o.Real).Asked("Build the wall.").HandedBack("Built.")
+	o.silent("no one is at work", start())
+
+	made.Agent(t, o.Folder, "s2", "a1b2c3", "builder", o.Real).At(noon.Add(-time.Hour)).Asked("Dig the well.").HandedBack("Dug.").
+		At(noon.Add(-28 * time.Second)).Messaged("Build the gate.\n\nOf oak.").Said("On it.")
+	const one = "Another agent of this charge is at work: `a1b2c3`, started by the session \"Orchard\". It last wrote 27 seconds ago. The task below is taken. " +
+		"If the agent you are starting has the same one, stop it or give it another. If the two tasks touch each other, message that session: you can't message its agent directly.\n\n" +
+		"\U0000276F Build the gate.\n\n  Of oak."
+	if person, claude, refused := o.said(start()); claude != one || person != "" || refused != "" {
+		t.Errorf("of another session's agent, Claude is told\n%s\nnot\n%s\n(the person: %q, refused: %q)", claude, one, person, refused)
+	}
+	for what, e := range map[string]map[string]any{
+		"an ordinary agent":  o.call("Agent", map[string]any{"subagent_type": "Explore", "prompt": "Look."}),
+		"one of no type":     o.call("Agent", map[string]any{"prompt": "Look."}),
+		"a workflow":         o.call("Workflow", map[string]any{"script": "agent('Look.')"}),
+		"a message to it":    o.call("SendMessage", map[string]any{"to": "Orchard"}),
+		"the person's words": o.message(),
+	} {
+		o.silent(what+", with an agent of the charge at work", e)
+	}
+
+	// One of this session's own, which can be messaged.
+	os.Remove(filepath.Join(o.Folder, "s2", "subagents", "agent-a1b2c3.jsonl"))
+	mine := made.Agent(t, o.Folder, "s1", "d4e5f6", "builder", o.Real).At(noon.Add(-3 * time.Hour)).Asked("Prune the pears.").Said("Pruning.")
+	const own = "Another agent of this charge is at work: `d4e5f6`, which this session started. It last wrote 2 hours ago. The task below is taken. " +
+		"If the agent you are starting has the same one, stop it or give it another. If the two tasks touch each other, message it.\n\n\U0000276F Prune the pears."
+	if _, claude, _ := o.said(start()); claude != own {
+		t.Errorf("of its own agent, Claude is told\n%s\nnot\n%s", claude, own)
+	}
+	// It starts one itself: it is no other to itself.
+	itself := start()
+	itself["agent_id"] = "d4e5f6"
+	o.silent("the only one at work starts another", itself)
+
+	made.Agent(t, o.Folder, "s2", "a1b2c3", "builder", o.Real).At(noon.Add(-10 * time.Minute)).Asked("Build the gate.").Said("On it.")
+	const both = "2 other agents of this charge are at work. The tasks below are taken. If the agent you are starting has one of them, stop it or give it another. " +
+		"If its task touches one of them, message the agent that is on it, where this session started that one. Where another session did, message that session: you can't message its agent directly.\n\n" +
+		"`d4e5f6`, which this session started, last wrote 2 hours ago:\n\n\U0000276F Prune the pears.\n\n" +
+		"`a1b2c3`, started by the session \"Orchard\", last wrote 9 minutes ago:\n\n\U0000276F Build the gate."
+	if _, claude, _ := o.said(start()); claude != both {
+		t.Errorf("of two, Claude is told\n%s\nnot\n%s", claude, both)
+	}
+	mine.HandedBack("Pruned.")
+	if _, claude, _ := o.said(start()); strings.Contains(claude, "d4e5f6") || !strings.Contains(claude, "a1b2c3") {
+		t.Errorf("one has reported: %s", claude)
+	}
+}
+
+// TestWhatIsSaidFitsInOneHook: Claude Code puts 10,000 characters of a hook's text in, and
+// of a longer one the first part and a file's name. So what others were told is cut at its
+// end where it doesn't fit, the longest first and at a line's end, with where to read it
+// whole; and what to do, which comes first, is always there.
+func TestWhatIsSaidFitsInOneHook(t *testing.T) {
+	random := rand.New(rand.NewPCG(7, 8))
+	long := func(id string, lines int) string {
+		var b strings.Builder
+		b.WriteString("\U0000276F The step of " + id + ".\n")
+		for i := range lines {
+			fmt.Fprintf(&b, "  line %d of it%s\n", i+1, strings.Repeat(", \U0001F333 wood", 1+random.IntN(12)))
+		}
+		return strings.TrimSuffix(b.String(), "\n")
+	}
+	at := func(id string, own bool, told string) other {
+		return other{transcript.AtWork{ID: "agent-" + id, By: `the session "Orchard"`, Wrote: now(), Told: told}, own}
+	}
+	more := "[Cut off here to fit. `\"" + own.Command(own.Stable()) + "\" next builder` shows it whole.]"
+	cut := 0
+	for n := range 400 {
+		list := []other{}
+		whole := map[string]string{}
+		for i := range 1 + n%7 {
+			id := fmt.Sprintf("a%d", i)
+			whole[id] = long(id, []int{0, 3, 20, 200, 2000}[random.IntN(5)])
+			list = append(list, at(id, i%2 == 0, whole[id]))
+		}
+		said := atWork("builder", list)
+		if units := parts.Units(said); units > parts.Cap {
+			t.Fatalf("%d agents take %d characters", len(list), units)
+		}
+		if !strings.Contains(said, " The task below is taken. ") && !strings.Contains(said, " The tasks below are taken. ") {
+			t.Fatalf("it doesn't say what is taken: %.300s", said)
+		}
+		shortest := slices.MinFunc(list, func(a, b other) int { return parts.Units(a.Told) - parts.Units(b.Told) }).Told
+		for id, told := range whole {
+			switch first, _, _ := strings.Cut(told, "\n"); {
+			case strings.Contains(said, told):
+			case !strings.Contains(said, first) || told == shortest && len(list) > 1 && parts.Units(told) < 1000:
+				t.Fatalf("of %d agents, the task of %s, of %d characters, is not there:\n%s", len(list), id, parts.Units(told), said)
+			default:
+				cut++
+				if !strings.Contains(said, more) {
+					t.Fatalf("a task is cut and it isn't said:\n%s", said)
+				}
+				for line := range strings.Lines(said) {
+					if line = strings.TrimSuffix(line, "\n"); strings.HasPrefix(line, "  line ") && !slices.ContainsFunc(list, func(o other) bool { return strings.Contains(o.Told, line+"\n") || strings.HasSuffix(o.Told, line) }) {
+						t.Fatalf("a line is cut in two: %q", line)
+					}
+				}
+			}
+		}
+		if strings.Count(said, more) == 0 && parts.Units(said) < parts.Cap/2 {
+			for id, told := range whole {
+				if !strings.Contains(said, told) {
+					t.Fatalf("there is room, and the task of %s is not whole", id)
+				}
+			}
+		}
+	}
+	if cut < 100 {
+		t.Errorf("only %d were cut", cut)
+	}
+	// However many there are, and in one line too long to end anywhere.
+	var crowd []other
+	for i := range 300 {
+		crowd = append(crowd, at(fmt.Sprintf("crowd%d", i), false, long("x", 5)))
+	}
+	for _, list := range [][]other{crowd, {at("one", false, strings.Repeat("\U0001F333", 9000))}} {
+		if said := atWork("builder", list); parts.Units(said) > parts.Cap || !strings.Contains(said, "taken") {
+			t.Errorf("%d agents: %d characters", len(list), parts.Units(said))
+		}
+	}
+}
+
 // TestWherePipefallIsOffItSaysNothing: turned off in the project, it says nothing and
 // refuses nothing.
 func TestWherePipefallIsOffItSaysNothing(t *testing.T) {
@@ -382,6 +520,8 @@ func TestWherePipefallIsOffItSaysNothing(t *testing.T) {
 	os.WriteFile(filepath.Join(o.Real, ".claude", "settings.local.json"), []byte(`{"enabledPlugins":{"pipefall@pipefall":false}}`), 0o644)
 	start := o.call("Agent", map[string]any{"subagent_type": "builder", "prompt": "Build."})
 	o.silent("running twice", o.opened(), o.message(), start, o.call("SendMessage", map[string]any{"to": "a1b2c3"}))
+	os.Remove(o.Entry(other))
+	o.silent("one at work", start)
 }
 
 // TestTwoRegistrationsSayItOnce: where the person's settings and their organisation's both
@@ -407,6 +547,12 @@ func TestTwoRegistrationsSayItOnce(t *testing.T) {
 				t.Errorf("at one %s the first speaks: %v, and the second: %v", e["hook_event_name"], a, b)
 			}
 		}
+	}
+	made.Agent(t, o.Folder, "s1", "a1b2c3", "builder", o.Real).Asked("Dig.").Said("Digging.")
+	os.Remove(o.Entry(other))
+	start := o.call("Agent", map[string]any{"subagent_type": "builder", "prompt": "Build."})
+	if a, b := by("persons", start), by("organisations", start); !a || b {
+		t.Errorf("of who is at work the first speaks: %v, and the second: %v", a, b)
 	}
 }
 

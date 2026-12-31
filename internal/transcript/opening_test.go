@@ -324,3 +324,47 @@ func TestADocumentExplainsWhatItHolds(t *testing.T) {
 		t.Errorf("a step reported on since:\n%s", doc)
 	}
 }
+
+// TestWhatWhoeverActsIsToldIsInNoRecord: what pipefall says with a message, before a call
+// or as a session is opened is of that moment. Claude Code keeps it in the log, where a
+// hook put it, and shows it again itself. A transcript is read after, and has none of it:
+// neither a restore, nor a handover, nor what a person renders, nor the whole record.
+func TestWhatWhoeverActsIsToldIsInNoRecord(t *testing.T) {
+	o := newOrchard(t)
+	const twice, taken = "IMPORTANT: This session is running twice, which should never happen.", "Another agent of this charge is at work: `a1b2c3`"
+	const over = "Only one copy of this session is left: this one. The warnings that it is running twice no longer hold."
+	work := func(l *made.Log, what string) *made.Log {
+		return l.Asked("Plant the "+what+".").Inserted("UserPromptSubmit", "tell", twice).
+			Said("Digging for "+what+".").Inserted("PreToolUse", "tell", taken).Inserted("UserPromptSubmit", "tell", over).
+			Add("attachment", map[string]any{"attachment": map[string]any{"type": "hook_system_message", "hookName": "SessionStart:resume", "hookEvent": "SessionStart",
+				"toolUseID": "made", "content": "pipefall: this session is running twice."}}).
+			Ran("dig", "ok").Finished("The " + what + " are planted.")
+	}
+	session := work(made.Session(t, o.folder, "5e551011-0000-4000-8000-000000000007", o.dir), "nuts").Compacted("1. Nuts.")
+	work(session, "figs")
+	first := work(o.builder("s1", "first", clock(9, 0)), "pears")
+	second := work(o.builder("s1", "second", clock(10, 0)), "plums").Compacted("1. Plums.")
+	work(second, "quinces")
+	for what, c := range map[string]struct {
+		lineage charge.Lineage
+		args    []string
+		holds   string
+	}{
+		"a session's restore":   {charge.Lineage{}.With(written(t, session), session.Now()), nil, "The figs are planted."},
+		"an agent's restore":    {o.after(second), nil, "The quinces are planted."},
+		"a handover":            {charge.LineageOf(o.folder, "builder", "next", time.Time{}), nil, "The quinces are planted."},
+		"what a person renders": {charge.Lineage{}, []string{first.Path, "--verbose"}, "The pears are planted."},
+	} {
+		doc, whole, _ := o.render(c.lineage, c.args...)
+		for where, text := range map[string]string{what: doc, what + "'s whole record": whole} {
+			if !strings.Contains(text, c.holds) {
+				t.Errorf("%s holds no %q", where, c.holds)
+			}
+			for _, words := range []string{"running twice", "Only one copy", "Another agent of this charge", "[inserted by the "} {
+				if strings.Contains(text, words) {
+					t.Errorf("%s holds %q:\n%s", where, words, text)
+				}
+			}
+		}
+	}
+}

@@ -1,14 +1,19 @@
 // Package tell is the hook that tells whoever is about to act what they need to know, at
 // the moment they act (`pipefall tell`). It runs as a session is opened again, with every
-// message, and before Claude starts an agent or messages one.
+// message, and before Claude starts an agent or messages one. There are two things it can
+// have to say.
 //
-// What it can have to say is that the session is running twice. A session's processes
-// each go on from the one log as if they were alone: what one writes drops the other's
-// out of the conversation, and an agent at work in one is finished, or was never there,
-// to the other. That is never right (claude.Copies), so Claude is told with every
-// message, in each of them, what it must not do until one is left, and is refused the
-// two things that make it worst: to start an agent, and to message one of the session's
-// own. The person is told as it is opened.
+// A session is running twice. A session's processes each go on from the one log as if they
+// were alone: what one writes drops the other's out of the conversation, and an agent at
+// work in one is finished, or was never there, to the other. That is never right
+// (claude.Copies), so Claude is told with every message, in each of them, what it must not
+// do until one is left, and is refused the two things that make it worst: to start an
+// agent, and to message one of the session's own. The person is told as it is opened.
+//
+// Another agent of a charge is at work, when Claude starts one. That is as it should be: a
+// charge is shared, and its agents can work side by side, whichever sessions start them.
+// So nothing is refused, and Claude is told who is on what, to see whether the two tasks
+// are one.
 //
 // Nearly always there is nothing to say. Then it prints nothing and leaves nothing behind,
 // and it looks at no more than Claude Code's list of running sessions. And it can't get in
@@ -31,11 +36,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elijahmontenegro/pipefall/internal/charge"
 	"github.com/elijahmontenegro/pipefall/internal/claude"
 	"github.com/elijahmontenegro/pipefall/internal/health"
 	"github.com/elijahmontenegro/pipefall/internal/own"
 	"github.com/elijahmontenegro/pipefall/internal/standing"
 	"github.com/elijahmontenegro/pipefall/internal/text"
+	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
 
 // event is what a hook's event says that this hook uses.
@@ -98,6 +105,9 @@ func (e event) answer() string {
 		if c, ok := e.copies(); ok {
 			return refusal(c.notStarted())
 		}
+		if words := e.others(); words != "" {
+			return e.context(words)
+		}
 	case e.Hook == "PreToolUse" && e.Tool == "SendMessage":
 		if len(claude.Copies(e.Session)) > 0 && e.toItsOwn() {
 			if c, ok := e.copies(); ok {
@@ -108,7 +118,9 @@ func (e event) answer() string {
 	return ""
 }
 
-// context is the output that tells Claude something at the event.
+// context is the output that tells Claude something at the event. Where that is a call it
+// is about to make, it says nothing of whether the call may go on: to allow it would skip
+// the person's own permission.
 func (e event) context(words string) string {
 	return fmt.Sprintf(`{"hookSpecificOutput": {"hookEventName": "%s", "additionalContext": %s}}`, e.Hook, text.QuoteJSON(words))
 }
@@ -201,4 +213,27 @@ func (e event) toItsOwn() bool {
 	return to != "" && slices.ContainsFunc(claude.AgentLogsOf(e.Transcript), func(log string) bool {
 		return claude.Stem(log) == "agent-"+to || claude.AgentName(log) == to
 	})
+}
+
+// others is what whoever starts an agent of a charge is told of the others at work, or "".
+// The agent that starts one itself is none of them.
+func (e event) others() string {
+	kind := e.Input.AgentType
+	if kind == "" || charge.Find(kind, e.project()) == nil || e.off() {
+		return ""
+	}
+	running := charge.LineageOf(claude.ProjectFolder(e.Transcript), kind, e.Agent, time.Time{}).Running
+	if len(running) == 0 || !e.mine() {
+		return ""
+	}
+	var list []other
+	for _, a := range running {
+		at, err := transcript.OnATask(a)
+		if err != nil {
+			own.Note("tell", err)
+			continue
+		}
+		list = append(list, other{at, a.Session() == e.Session})
+	}
+	return atWork(kind, list)
 }

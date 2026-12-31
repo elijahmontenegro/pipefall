@@ -13,7 +13,8 @@
 //	pipefall transcript [SESSION ...]      render a session as a readable document
 //	pipefall upkeep                        the SessionStart hook at a session's start
 //	pipefall tell                          the hook with every message, and before Claude starts an
-//	                                       agent or messages one: a session that is running twice
+//	                                       agent or messages one: a session that is running twice,
+//	                                       and who else of a charge is at work
 //	pipefall install [--exact]             install pipefall's own copy, from this binary
 //	pipefall update                        update the own copy now
 //	pipefall uninstall                     take out everything pipefall put in
@@ -134,7 +135,8 @@ const usage = `usage: pipefall <command> [arguments]
 commands:
   handover   the SubagentStart hook: one part of a charge's handover
   restore    the hooks that put a session's record back after it compacts
-  tell       the hook that says when a session is running twice
+  tell       the hook that says when a session is running twice, and who else
+             of a charge is at work
   next       what a charge's next agent will be given
   check      whether an agent started, or a restore went in, as it should
   install    install pipefall's own copy, its settings entries and its skill

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/elijahmontenegro/pipefall/internal/fixture"
+	"github.com/elijahmontenegro/pipefall/internal/made"
 	"github.com/elijahmontenegro/pipefall/internal/proc"
 )
 
@@ -97,6 +98,12 @@ func TestTellAsClaudeCodeRunsIt(t *testing.T) {
 	}
 	if out, status := asHook(t, p, person, start); status != 0 || !strings.Contains(out, `"permissionDecision": "deny"`) || !strings.Contains(out, fmt.Sprintf("The other copy is process %d, which may", other.PID)) {
 		t.Errorf("an agent's start: %d %s", status, out)
+	}
+	os.Remove(p.Entry(other))
+
+	made.Agent(t, p.Folder, "s1", "a1b2c3", "builder", p.Real).Asked("Dig the well.").Said("Digging.")
+	if out, status := asHook(t, p, person, start); status != 0 || strings.Contains(out, "permissionDecision") || !strings.Contains(out, "Another agent of this charge is at work: `a1b2c3`, which this session started.") {
+		t.Errorf("with one at work: %d %s", status, out)
 	}
 	if proc.Self().PID == other.PID {
 		t.Fatal("the test is its own other copy")

@@ -54,9 +54,9 @@ func Units(s string) int {
 	return n
 }
 
-// head is the longest start of s of at most limit UTF-16 units, never
+// Head is the longest start of s of at most limit UTF-16 units, never
 // splitting a character.
-func head(s string, limit int) string {
+func Head(s string, limit int) string {
 	n := 0
 	for i, r := range s {
 		w := 1
@@ -95,7 +95,7 @@ func CutWith(s, joiner string) []string {
 		at, skip := -1, len(joiner)
 		if joiner == "" {
 			// A cut after a line end, keeping it, else anywhere.
-			window := head(s, Cap)
+			window := Head(s, Cap)
 			if i := strings.LastIndexByte(window, '\n'); i > 0 {
 				at = i + 1
 			} else {
@@ -103,7 +103,7 @@ func CutWith(s, joiner string) []string {
 			}
 		} else {
 			// A cut at the window's end leaves Cap units before the joiner.
-			window := head(s, Cap+Units(joiner))
+			window := Head(s, Cap+Units(joiner))
 			for end := len(window); ; {
 				i := strings.LastIndex(window[:end], joiner)
 				if i <= 0 {
@@ -119,7 +119,7 @@ func CutWith(s, joiner string) []string {
 			}
 		}
 		if at <= 0 {
-			first := head(s, Cap)
+			first := Head(s, Cap)
 			pieces = append(pieces, first)
 			s = s[len(first):]
 			continue

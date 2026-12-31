@@ -127,12 +127,14 @@ PowerShell, start each with `& `.
   session's. A new agent started for anything else gets a first message that says
   what its step is.
 - **An agent of a charge started while another is mid-step** is told so, whichever
-  session started that one: which agent, what it was told, and to leave that step
-  alone. So give the new one a step of its own. Told only to carry on, or to do the
-  same step, it does nothing, and says in its report that the other is at work. The
-  one already at work is not told of the new one. `"${PIPEFALL}" next` names who is at
-  work. Two that you start in the same message may not see each other yet: say in each
-  one's first message what the other does.
+  session started that one: which agent, for which session, what it was told, and to
+  leave that step alone. So are you, as you start it. Read that before you go on: if the
+  two steps are one, stop the new agent, or give it another. If they touch each other,
+  message the session that is named, or the agent itself where this session started it. An
+  agent told only to carry on, or to do the same step, does nothing, and says in its
+  report that the other is at work. The one already at work is not told of the new one.
+  `"${PIPEFALL}" next` names who is at work, and on what. Two that you start in the same
+  message may not see each other yet: say in each one's first message what the other does.
 - **If you are told that this session is running twice,** another process has the same
   session open, and an agent you believe stopped may be at work there. Do what the message
   says: tell the user, and settle which copy to keep. Until one is left, starting agents and

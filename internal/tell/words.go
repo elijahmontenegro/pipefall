@@ -2,10 +2,15 @@ package tell
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/elijahmontenegro/pipefall/internal/claude"
+	"github.com/elijahmontenegro/pipefall/internal/own"
+	"github.com/elijahmontenegro/pipefall/internal/parts"
+	"github.com/elijahmontenegro/pipefall/internal/text"
+	"github.com/elijahmontenegro/pipefall/internal/transcript"
 )
 
 // These words are read by a model, or a person, who knows nothing of pipefall and can lose
@@ -155,3 +160,90 @@ func (c copies) toPerson() string {
 
 // upper is s with its first letter a capital.
 func upper(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
+// other is an agent of the charge at work, and whether the session that is about to start
+// one started this one too.
+type other struct {
+	transcript.AtWork
+	own bool
+}
+
+// by says who started the agent.
+func (o other) by() string {
+	if o.own {
+		return "which this session started"
+	}
+	return "started by " + o.By
+}
+
+// id is the agent's id as SendMessage takes it.
+func (o other) id() string { return "`" + strings.TrimPrefix(o.ID, "agent-") + "`" }
+
+// atWork is what is said of the agents of a charge at work to whoever starts one more. What
+// to do comes first, and then what each was told: Claude Code puts so much of a hook's text
+// in and no more (parts.Cap), and what each was told can be long.
+func atWork(kind string, list []other) string {
+	var head string
+	labels, tasks := make([]string, len(list)), make([]string, len(list))
+	for i, o := range list {
+		labels[i] = fmt.Sprintf("%s, %s, last wrote %s:\n\n", o.id(), o.by(), text.Ago(now().Sub(o.Wrote)))
+		tasks[i] = o.Told
+	}
+	switch len(list) {
+	case 0:
+		return ""
+	case 1:
+		o := list[0]
+		labels[0] = ""
+		head = fmt.Sprintf("Another agent of this charge is at work: %s, %s. It last wrote %s. The task below is taken. If the agent you are starting has the same one, stop it or give it another. "+
+			"If the two tasks touch each other, ", o.id(), o.by(), text.Ago(now().Sub(o.Wrote)))
+		if o.own {
+			head += "message it."
+		} else {
+			head += "message that session: you can't message its agent directly."
+		}
+	default:
+		head = fmt.Sprintf("%d other agents of this charge are at work. The tasks below are taken. If the agent you are starting has one of them, stop it or give it another. "+
+			"If its task touches one of them, message the agent that is on it, where this session started that one. Where another session did, message that session: you can't message its agent directly.", len(list))
+	}
+	more := fmt.Sprintf("\n\n[Cut off here to fit. `\"%s\" next %s` shows it whole.]", own.Command(own.Stable()), kind)
+	room := parts.Cap - parts.Units(head)
+	for _, label := range labels {
+		room -= parts.Units("\n\n" + label)
+	}
+	said := head
+	for i, task := range share(tasks, more, room) {
+		said += "\n\n" + labels[i] + task
+	}
+	return parts.Head(said, parts.Cap)
+}
+
+// share is the texts within so much room together, in UTF-16 units as Claude Code counts.
+// Where that is too little for all, the longest are cut, to one length, each at the end of
+// a line and with more after it.
+func share(texts []string, more string, room int) []string {
+	lengths := make([]int, len(texts))
+	for i, t := range texts {
+		lengths[i] = parts.Units(t)
+	}
+	slices.Sort(lengths)
+	most := 0 // what the longest may take
+	for i, n := range lengths {
+		if most = room / (len(lengths) - i); n > most {
+			break
+		}
+		room -= n
+		most = n
+	}
+	list := slices.Clone(texts)
+	for i, t := range list {
+		if parts.Units(t) > most {
+			kept := parts.Head(t, max(0, most-parts.Units(more)))
+			if end := strings.LastIndexByte(kept, '\n'); end > 0 {
+				kept = kept[:end]
+			}
+			list[i] = strings.TrimRight(kept, " \n") + more
+		}
+	}
+	return list
+}

@@ -327,18 +327,25 @@ about 40 tokens, so 2,000 lines are about 80,000.
 ## What whoever is about to act is told
 
 `pipefall tell` (`internal/tell`) follows one rule: tell whoever is about to act what they
-need to know, at the moment they act, and refuse only what is never right.
+need to know, at the moment they act, and refuse only what is never right. That gives two
+cases.
 
-What is never right is a session that is running twice (`claude.Copies`): two or more
-processes on Claude Code's list each have this session, each is running and is the one
-listed, by its start, and each is of the kind `interactive`. It's the last that keeps
-healthy sessions out. Claude Code moves a background session from process to process
-under one ID, and the terminal that shows it can be on the list too. So if any of the
-processes is of another kind, or one nobody has seen yet, the hook says nothing. A false
-alarm would be the worst fault it could have, as it would refuse agents to a session
-that's fine. For the same reason a double is looked at again 1.5 seconds later. When one
-copy closes, it's off the list at once (0.01 s, though its process went on for 5 s to run
-a hook).
+**Another agent of the charge is at work.** That's normal, as a charge is shared. So
+nothing is refused. Whoever starts one more is told who is on what, in the call's
+`additionalContext`. Claude reads that with the call's result: at once for an agent in
+the background, as most are, but for one it waits for only when that one is done. The new
+agent is told at its own start either way. The hook never gives a `permissionDecision`
+with it: "allow" would skip the person's own permission prompt.
+
+**The session is running twice** (`claude.Copies`): two or more processes on Claude Code's
+list each have this session, each is running and is the one listed, by its start, and each
+is of the kind `interactive`. It's the last that keeps healthy sessions out. Claude Code
+moves a background session from process to process under one ID, and the terminal that
+shows it can be on the list too. So if any of the processes is of another kind, or one
+nobody has seen yet, the hook says nothing. A false alarm would be the worst fault it could
+have, as it would refuse agents to a session that's fine. For the same reason a double is
+looked at again 1.5 seconds later. When one copy closes, it's off the list at once (0.01 s,
+though its process went on for 5 s to run a hook).
 
 What it says stays in the conversation, and Claude Code shows it again each time that is
 opened. So the message says itself how to tell when it's over. It also says how pipefall
@@ -370,8 +377,12 @@ The hook runs with every message of every session, so it's held to more than the
 - **A new version is sent a message and an agent's start before it's switched to**
   (`update.TrialRun`), and must answer both with silence. Every later version has to take
   those same two, as it does the agent's start of no charge.
+- **It fits in one hook's text.** Past 10,000 characters Claude sees a file's name and the
+  first 2,000, and isn't asked to read the rest. So what to do comes first, and what other
+  agents were told is cut at the end, with how to read it whole.
 
-(Measured on 2.1.358 in a scratch home, with a stand-in for the API.)
+(Measured on 2.1.358 in a scratch home, with a stand-in for the API. There, `SendMessage`
+took an agent's bare ID and not `agent-<id>`, so the hook gives the bare one.)
 
 ## What pipefall asks of the summary
 

@@ -347,6 +347,22 @@ its newest work, and the ones before it go in if there's room, or else as summar
 On the machine pipefall was built on, the agents of a charge mostly work one after
 another, and a handover usually holds the work of five to eight of them.
 
+## What if two agents of a charge work at once?
+
+That's fine. A charge belongs to the project, and any session can have an agent of it
+at work. What shouldn't happen is that two of them do the same task, neither knowing of
+the other. So pipefall tells whoever is about to start:
+
+- **Claude, as it starts an agent of a charge** while another one is at work. It's told
+  which agent that is, which session started it, when it last wrote something, and its
+  instructions, word for word. The new agent starts all the same. If the two tasks turn
+  out to be one, Claude can stop the new agent or give it something else.
+- **The new agent,** at the end of its handover, in
+  [the note above](#what-does-the-next-agent-see).
+
+`pipefall next` tells you the same before you start one. The agent that's already at work
+isn't told about the new one.
+
 ## What if a session is running twice?
 
 A session can end up open in two places. You resume it in a second terminal, say, or a
@@ -502,7 +518,7 @@ wherever `CLAUDE_CONFIG_DIR` points.
 | What | Where |
 | --- | --- |
 | Its own folder | `~/.claude/pipefall/`: its program; the handovers and restores it writes and their whole records, kept for 30 days; its working files; and a copy of `settings.json` from before each change it makes |
-| Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 86: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 42 that run around a compaction, 1 that runs when a session starts, and 3 that look for [a session running twice](#what-if-a-session-is-running-twice): when you open a session again, with every message, and before Claude starts an agent or messages one |
+| Its hooks | The plugin has one, which runs when a session starts. `~/.claude/settings.json` gets 86: 40 that run when an agent of a charge starts (they list your charges, so other agents don't run them), 42 that run around a compaction, 1 that runs when a session starts, and 3 that look for [a session running twice](#what-if-a-session-is-running-twice) or [another agent at work](#what-if-two-agents-of-a-charge-work-at-once): when you open a session again, with every message, and before Claude starts an agent or messages one |
 | Its skills | `~/.claude/skills/pipefall/`, and `~/.claude/skills/transcript/` unless you already have a skill by that name |
 | Your PATH | Direct installs only: a link in `~/.local/bin`, or your user Path on Windows |
 | What it reads | Claude Code's session logs, its list of the sessions running now (`~/.claude/sessions/`, to tell whether an agent is still at work, and whether a session is running twice), subagent definitions and memory indexes, plugin records, and settings at every level; the list of projects in Claude Code's `.claude.json`, to find their charges |
